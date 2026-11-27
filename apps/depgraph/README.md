@@ -1,6 +1,7 @@
-# Dependency graph (`depgraph`)
+# Dependency graph and quality map (`depgraph`)
 
 Builds the file-level dependency graph of a repository checkout, groups the files into feature groups and writes a static, offline viewer for it.
+With a lint aggregator result file it adds a findings layer: where findings sit, what depends on problem code, how a rule spreads and which group dependencies cross into finding-heavy code.
 Promoted from the dependency-graph spike; planned in the OpenSpec change [add-quality-map](../../openspec/changes/add-quality-map/proposal.md), issue #6.
 
 ## Usage
@@ -11,10 +12,83 @@ Needs Node.js with npm.
 cd apps/depgraph
 npm ci
 npm run depgraph -- ../../references/artemis --out out/artemis
+npm run depgraph -- ../../references/artemis --findings /tmp/lintagg-artemis/findings.json --out out/artemis
 npm run depgraph -- --help
 ```
 
-The output directory (default `out/<repo name>/`, git-ignored) gets `graph.json`, `features.suggested.yml` and the viewer; open `index.html` directly from disk.
+| Option | Meaning |
+| --- | --- |
+| `<repo>` | Git checkout to analyse (default: current directory) |
+| `--out <dir>` | Output directory (default `out/<repo name>/`, git-ignored) |
+| `--features <file>` | Declared feature groups as YAML (default `features/<repo name>.yml` when it exists) |
+| `--findings <file>` | `findings.json` of the [lint aggregator](../lint-aggregator/README.md); adds the findings layer |
+
+The output directory gets `graph.json`, `features.suggested.yml` and the viewer (`index.html`, `app.js`, `quality.js`, `styles.css`, `cytoscape.min.js`, `graph-data.js`).
+Open `index.html` directly from disk; it needs no server or network.
+The output is deterministic: the same checkout and findings file give byte-identical files.
+
+## Data flow
+
+```text
+checkout ──lintagg scan──> findings.json ─┐
+checkout ──depgraph: scan, imports, groups ┴─> graph.json + graph-data.js (viewer data v2) ──> index.html
+                                                                  quality.js (analytics in the browser) ┘
+```
+
+1. `src/scan.ts` lists tracked source files with line counts, `src/imports/` resolves Java, TypeScript, Angular template and HTTP dependencies, `src/groups/` builds feature groups.
+2. `src/findings.ts` reads `findings.json` (`schema_version` 1), attaches each finding to the graph file with the same repository-relative path and records per file which lint aggregator runs analysed it.
+   The build prints attached and unmatched counts and warns when `findings.target.commit` differs from the checkout's `HEAD`; the viewer data carries that flag.
+3. `src/viewer/emit.ts` writes the viewer data (`v: 2`): column-oriented files and edges, plus the optional `findings` block (interned rule, backend, category and message tables, one column per finding field, a coverage bitmask per file, the runs and unmatched counts).
+   `graph.json` does not contain findings.
+4. `src/viewer/assets/quality.js` computes every number the lenses show from the viewer data and the active filters (pure functions, no DOM; its header comment documents the API). `app.js` draws the graph.
+
+### Feature groups
+
+Groups come from three sources, in this order of trust: a declared features file (`--features`, picomatch globs per group), directory names that recur across feature roots (for example `src/main/java/.../exam/` and `src/main/webapp/app/exam/`), and import-graph placement of leftovers.
+Each run writes `features.suggested.yml` with the groups it found; copy it to `features/<repo>.yml` and edit it to fix the grouping.
+For Artemis there is no declared file yet, so all 47 groups are inferred.
+
+### Analysis coverage
+
+`findings.json` has no list of analysed files per backend, so coverage is derived and recorded per run (backend + ruleset):
+
+- The discovered files are the `file_metrics` paths when they account for every discovered file (`sum(source_files)`, true whenever lizard ran); otherwise the lint aggregator's discovery rules (language by extension, excluded directories and globs) are applied.
+- A run with status `ok` analysed a discovered file when the file's language is one of the backend's languages: ESLint TypeScript and JavaScript, PMD and Checkstyle Java, lizard 14 languages (complexity and size only).
+- A run that analysed fewer files than were discovered in its languages is marked partial (for example a repository ruleset with its own scope); the viewer cannot tell which files it skipped.
+
+A file no selected run analysed is shown as "not analysed", never as clean, and is left out of densities and rankings.
+
+## Formulas and thresholds
+
+Implementation plan D5; the same scoring as the lint aggregator so numbers agree between the two tools.
+
+| Measure | Definition |
+| --- | --- |
+| Score | 5 x errors + 2 x warnings + 0.5 x notes, over the selected findings (default: baseline ruleset only; the repo ruleset is never scored together with it) |
+| Density | Score per 1,000 lines of code of analysed files (depgraph `loc.code`); a group or directory counts only its analysed code |
+| Colour steps | Zero findings is its own step; non-zero densities are cut into 5 quantile steps (nearest rank); not analysed is a separate neutral state |
+| Transitive dependents | Distinct files that reach the file through dependencies under the current edge-kind and test filters; all files in one import cycle share the same count |
+| Risk | 100 x sqrt(percentile of score x percentile of transitive dependents) over production files with a score; percentile = share of those files with a value less than or equal |
+| Rule label | local when the top group holds at least 50% of the findings or at most 3 groups are affected; systemic when at least half of the groups the rule could hit are affected and the top group holds under 25%; spread otherwise |
+| Flagged dependency | Group A depends on group B, B's density is in the top quarter of groups with analysed code, and B's density is at least twice A's |
+| Cycle ranking | Group cycles (and reciprocal group pairs) ranked by the score of the groups in them |
+
+"Groups the rule could hit" are the groups with code analysed by the rule's backend; for a category, groups with any analysed code.
+Unassigned files are not a group for labels, flags and cycles.
+
+## Lenses
+
+<!-- Completed by the lens UI work (tasks.md section 4). -->
+
+The viewer will offer Structure, Heat, Blast radius, Rule spread and Boundaries lenses on the same graph; see [design.md](../../openspec/changes/add-quality-map/design.md).
+
+## Known limits
+
+- Java is covered by three backends and TypeScript by two, and several backends report complexity, so densities are not comparable across languages; use the backend filter. The lint aggregator README states the same limit.
+- Coverage is derived, not reported by the tools (see above); partial runs mark all files of their languages as covered.
+- Large import cycles flatten the blast radius: on Artemis 1,051 Java files form one cycle, so every file in it has the same transitive dependents and the risk ranking orders them by score. `cycleSize` in the analytics makes this visible.
+- Files the lint aggregator excludes (for example directories named `build`, `generated` or `dist`, and `*.generated.*` files) are not analysed even when they are first-party code; on Artemis that hides 6 Java files in a `build` package.
+- Dependencies come from static imports, Angular templates and matched HTTP calls only; reflection, dependency injection by type and dynamic imports are not seen.
 
 ## Tests
 
@@ -22,3 +96,5 @@ The output directory (default `out/<repo name>/`, git-ignored) gets `graph.json`
 npm run typecheck
 npm test
 ```
+
+`tests/findings.test.ts` covers the join, coverage, commit check and validation; `tests/quality.test.ts` covers the analytics on small hand-built fixtures in `tests/fixtures/`.
