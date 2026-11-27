@@ -2,3 +2,11 @@
 	path = references/artemis
 	url = https://github.com/ls1intum/Artemis.git
 	shallow = true
+[submodule "references/keycloak"]
+	path = references/keycloak
+	url = https://github.com/keycloak/keycloak.git
+	shallow = true
+[submodule "references/zulip"]
+	path = references/zulip
+	url = https://github.com/zulip/zulip.git
+	shallow = true

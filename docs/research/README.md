@@ -4,4 +4,4 @@ Findings on candidate repositories, analysis methods, tools and visualization. D
 
 ## Current pages
 
-None yet.
+- [Reference repository candidates](2026-11-27-reference-repository-candidates.md): Keycloak and Zulip proposed as the two repositories of our choice, with LOC measurements and alternatives (2026-11-27)
