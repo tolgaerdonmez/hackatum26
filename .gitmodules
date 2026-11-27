@@ -1,0 +1,4 @@
+[submodule "references/artemis"]
+	path = references/artemis
+	url = https://github.com/ls1intum/Artemis.git
+	shallow = true

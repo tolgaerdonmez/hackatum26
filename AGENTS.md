@@ -20,6 +20,7 @@ Read [docs/project/check24-challenge.md](docs/project/check24-challenge.md) befo
 | `docs/glossary.md` | Shared terms | A term needs a shared definition |
 | `presentations/` | Slide generators and design references; generated output stays ignored | It supports a reusable team presentation |
 | `notes/` | Free-form working notes | It is a draft, scratch or personal note |
+| `references/` | Git submodules of repositories kept for reference (shallow; init with `git submodule update --init --depth 1`) | It is an external repository we read or analyze |
 | `openspec/` | OpenSpec specs (`specs/`), change proposals (`changes/`) and the project schema (`schemas/`) | It plans a code change (see "Spec-driven development with OpenSpec" below) |
 | `.agents/skills/` | Shared agent skills | It is a reusable agent workflow |
 | `.github/` | Issue and PR templates | It configures GitHub |
