@@ -1,0 +1,326 @@
+{
+ "metadata": {
+  "cwd": "<ROOT>",
+  "rulesMeta": {
+   "@typescript-eslint/no-explicit-any": {
+    "docs": {
+     "url": "https://typescript-eslint.io/rules/no-explicit-any"
+    },
+    "type": "suggestion"
+   },
+   "@typescript-eslint/no-unused-vars": {
+    "docs": {
+     "url": "https://typescript-eslint.io/rules/no-unused-vars"
+    },
+    "type": "problem"
+   },
+   "eqeqeq": {
+    "docs": {
+     "url": "https://eslint.org/docs/latest/rules/eqeqeq"
+    },
+    "type": "suggestion"
+   },
+   "max-params": {
+    "docs": {
+     "url": "https://eslint.org/docs/latest/rules/max-params"
+    },
+    "type": "suggestion"
+   },
+   "no-console": {
+    "docs": {
+     "url": "https://eslint.org/docs/latest/rules/no-console"
+    },
+    "type": "suggestion"
+   },
+   "no-empty": {
+    "docs": {
+     "url": "https://eslint.org/docs/latest/rules/no-empty"
+    },
+    "type": "suggestion"
+   },
+   "no-unassigned-vars": {
+    "docs": {
+     "url": "https://eslint.org/docs/latest/rules/no-unassigned-vars"
+    },
+    "type": "problem"
+   }
+  }
+ },
+ "results": [
+  {
+   "errorCount": 3,
+   "filePath": "<ROOT>/src/app.ts",
+   "messages": [
+    {
+     "column": 7,
+     "endColumn": 13,
+     "endLine": 1,
+     "line": 1,
+     "message": "'unused' is assigned a value but never used.",
+     "messageId": "unusedVar",
+     "ruleId": "@typescript-eslint/no-unused-vars",
+     "severity": 2
+    },
+    {
+     "column": 8,
+     "endColumn": 20,
+     "endLine": 3,
+     "line": 3,
+     "message": "Function 'sum' has too many parameters (6). Maximum allowed is 5.",
+     "messageId": "exceed",
+     "ruleId": "max-params",
+     "severity": 1
+    },
+    {
+     "column": 24,
+     "endColumn": 27,
+     "endLine": 3,
+     "line": 3,
+     "message": "Unexpected any. Specify a different type.",
+     "messageId": "unexpectedAny",
+     "ruleId": "@typescript-eslint/no-explicit-any",
+     "severity": 1,
+     "suggestions": [
+      {
+       "desc": "Use `unknown` instead, this will force you to explicitly, and safely assert the type is correct.",
+       "fix": {
+        "range": [
+         42,
+         45
+        ],
+        "text": "unknown"
+       },
+       "messageId": "suggestUnknown"
+      },
+      {
+       "desc": "Use `never` instead, this is useful when instantiating generic type parameters that you don't need to know the type of.",
+       "fix": {
+        "range": [
+         42,
+         45
+        ],
+        "text": "never"
+       },
+       "messageId": "suggestNever"
+      }
+     ]
+    },
+    {
+     "column": 9,
+     "endColumn": 11,
+     "endLine": 4,
+     "line": 4,
+     "message": "Expected '===' and instead saw '=='.",
+     "messageId": "unexpected",
+     "ruleId": "eqeqeq",
+     "severity": 2,
+     "suggestions": [
+      {
+       "data": {
+        "actualOperator": "==",
+        "expectedOperator": "==="
+       },
+       "desc": "Use '===' instead of '=='.",
+       "fix": {
+        "range": [
+         120,
+         122
+        ],
+        "text": "==="
+       },
+       "messageId": "replaceOperator"
+      }
+     ]
+    },
+    {
+     "column": 5,
+     "endColumn": 16,
+     "endLine": 5,
+     "line": 5,
+     "message": "Unexpected console statement.",
+     "messageId": "unexpected",
+     "ruleId": "no-console",
+     "severity": 1,
+     "suggestions": [
+      {
+       "data": {
+        "propertyName": "log"
+       },
+       "desc": "Remove the console.log().",
+       "fix": {
+        "range": [
+         132,
+         151
+        ],
+        "text": ""
+       },
+       "messageId": "removeConsole"
+      }
+     ]
+    },
+    {
+     "column": 1,
+     "endColumn": 60,
+     "endLine": 12,
+     "line": 12,
+     "message": "Definition for rule '@angular-eslint/no-input-rename' was not found.",
+     "ruleId": "@angular-eslint/no-input-rename",
+     "severity": 2
+    }
+   ],
+   "suppressedMessages": [
+    {
+     "column": 3,
+     "endColumn": 12,
+     "endLine": 8,
+     "line": 8,
+     "message": "Unexpected 'debugger' statement.",
+     "messageId": "unexpected",
+     "ruleId": "no-debugger",
+     "severity": 2,
+     "suppressions": [
+      {
+       "justification": "",
+       "kind": "directive"
+      }
+     ]
+    }
+   ],
+   "warningCount": 3
+  },
+  {
+   "errorCount": 1,
+   "filePath": "<ROOT>/src/broken.ts",
+   "messages": [
+    {
+     "column": 21,
+     "fatal": true,
+     "line": 1,
+     "message": "Parsing error: Expression expected.",
+     "ruleId": null,
+     "severity": 2
+    }
+   ],
+   "suppressedMessages": [],
+   "warningCount": 0
+  },
+  {
+   "errorCount": 3,
+   "filePath": "<ROOT>/src/legacy.js",
+   "messages": [
+    {
+     "column": 5,
+     "endColumn": 10,
+     "endLine": 2,
+     "line": 2,
+     "message": "'never' is always 'undefined' because it's never assigned.",
+     "messageId": "unassigned",
+     "ruleId": "no-unassigned-vars",
+     "severity": 2
+    },
+    {
+     "column": 11,
+     "endColumn": 13,
+     "endLine": 3,
+     "line": 3,
+     "message": "Expected '===' and instead saw '=='.",
+     "messageId": "unexpected",
+     "ruleId": "eqeqeq",
+     "severity": 2,
+     "suggestions": [
+      {
+       "data": {
+        "actualOperator": "==",
+        "expectedOperator": "==="
+       },
+       "desc": "Use '===' instead of '=='.",
+       "fix": {
+        "range": [
+         51,
+         53
+        ],
+        "text": "==="
+       },
+       "messageId": "replaceOperator"
+      }
+     ]
+    },
+    {
+     "column": 25,
+     "endColumn": 2,
+     "endLine": 4,
+     "line": 3,
+     "message": "Empty block statement.",
+     "messageId": "unexpected",
+     "ruleId": "no-empty",
+     "severity": 2,
+     "suggestions": [
+      {
+       "data": {
+        "type": "block"
+       },
+       "desc": "Add comment inside empty block statement.",
+       "fix": {
+        "range": [
+         66,
+         67
+        ],
+        "text": " /* empty */ "
+       },
+       "messageId": "suggestComment"
+      }
+     ]
+    }
+   ],
+   "suppressedMessages": [],
+   "warningCount": 0
+  },
+  {
+   "errorCount": 0,
+   "filePath": "<ROOT>/src/view.tsx",
+   "messages": [],
+   "suppressedMessages": [],
+   "warningCount": 0
+  },
+  {
+   "errorCount": 0,
+   "filePath": "<ROOT>/test/app.spec.ts",
+   "messages": [],
+   "suppressedMessages": [],
+   "warningCount": 0
+  },
+  {
+   "errorCount": 0,
+   "filePath": "<ROOT>/dist/bundle.js",
+   "messages": [
+    {
+     "column": 0,
+     "line": 0,
+     "message": "File ignored because of a matching ignore pattern. Use \"--no-ignore\" to disable file ignore settings or use \"--no-warn-ignored\" to suppress this warning.",
+     "nodeType": null,
+     "ruleId": null,
+     "severity": 1
+    }
+   ],
+   "suppressedMessages": [],
+   "warningCount": 1
+  },
+  {
+   "errorCount": 1,
+   "filePath": "/elsewhere/outside.ts",
+   "messages": [
+    {
+     "column": 1,
+     "endColumn": 3,
+     "endLine": 1,
+     "line": 1,
+     "message": "Expected '===' and instead saw '=='.",
+     "ruleId": "eqeqeq",
+     "severity": 2
+    }
+   ],
+   "suppressedMessages": [],
+   "warningCount": 0
+  }
+ ]
+}

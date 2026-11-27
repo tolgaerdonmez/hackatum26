@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<ruleset name="Custom Rules"
+         xmlns="http://pmd.sourceforge.net/ruleset/2.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.sourceforge.io/ruleset_2_0_0.xsd">
+    <description>Written for PMD 6, like many real rulesets.</description>
+    // stray text between rules, as in some real rulesets
+    <rule ref="category/java/bestpractices.xml/UnusedPrivateField"/>
+    <rule ref="category/java/bestpractices.xml/SystemPrintln"/>
+    <rule ref="category/java/errorprone.xml/EmptyIfStmt"/>
+    <rule ref="category/java/codestyle.xml/ShortVariable">
+        <exclude-pattern>.*/dto/.*</exclude-pattern>
+    </rule>
+    <rule ref="category/java/codestyle.xml/LinguisticNaming">
+        <properties>
+            <property name="ignoredAnnotations" value="java.lang.Override|org.junit.jupiter.api.Test"/>
+        </properties>
+    </rule>
+    <rule ref="category/jsp/bestpractices.xml"/>
+    <rule ref="category/plsql/design.xml">
+        <exclude name="NPathComplexity"/>
+    </rule>
+</ruleset>

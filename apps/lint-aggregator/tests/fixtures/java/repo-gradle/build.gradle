@@ -1,0 +1,22 @@
+plugins {
+    id "java"
+    id "checkstyle"
+    id "pmd"
+}
+
+// The comment config/checkstyle/ignored.xml must not be picked up.
+checkstyle {
+    toolVersion = "14.4.0"
+    configFile = file("config/checkstyle/checkstyle.xml")
+}
+
+checkstyleTest {
+    configFile = file("config/checkstyle/checkstyle-test.xml")
+}
+
+pmd {
+    ruleSetFiles = files("config/pmd/ruleset.xml")
+    ruleSets = []
+}
+
+pmdTest.enabled = false

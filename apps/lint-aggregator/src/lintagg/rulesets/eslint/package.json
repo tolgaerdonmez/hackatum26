@@ -1,0 +1,14 @@
+{
+  "name": "lintagg-eslint-baseline",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pinned ESLint toolchain used by the lintagg eslint backend",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.16.0",
+    "globals": "17.14.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0"
+  }
+}

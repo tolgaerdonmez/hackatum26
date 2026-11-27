@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ruleset name="lintagg baseline"
+         xmlns="http://pmd.sourceforge.net/ruleset/2.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.github.io/schema/ruleset_2_0_0.xsd">
+    <description>
+        lintagg baseline for Java, written for PMD 7.30.0. Meant to be comparable across repositories and to say
+        something about quality rather than formatting. PMD runs source-only (no auxclasspath), so rules that need the
+        project's classpath to be precise are left out. Checks that the Checkstyle baseline already covers
+        (cyclomatic and NPath complexity, parameter count, nesting depth, coupling, empty blocks and catch clauses,
+        equals/hashCode, missing switch default, unused and star imports) are left out here so that the two tools
+        complement each other instead of reporting the same thing twice.
+    </description>
+
+    <rule ref="category/java/errorprone.xml">
+        <!-- Covered by the Checkstyle baseline. -->
+        <exclude name="EmptyCatchBlock"/>
+        <exclude name="OverrideBothEqualsAndHashcode"/>
+        <!-- Noisy or opinionated. -->
+        <exclude name="AssignmentInOperand"/>
+        <exclude name="AvoidDuplicateLiterals"/>
+        <exclude name="AvoidFieldNameMatchingMethodName"/>
+        <exclude name="AvoidFieldNameMatchingTypeName"/>
+        <exclude name="AvoidLiteralsInIfCondition"/>
+        <exclude name="NullAssignment"/>
+        <exclude name="ProperLogger"/>
+        <exclude name="ReplaceJavaUtilCalendar"/>
+        <exclude name="ReplaceJavaUtilDate"/>
+        <!-- Need the classpath (Serializable supertypes, test base classes) to avoid false positives. -->
+        <exclude name="MissingSerialVersionUID"/>
+        <exclude name="NonSerializableClass"/>
+        <exclude name="TestClassWithoutTestCases"/>
+        <exclude name="CompareObjectsWithEquals"/>
+        <!-- Deprecated aliases kept by PMD 7 that would only duplicate their replacements. -->
+        <exclude name="AvoidCatchingNPE"/>
+        <exclude name="AvoidCatchingThrowable"/>
+        <exclude name="AvoidLosingExceptionInformation"/>
+        <exclude name="CheckSkipResult"/>
+        <exclude name="DontImportSun"/>
+        <exclude name="UselessOperationOnImmutable"/>
+        <exclude name="UselessPureMethodCall"/>
+    </rule>
+
+    <rule ref="category/java/bestpractices.xml">
+        <!-- Covered by the Checkstyle baseline. -->
+        <exclude name="NonExhaustiveSwitch"/>
+        <exclude name="OnDemandImport"/>
+        <!-- Noisy or opinionated. -->
+        <exclude name="AccessorClassGeneration"/>
+        <exclude name="AccessorMethodGeneration"/>
+        <exclude name="ControlFlowInTest"/>
+        <exclude name="ExhaustiveSwitchHasDefault"/>
+        <exclude name="GuardLogStatement"/>
+        <exclude name="ImplicitFunctionalInterface"/>
+        <exclude name="JUnitJupiterTestShouldBePackagePrivate"/>
+        <exclude name="OneDeclarationPerLine"/>
+        <exclude name="UnitTestAssertionsShouldIncludeMessage"/>
+        <exclude name="UnitTestContainsTooManyAsserts"/>
+        <exclude name="UnnecessaryWarningSuppression"/>
+        <exclude name="UseVarargs"/>
+        <!-- Need the classpath (supertypes, assertion libraries, enum types) to avoid false positives. -->
+        <exclude name="MissingOverride"/>
+        <exclude name="UnitTestShouldIncludeAssert"/>
+        <exclude name="UseEnumCollections"/>
+        <exclude name="EnumComparison"/>
+        <exclude name="UnitTestShouldUseAfterAnnotation"/>
+        <exclude name="UnitTestShouldUseBeforeAnnotation"/>
+        <exclude name="UnitTestShouldUseTestAnnotation"/>
+    </rule>
+
+    <rule ref="category/java/design.xml">
+        <!-- Covered by the Checkstyle baseline. -->
+        <exclude name="AvoidDeeplyNestedIfStmts"/>
+        <exclude name="CouplingBetweenObjects"/>
+        <exclude name="CyclomaticComplexity"/>
+        <exclude name="ExcessiveImports"/>
+        <exclude name="ExcessiveParameterList"/>
+        <exclude name="NcssCount"/>
+        <exclude name="NPathComplexity"/>
+        <!-- Noisy, opinionated, or need project-specific configuration. -->
+        <exclude name="AvoidUncheckedExceptionsInSignatures"/>
+        <exclude name="ClassWithOnlyPrivateConstructorsShouldBeFinal"/>
+        <exclude name="DataClass"/>
+        <exclude name="ExcessivePublicCount"/>
+        <exclude name="InvalidJavaBean"/>
+        <exclude name="LawOfDemeter"/>
+        <exclude name="LoosePackageCoupling"/>
+        <exclude name="PublicMemberInNonPublicType"/>
+        <exclude name="SignatureDeclareThrowsException"/>
+        <exclude name="SwitchDensity"/>
+        <exclude name="TooManyFields"/>
+        <!-- Mostly test classes with many test methods on Artemis (1,227 findings, 64% in tests); GodClass and the
+             Checkstyle size and coupling checks already cover large classes. -->
+        <exclude name="TooManyMethods"/>
+        <!-- Deprecated aliases. -->
+        <exclude name="AvoidCatchingGenericException"/>
+        <exclude name="UseObjectForClearerAPI"/>
+    </rule>
+
+    <rule ref="category/java/performance.xml">
+        <!-- Micro-optimisations and noise. -->
+        <exclude name="AvoidInstantiatingObjectsInLoops"/>
+        <exclude name="ConsecutiveAppendsShouldReuse"/>
+        <exclude name="ConsecutiveLiteralAppends"/>
+        <exclude name="InsufficientStringBufferDeclaration"/>
+        <exclude name="RedundantFieldInitializer"/>
+        <exclude name="TooFewBranchesForSwitch"/>
+        <!-- Deprecated aliases. -->
+        <exclude name="AddEmptyString"/>
+        <exclude name="UseArrayListInsteadOfVector"/>
+    </rule>
+
+    <rule ref="category/java/multithreading.xml">
+        <!-- Opinionated or only meaningful in a J2EE container. -->
+        <exclude name="AvoidSynchronizedAtMethodLevel"/>
+        <exclude name="AvoidSynchronizedStatement"/>
+        <exclude name="AvoidUsingVolatile"/>
+        <exclude name="DoNotUseThreads"/>
+        <exclude name="UseConcurrentHashMap"/>
+    </rule>
+
+    <rule ref="category/java/security.xml"/>
+
+    <!-- The few code style rules that point at real problems rather than formatting or naming taste. -->
+    <rule ref="category/java/codestyle.xml/IdenticalCatchBranches"/>
+    <rule ref="category/java/codestyle.xml/AvoidUsingNativeCode"/>
+</ruleset>

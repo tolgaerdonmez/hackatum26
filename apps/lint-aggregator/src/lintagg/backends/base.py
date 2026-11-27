@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, List, Sequence, Tuple
+from typing import Callable, List, Optional, Sequence, Tuple
 
 from ..files import SourceFile
 from ..model import FileMetric, Finding
@@ -28,6 +28,8 @@ class BackendOutput:
     tool_version: str
     findings: List[Finding] = field(default_factory=list)
     file_metrics: List[FileMetric] = field(default_factory=list)
+    # Set when the backend analysed fewer files than it was given (for example a repo config's scope).
+    files_analyzed: Optional[int] = None
 
 
 class Backend:

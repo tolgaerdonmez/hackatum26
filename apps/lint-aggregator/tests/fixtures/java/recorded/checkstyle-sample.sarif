@@ -1,0 +1,258 @@
+{
+ "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
+ "runs": [
+  {
+   "results": [
+    {
+     "level": "warning",
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "file:/work/sample/src/main/java/com/example/Broken.java"
+        },
+        "region": {
+         "startLine": 1
+        }
+       }
+      }
+     ],
+     "message": {
+      "text": "Java specific (TreeWalker-based) modules are skipped due to an exception during parsing - IllegalStateException occurred while parsing file /work/sample/src/main/java/com/example/Broken.java."
+     },
+     "ruleId": "com.puppycrawl.tools.checkstyle.TreeWalker"
+    },
+    {
+     "level": "note",
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "file:/work/sample/src/main/java/com/example/Sample.java"
+        },
+        "region": {
+         "startLine": 1
+        }
+       }
+      }
+     ],
+     "message": {
+      "id": "maxLen.file",
+      "text": "File length is 55 lines (max allowed is 10)."
+     },
+     "ruleId": "com.puppycrawl.tools.checkstyle.checks.sizes.FileLengthCheck"
+    },
+    {
+     "level": "warning",
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "file:/work/sample/src/main/java/com/example/Sample.java"
+        },
+        "region": {
+         "startColumn": 17,
+         "startLine": 3
+        }
+       }
+      }
+     ],
+     "message": {
+      "id": "import.avoidStar",
+      "text": "Using the '.*' form of import should be avoided - java.util.*."
+     },
+     "ruleId": "com.puppycrawl.tools.checkstyle.checks.imports.AvoidStarImportCheck#noStars"
+    },
+    {
+     "level": "warning",
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "file:/work/sample/src/main/java/com/example/Sample.java"
+        },
+        "region": {
+         "startColumn": 8,
+         "startLine": 4
+        }
+       }
+      }
+     ],
+     "message": {
+      "id": "import.unused",
+      "text": "Unused import - java.io.File."
+     },
+     "ruleId": "com.puppycrawl.tools.checkstyle.checks.imports.UnusedImportsCheck"
+    },
+    {
+     "level": "warning",
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "file:/work/sample/src/main/java/com/example/Sample.java"
+        },
+        "region": {
+         "startColumn": 17,
+         "startLine": 14
+        }
+       }
+      }
+     ],
+     "message": {
+      "id": "nested.if.depth",
+      "text": "Nested if-else depth is 2 (max allowed is 1)."
+     },
+     "ruleId": "com.puppycrawl.tools.checkstyle.checks.coding.NestedIfDepthCheck"
+    },
+    {
+     "level": "warning",
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "file:/work/sample/src/main/java/com/example/Sample.java"
+        },
+        "region": {
+         "startColumn": 21,
+         "startLine": 15
+        }
+       }
+      }
+     ],
+     "message": {
+      "id": "nested.if.depth",
+      "text": "Nested if-else depth is 3 (max allowed is 1)."
+     },
+     "ruleId": "com.puppycrawl.tools.checkstyle.checks.coding.NestedIfDepthCheck"
+    },
+    {
+     "level": "warning",
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "file:/work/sample/src/main/java/com/example/Sample.java"
+        },
+        "region": {
+         "startColumn": 9,
+         "startLine": 21
+        }
+       }
+      }
+     ],
+     "message": {
+      "id": "missing.switch.default",
+      "text": "switch without \"default\" clause."
+     },
+     "ruleId": "com.puppycrawl.tools.checkstyle.checks.coding.MissingSwitchDefaultCheck"
+    },
+    {
+     "level": "error",
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "file:/work/sample/src/main/java/com/example/Sample.java"
+        },
+        "region": {
+         "startColumn": 43,
+         "startLine": 35
+        }
+       }
+      }
+     ],
+     "message": {
+      "id": "catch.block.empty",
+      "text": "Empty catch block."
+     },
+     "ruleId": "com.puppycrawl.tools.checkstyle.checks.blocks.EmptyCatchBlockCheck"
+    },
+    {
+     "level": "warning",
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "file:/work/sample/src/main/java/com/example/Sample.java"
+        },
+        "region": {
+         "startColumn": 5,
+         "startLine": 43
+        }
+       }
+      }
+     ],
+     "message": {
+      "id": "equals.noHashCode",
+      "text": "Definition of 'equals()' without corresponding definition of 'hashCode()'."
+     },
+     "ruleId": "com.puppycrawl.tools.checkstyle.checks.coding.EqualsHashCodeCheck"
+    }
+   ],
+   "tool": {
+    "driver": {
+     "downloadUri": "https://github.com/checkstyle/checkstyle/releases/",
+     "fullName": "Checkstyle",
+     "informationUri": "https://checkstyle.org/",
+     "language": "en",
+     "name": "Checkstyle",
+     "organization": "Checkstyle",
+     "rules": [
+      {
+       "id": "com.puppycrawl.tools.checkstyle.TreeWalker",
+       "shortDescription": {
+        "text": "TreeWalker"
+       }
+      },
+      {
+       "id": "com.puppycrawl.tools.checkstyle.checks.sizes.FileLengthCheck",
+       "shortDescription": {
+        "text": "FileLength"
+       }
+      },
+      {
+       "id": "com.puppycrawl.tools.checkstyle.checks.imports.AvoidStarImportCheck#noStars",
+       "shortDescription": {
+        "text": "AvoidStarImport"
+       }
+      },
+      {
+       "id": "com.puppycrawl.tools.checkstyle.checks.imports.UnusedImportsCheck",
+       "shortDescription": {
+        "text": "UnusedImports"
+       }
+      },
+      {
+       "id": "com.puppycrawl.tools.checkstyle.checks.coding.NestedIfDepthCheck",
+       "shortDescription": {
+        "text": "NestedIfDepth"
+       }
+      },
+      {
+       "id": "com.puppycrawl.tools.checkstyle.checks.coding.MissingSwitchDefaultCheck",
+       "shortDescription": {
+        "text": "MissingSwitchDefault"
+       }
+      },
+      {
+       "id": "com.puppycrawl.tools.checkstyle.checks.blocks.EmptyCatchBlockCheck",
+       "shortDescription": {
+        "text": "EmptyCatchBlock"
+       }
+      },
+      {
+       "id": "com.puppycrawl.tools.checkstyle.checks.coding.EqualsHashCodeCheck",
+       "shortDescription": {
+        "text": "EqualsHashCode"
+       }
+      }
+     ],
+     "semanticVersion": "14.4.0",
+     "version": "14.4.0"
+    }
+   }
+  }
+ ],
+ "version": "2.1.0"
+}

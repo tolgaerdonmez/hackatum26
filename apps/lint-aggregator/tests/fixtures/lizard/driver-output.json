@@ -1,0 +1,126 @@
+{
+ "files": [
+  {
+   "functions": [
+    {
+     "ccn": 1,
+     "end_line": 12,
+     "long_name": "Grader::Grader( List<String> names)",
+     "name": "Grader::Grader",
+     "nloc": 3,
+     "parameters": 1,
+     "start_line": 10,
+     "tokens": 16
+    },
+    {
+     "ccn": 17,
+     "end_line": 45,
+     "long_name": "Grader::grade( int points , boolean late , boolean plagiarism)",
+     "name": "Grader::grade",
+     "nloc": 32,
+     "parameters": 3,
+     "start_line": 14,
+     "tokens": 140
+    },
+    {
+     "ccn": 1,
+     "end_line": 49,
+     "long_name": "Grader::size()",
+     "name": "Grader::size",
+     "nloc": 3,
+     "parameters": 0,
+     "start_line": 47,
+     "tokens": 12
+    }
+   ],
+   "nloc": 44,
+   "path": "Grader.java",
+   "token_count": 202
+  },
+  {
+   "functions": [
+    {
+     "ccn": 1,
+     "end_line": 15,
+     "long_name": "constructor ( private readonly http , private readonly account , private readonly storage , private readonly translate , private readonly alerts , private readonly router , private readonly profile , )",
+     "name": "constructor",
+     "nloc": 9,
+     "parameters": 7,
+     "start_line": 7,
+     "tokens": 46
+    },
+    {
+     "ccn": 4,
+     "end_line": 24,
+     "long_name": "find ( items , key , value )",
+     "name": "find",
+     "nloc": 8,
+     "parameters": 3,
+     "start_line": 17,
+     "tokens": 54
+    },
+    {
+     "ccn": 1,
+     "end_line": 27,
+     "long_name": "(anonymous)",
+     "name": "(anonymous)",
+     "nloc": 1,
+     "parameters": 1,
+     "start_line": 27,
+     "tokens": 7
+    },
+    {
+     "ccn": 1,
+     "end_line": 28,
+     "long_name": "titles ( items )",
+     "name": "titles",
+     "nloc": 3,
+     "parameters": 1,
+     "start_line": 26,
+     "tokens": 24
+    }
+   ],
+   "nloc": 25,
+   "path": "course.service.ts",
+   "token_count": 180
+  },
+  {
+   "functions": [],
+   "nloc": 0,
+   "path": "empty.py",
+   "token_count": 0
+  },
+  {
+   "error": "cannot read file: No such file or directory",
+   "path": "missing.py"
+  },
+  {
+   "functions": [
+    {
+     "ccn": 1,
+     "end_line": 96,
+     "long_name": "build_table( rows )",
+     "name": "build_table",
+     "nloc": 93,
+     "parameters": 1,
+     "start_line": 4,
+     "tokens": 1001
+    },
+    {
+     "ccn": 1,
+     "end_line": 100,
+     "long_name": "empty( )",
+     "name": "empty",
+     "nloc": 2,
+     "parameters": 0,
+     "start_line": 99,
+     "tokens": 5
+    }
+   ],
+   "nloc": 95,
+   "path": "table.py",
+   "token_count": 1009
+  }
+ ],
+ "version": "1.26.1"
+}

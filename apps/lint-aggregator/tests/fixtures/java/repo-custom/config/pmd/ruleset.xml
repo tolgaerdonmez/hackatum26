@@ -1,0 +1,5 @@
+<?xml version="1.0"?>
+<ruleset name="company" xmlns="http://pmd.sourceforge.net/ruleset/2.0.0">
+    <description>Needs a jar with company rules.</description>
+    <rule name="CompanyRule" class="com.example.pmd.CompanyRule" message="company rule" language="java"/>
+</ruleset>

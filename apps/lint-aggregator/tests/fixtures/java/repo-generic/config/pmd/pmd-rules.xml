@@ -1,0 +1,5 @@
+<?xml version="1.0"?>
+<ruleset name="rules" xmlns="http://pmd.sourceforge.net/ruleset/2.0.0">
+    <description>Generic location.</description>
+    <rule ref="category/java/bestpractices.xml/SystemPrintln"/>
+</ruleset>
