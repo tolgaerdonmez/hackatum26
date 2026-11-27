@@ -84,6 +84,8 @@ def _one_run(
         base_ctx.log("[%s/%s] analysing %d files" % (backend.name, ruleset, len(files)))
         output = backend.run(ctx, ruleset, files)
         info.tool_version = output.tool_version
+        if output.files_analyzed is not None:
+            info.files_analyzed = output.files_analyzed
         _clean(output.findings, backend, ruleset, known)
         for metric in output.file_metrics:
             source = known.get(metric.path)

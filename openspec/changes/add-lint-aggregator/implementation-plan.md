@@ -77,6 +77,14 @@
 - **Choice**: `unittest`; tests that need a real tool are skipped when it cannot be obtained.
 - **Rationale**: D1.
 
+### D10: Repository rulesets written for an older tool version
+
+- **Options considered**:
+  - Skip the `repo` run when the pinned tool rejects the target's ruleset - loses the comparison for repositories such as Artemis, whose PMD ruleset targets PMD 6.
+  - Adapt a copy of the ruleset (drop rules that no longer exist or belong to other languages, fix syntax the pinned version rejects) and log every change.
+- **Choice**: Adapt a copy and log the changes; skip only when nothing runnable is left or a custom check is required.
+- **Rationale**: Spec "Baseline and repository rulesets"; found while implementing the PMD backend.
+
 ## File / Module Layout
 
 All new, under `apps/lint-aggregator/`:
