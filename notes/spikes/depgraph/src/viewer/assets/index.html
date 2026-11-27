@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>depgraph</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg class="mark" viewBox="0 0 20 20" aria-hidden="true"><circle cx="5" cy="5" r="3"/><circle cx="15" cy="7" r="2.2"/><circle cx="8" cy="15" r="2.6"/><path d="M7.5 6.5l5.3 0.9M6 7.8l1.3 4.6M13.8 9l-3.9 4.2"/></svg>
+    <span class="title">depgraph</span>
+    <span class="repo" id="repo"></span>
+  </div>
+  <div class="search">
+    <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+    <input id="q" type="search" placeholder="Search files and feature groups" autocomplete="off" spellcheck="false">
+    <kbd>/</kbd>
+    <div id="results" class="results" hidden></div>
+  </div>
+  <div class="filters">
+    <label class="switch"><input type="checkbox" id="hideTests"><span class="track"></span>Hide tests</label>
+    <div class="seg" id="kinds" role="group" aria-label="Edge kinds"></div>
+  </div>
+</header>
+<main>
+  <section class="stage">
+    <div id="cy"></div>
+    <div class="crumbs" id="crumbs"></div>
+    <div class="hud-bottom">
+      <div class="legend" id="legend"></div>
+      <div class="threshold" id="threshold">
+        <label for="w">Show group dependencies with at least <output id="wOut">1</output> file edges</label>
+        <input type="range" id="w" min="0" max="0" value="0" step="1">
+        <span id="wInfo"></span>
+      </div>
+      <button class="ghost" id="fit" title="Fit graph to screen (F)">Fit</button>
+    </div>
+    <div id="tip" class="tip" hidden></div>
+  </section>
+  <aside class="panel" id="panel"></aside>
+</main>
+<div id="toast" class="toast" hidden></div>
+<script src="cytoscape.min.js"></script>
+<script src="graph-data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
