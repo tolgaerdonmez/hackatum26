@@ -8,15 +8,52 @@ import { buildGroups, suggestFeatures } from './groups/index.js';
 import { emitViewer } from './viewer/emit.js';
 import type { FeaturesFile, Graph, Loc } from './types.js';
 
-function arg(name: string): string | undefined {
-    const i = process.argv.indexOf(`--${name}`);
-    return i >= 0 ? process.argv[i + 1] : undefined;
+const USAGE = `Usage: npm run depgraph -- <repo> [options]
+
+Builds the file dependency graph of a git checkout, groups files into features and writes
+graph.json, features.suggested.yml and a static viewer (index.html) into the output directory.
+
+Arguments:
+  <repo>               Path to the git checkout to analyse (default: current directory)
+
+Options:
+  --out <dir>          Output directory (default: out/<repo name>)
+  --features <file>    Declared feature groups, YAML (default: features/<repo name>.yml if it exists)
+  -h, --help           Show this help
+`;
+
+interface Options { repo: string; out?: string; features?: string }
+
+function parseArgs(argv: string[]): Options {
+    const opts: Partial<Options> = {};
+    const valued = new Set(['out', 'features']);
+    for (let i = 0; i < argv.length; i++) {
+        const a = argv[i];
+        if (a === '-h' || a === '--help') { process.stdout.write(USAGE); process.exit(0); }
+        if (a.startsWith('--')) {
+            const [name, inline] = a.slice(2).split(/=(.*)/s, 2);
+            if (!valued.has(name)) fail(`unknown option --${name}`);
+            const value = inline ?? argv[++i];
+            if (value === undefined || value === '') fail(`--${name} needs a value`);
+            (opts as Record<string, string>)[name] = value;
+        } else if (opts.repo === undefined) opts.repo = a;
+        else fail(`unexpected argument ${a}`);
+    }
+    return { repo: opts.repo ?? '.', ...opts };
 }
 
-const repoRoot = path.resolve(process.argv[2] ?? '.');
+function fail(msg: string): never {
+    process.stderr.write(`depgraph: ${msg}\n\n${USAGE}`);
+    process.exit(2);
+}
+
+const opts = parseArgs(process.argv.slice(2));
+const repoRoot = path.resolve(opts.repo);
+if (!existsSync(repoRoot)) fail(`repository not found: ${repoRoot}`);
 const name = path.basename(repoRoot);
-const outDir = path.resolve(arg('out') ?? path.join('out', name));
-const featuresPath = arg('features') ?? path.join('features', `${name}.yml`);
+const outDir = path.resolve(opts.out ?? path.join('out', name));
+const featuresPath = opts.features ?? path.join('features', `${name}.yml`);
+if (opts.features && !existsSync(featuresPath)) fail(`features file not found: ${featuresPath}`);
 const time = <T>(label: string, fn: () => T): T => {
     const t = Date.now();
     const r = fn();

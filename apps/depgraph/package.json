@@ -1,10 +1,11 @@
 {
   "name": "depgraph",
   "version": "1.0.0",
-  "description": "",
+  "description": "File dependency graph with feature groups, findings layer and a static viewer",
   "scripts": {
     "depgraph": "tsx src/cli.ts",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "test": "tsx --test tests/*.test.ts"
   },
   "keywords": [],
   "author": "",
