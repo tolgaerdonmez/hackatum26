@@ -109,3 +109,52 @@ export interface Graph extends GroupResult {
 export interface FeaturesFile {
     groups: Record<string, { name?: string; include: string[]; exclude?: string[] }>;
 }
+
+/*
+ * Lint aggregator result file (`findings.json`, schema_version 1), as written by apps/lint-aggregator.
+ * Only the fields depgraph reads are typed; see apps/lint-aggregator/README.md for the full schema.
+ */
+
+export type LintSeverity = 'error' | 'warning' | 'note';
+
+export interface LintRun {
+    backend: string;
+    ruleset: string;
+    status: 'ok' | 'skipped' | 'failed';
+    tool: string;
+    tool_version: string;
+    reason: string;
+    files_analyzed: number;
+    finding_count: number;
+}
+
+export interface LintFinding {
+    backend: string;
+    ruleset: string;
+    rule: string;
+    severity: LintSeverity;
+    category: string;
+    /** Repo-relative posix path, same convention as FileNode.id. */
+    path: string;
+    start_line: number | null;
+    end_line: number | null;
+    message: string;
+    rule_url: string;
+    is_test: boolean;
+}
+
+export interface LintFileMetric {
+    path: string;
+    language: string;
+    nloc: number | null;
+}
+
+export interface FindingsFile {
+    schema_version: 1;
+    target: { name: string; commit: string | null; remote_url: string | null };
+    /** Discovered source files per lint aggregator language. */
+    source_files: Record<string, number>;
+    runs: LintRun[];
+    file_metrics: LintFileMetric[];
+    findings: LintFinding[];
+}

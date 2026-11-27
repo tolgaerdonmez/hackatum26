@@ -2,6 +2,7 @@ import { copyFileSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { ViewerFindings } from '../findings.js';
 import type { Graph } from '../types.js';
 
 const KINDS = ['import', 'template', 'http'] as const;
@@ -9,10 +10,11 @@ const KINDS = ['import', 'template', 'http'] as const;
 /**
  * Compact, column-oriented form of the graph for the browser.
  * File paths and import specifiers are interned once; edges reference them by index.
- * The viewer (assets/app.js) decodes this into typed arrays at load.
+ * The viewer (assets/app.js) decodes this into typed arrays at load; assets/quality.js analyses the findings block.
+ * v2 added the optional `findings` block (present only when built with --findings); everything else is as in v1.
  */
 export interface ViewerData {
-    v: 1;
+    v: 2;
     repo: Graph['repo'];
     totals: Graph['totals'];
     cycles: string[][];
@@ -23,9 +25,10 @@ export interface ViewerData {
     kinds: readonly string[];
     specs: string[];
     edges: { from: number[]; to: number[]; kind: number[]; line: number[]; spec: number[] };
+    findings?: ViewerFindings;
 }
 
-export function toViewerData(graph: Graph): ViewerData {
+export function toViewerData(graph: Graph, findings?: ViewerFindings): ViewerData {
     const fileIndex = new Map<string, number>();
     graph.files.forEach((f, i) => fileIndex.set(f.id, i));
 
@@ -77,7 +80,7 @@ export function toViewerData(graph: Graph): ViewerData {
     for (const u of graph.unresolved) if (u.external) external++;
 
     return {
-        v: 1,
+        v: 2,
         repo: graph.repo,
         totals: graph.totals,
         cycles: graph.cycles,
@@ -88,6 +91,7 @@ export function toViewerData(graph: Graph): ViewerData {
         kinds: KINDS,
         specs,
         edges,
+        ...(findings ? { findings } : {}),
     };
 }
 
@@ -99,7 +103,7 @@ function assetsDir(): string {
  * Writes a static, offline viewer into `outDir`: index.html, its CSS/JS, cytoscape.min.js and graph-data.js
  * (which assigns `window.__DEPGRAPH__`). Opens directly via file://, no server or network needed.
  */
-export function emitViewer(graph: Graph, outDir: string): void {
+export function emitViewer(graph: Graph, outDir: string, findings?: ViewerFindings): void {
     mkdirSync(outDir, { recursive: true });
 
     const src = assetsDir();
@@ -109,6 +113,6 @@ export function emitViewer(graph: Graph, outDir: string): void {
     copyFileSync(require.resolve('cytoscape/dist/cytoscape.min.js'), path.join(outDir, 'cytoscape.min.js'));
 
     // JSON.parse on a string literal is parsed much faster by JS engines than an equivalent object literal.
-    const json = JSON.stringify(toViewerData(graph));
+    const json = JSON.stringify(toViewerData(graph, findings));
     writeFileSync(path.join(outDir, 'graph-data.js'), `window.__DEPGRAPH__ = JSON.parse(${JSON.stringify(json)});\n`);
 }
