@@ -1,0 +1,7 @@
+{
+  "name": "hackatum26",
+  "private": true,
+  "devDependencies": {
+    "@fission-ai/openspec": "2.1.1"
+  }
+}

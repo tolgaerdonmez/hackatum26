@@ -1,0 +1,27 @@
+# hackatum26
+
+Team repository for HackaTUM 2026, working on the CHECK24 challenge: judging the code quality of large repositories.
+We analyze three of them and deliver an interactive visualization and a quality report for each.
+The [challenge brief](docs/project/check24-challenge.md) is the source of truth for the task and the judging criteria.
+This repository holds everything for the project: documentation, team notes, and later the code.
+
+## Where things live
+
+| Path | What |
+| --- | --- |
+| [docs/](docs/README.md) | Documentation and wiki: challenge brief, architecture, decisions, research, meetings |
+| [presentations/](presentations/README.md) | Slide generators and design references |
+| [notes/](notes/README.md) | Free-form team notes |
+| [openspec/](openspec/config.yaml) | Specs and change proposals for code work |
+| [AGENTS.md](AGENTS.md) | Instructions for AI coding agents and how we work |
+
+## Getting started
+
+1. Clone the repository, using the clone URL shown on its GitHub page.
+2. Read the [challenge brief](docs/project/check24-challenge.md), then [docs/README.md](docs/README.md).
+3. For code work, run `npm install` to get the pinned OpenSpec CLI, then use it as `npx openspec ...`.
+4. Optional: open the repository folder as an Obsidian vault. In Obsidian's settings, turn off `Use [[Wikilinks]]` and set `New link format` to `Relative path to file` so links also work on GitHub.
+
+Using an AI agent? It should read [AGENTS.md](AGENTS.md) first; most tools do this on their own.
+
+The repository is private. Do not share it outside the team without agreement.
