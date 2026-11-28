@@ -969,7 +969,7 @@
   // ------------------------------------------------------------------ crumbs + legend
   // The breadcrumb is a path only ("Artemis / exercise"); how to read the graph sits behind the "?" button. Cluster
   // mode (clusters.js) keeps its one-line question while it colours the graph.
-  const REPO_NAME = (() => { const n = String((D.repo && D.repo.name) || 'Repository'); return n.charAt(0).toUpperCase() + n.slice(1); })();
+  const REPO_NAME = String((D.repo && D.repo.name) || 'Repository');
   let helpOpen = false;
   function helpHTML() {
     if (S.view === 'overview') {
@@ -997,10 +997,10 @@
     const boxCrumbs = CL && CL.crumbsHTML();
     const clusterLine = (CL && CL.questionHTML()) || '';
     if (boxCrumbs) c.innerHTML = boxCrumbs;
-    else if (S.view === 'overview') c.innerHTML = `<div class="path"><b>${esc(REPO_NAME)}</b></div>${helpBits()}${clusterLine}`;
+    else if (S.view === 'overview') c.innerHTML = `<div class="path"><b>All modules</b></div>${helpBits()}${clusterLine}`;
     else {
       const g = G[GV.gi];
-      c.innerHTML = `<div class="path"><a data-act="overview" title="Back to all modules (Esc)">${esc(REPO_NAME)}</a><span class="sep">/</span><b>${esc(g.name)}</b></div>${helpBits()}${clusterLine}`;
+      c.innerHTML = `<div class="path"><a data-act="overview" title="Back to all modules (Esc)">All modules</a><span class="sep">/</span><b>${esc(g.name)}</b></div>${helpBits()}${clusterLine}`;
     }
     const lg = $('legend');
     const lensLegend = (CL && CL.legendHTML()) || (L && L.legendHTML());
@@ -1099,7 +1099,7 @@
       <div class="note">${fmt(D.unresolved.internal)} imports did not resolve to a file of the repository (${fmt(D.unresolved.external)} more point outside it).</div>`;
     const cycleBody = cycles.map((c) => `<div class="cyc"><span class="note">${c.length} of ${NG} modules depend on each other</span><div class="chips">${c.map((g) => `<span class="chip" data-act="group" data-g="${g}">${esc(G[g].name)}</span>`).join('')}</div></div>`).join('');
     setPanel(`
-      <div class="head"><div><h1>${esc(REPO_NAME)}</h1><div class="sub">${D.repo.commit ? 'commit <code title="' + esc(D.repo.commit) + '">' + esc(D.repo.commit.slice(0, 8)) + '</code> · ' : ''}how the code is built</div></div></div>
+      <div class="head"><div><h1>Overview</h1>${D.repo.commit ? '<div class="sub">commit <code title="' + esc(D.repo.commit) + '">' + esc(D.repo.commit.slice(0, 8)) + '</code></div>' : ''}</div></div>
       <div class="stats s4">
         <div><div class="v">${fmt(NG)}</div><div class="k">modules</div></div>
         <div><div class="v">${fmt(T.files)}</div><div class="k">files</div></div>
@@ -1540,9 +1540,12 @@
     });
     const extra = view === 'more' ? MORE_LENSES.find((m) => m.lens === lens) : null;
     $('moreMenu').querySelectorAll('[data-view-lens]').forEach((b) => b.classList.toggle('on', b.dataset.viewLens === lens));
-    $('moreBtn').classList.toggle('on', !!extra);
-    $('moreBtn').querySelector('.mlbl').textContent = extra ? extra.name : 'More';
+    // the full report (body.mpage) and Compare groupings (body.compare) are reached from More too: it names them
+    const page = document.body.classList.contains('mpage') ? 'Full report' : document.body.classList.contains('compare') ? 'Compare groupings' : null;
+    $('moreBtn').classList.toggle('on', !!(page || extra));
+    $('moreBtn').querySelector('.mlbl').textContent = page || (extra ? extra.name : 'More');
   }
+  new MutationObserver(syncShell).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
   // ------------------------------------------------------------------ boot
   $('repo').innerHTML = `<b>${esc(REPO_NAME)}</b>${D.repo.commit ? `<code title="Commit ${esc(D.repo.commit)}">${esc(D.repo.commit.slice(0, 8))}</code>` : ''}`;
