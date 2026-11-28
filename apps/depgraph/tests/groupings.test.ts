@@ -220,3 +220,32 @@ test('regrouping: clusters under five files are folded into one box', () => {
     const none = GH.partition(['a', 'a', null]);
     assert.equal(GH.foldSmall(none, 1), none);
 });
+
+test('non-feature buckets under the Hide tests filter: rows agree with the totals, hidden tests are counted', () => {
+    // bucket indexes as in BUCKETS: config 3, docs 5, tests 6, other 7; -1 = no bucket
+    const BUCKETS = ['generated', 'templates', 'ci', 'config', 'scripts', 'docs', 'tests', 'other'];
+    const files = [
+        { b: 7, code: 5, test: false }, { b: 6, code: 40, test: true }, { b: 3, code: 10, test: false }, { b: -1, code: 1, test: false },
+        { b: 6, code: 60, test: true }, { b: 5, code: 2, test: false }, { b: 3, code: 7, test: true },
+    ];
+    const ids = files.map((_, i) => i);
+    const split = (hideTests: boolean, fs = ids) => GH.bucketRows(fs, (f: number) => files[f].b, (f: number) => files[f].code, (f: number) => !hideTests || !files[f].test, (f: number) => files[f].test);
+    const name = (r: { b: number }) => (r.b < 0 ? 'none' : BUCKETS[r.b]);
+
+    const shown = split(false);
+    assert.deepEqual(shown.rows.map(name), ['config', 'docs', 'tests', 'other', 'none'], 'bucket order, no bucket last');
+    assert.deepEqual(shown.rows.find((r: { b: number }) => r.b === 6).files, [1, 4]);
+    assert.equal(shown.rows.find((r: { b: number }) => r.b === 6).loc, 100);
+    assert.deepEqual([shown.files, shown.loc, shown.hidden, shown.hiddenTests], [7, 125, 0, 0]);
+
+    // Hide tests: the tests bucket goes, and so does a test file sorted elsewhere (older data: config); both counted
+    const hidden = split(true);
+    assert.deepEqual(hidden.rows.map(name), ['config', 'docs', 'other', 'none']);
+    assert.equal(hidden.files, hidden.rows.reduce((s: number, r: { files: number[] }) => s + r.files.length, 0));
+    assert.deepEqual([hidden.files, hidden.loc, hidden.hidden, hidden.hiddenTests], [4, 18, 3, 3]);
+
+    // "Not a feature" holding only tests: nothing to list, every file accounted for as hidden
+    const onlyTests = split(true, [1, 4]);
+    assert.deepEqual([onlyTests.rows, onlyTests.files, onlyTests.hiddenTests], [[], 0, 2]);
+    assert.deepEqual(split(true, []), { rows: [], files: 0, loc: 0, hidden: 0, hiddenTests: 0 });
+});

@@ -205,5 +205,27 @@
     return [...M.values()].sort((x, y) => y.edges.length - x.edges.length || x.a - y.a || x.b - y.b);
   }
 
-  root.DepgraphGroupings = { rankLabels, crosstab, bestMatch, partition, topLabels, dominantPrefix, sideOf, clusterName, foldSmall, boxEdges, SIDE_NAMES };
+  /**
+   * Files without a feature group per non-feature bucket, under a file filter (the "Not a feature" panel and its graph
+   * nodes). bucket(f) is an index into the bucket list (-1 = no bucket), code(f) the lines of code, ok(f) the filter
+   * ("Hide tests"), test(f) the test flag. Returns { rows: [{ b, files, loc }] in bucket order with "no bucket" last,
+   * files and loc (the rows' totals, so a header count always matches the list), hidden (files the filter left out),
+   * hiddenTests (those of them that are test files) }.
+   */
+  function bucketRows(files, bucket, code, ok, test) {
+    const by = new Map();
+    let n = 0, loc = 0, hidden = 0, hiddenTests = 0;
+    for (const f of files) {
+      if (ok && !ok(f)) { hidden++; if (test && test(f)) hiddenTests++; continue; }
+      const b = bucket(f);
+      let x = by.get(b);
+      if (!x) by.set(b, (x = { b, files: [], loc: 0 }));
+      const c = code ? code(f) : 0;
+      x.files.push(f); x.loc += c; n++; loc += c;
+    }
+    const rows = [...by.values()].sort((x, y) => (x.b < 0 ? Infinity : x.b) - (y.b < 0 ? Infinity : y.b));
+    return { rows, files: n, loc, hidden, hiddenTests };
+  }
+
+  root.DepgraphGroupings = { rankLabels, crosstab, bestMatch, partition, topLabels, dominantPrefix, sideOf, clusterName, foldSmall, boxEdges, bucketRows, SIDE_NAMES };
 })(typeof window !== 'undefined' ? window : globalThis);
