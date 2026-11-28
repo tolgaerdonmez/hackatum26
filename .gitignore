@@ -42,6 +42,3 @@ apps/depgraph/out/
 # Reference repositories: per-machine paths; references/ stays ignored in case of old in-repo clones (see REFERENCE.md)
 .references
 references/
-
-# Arch doctor output
-archdoctor/report/

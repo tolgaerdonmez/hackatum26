@@ -7,3 +7,6 @@ recipient = "age18km46k48jkchjse7gact6apzv2vfg4xnxsjwp2adcfwnplnuj5kqkrwtf4"
 
 [file.llm]
 boxes = ["tolga-mac"]
+
+[file.tolga]
+boxes = ["tolga-mac"]

@@ -5,6 +5,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import type { FindingsFile, Graph } from '../types.js';
+import { joinAgentFindings, type RawAgentFinding } from './agent.js';
 import { classLevel } from './classlevel.js';
 import { fixFirst, percentiles } from './fixfirst.js';
 import { historyMetrics, type Commit, type WindowMeta } from './history.js';
@@ -23,6 +24,10 @@ export interface ArchInputs {
     sourceBase: string | null;
     /** Seed runs and intended groupings for the grouping drift (src/drift/); absent without clustering. */
     drift?: DriftInputs | null;
+    /** Parsed arch-agent findings.json (--agent-findings). */
+    agentFindings?: RawAgentFinding[];
+    /** Ignore predicate so findings on ignored paths are counted as ignored rather than unmatched. */
+    isIgnored?: (path: string) => boolean;
 }
 
 export function buildArch(graph: Graph, inp: ArchInputs): ArchResult {
@@ -56,6 +61,7 @@ export function buildArch(graph: Graph, inp: ArchInputs): ArchResult {
         modules = { names: graph.modules.modules, groups: ma.groups, mutual: ma.mutual.map((m) => ({ ...m, cut: m.cut.slice(0, 20) })), cutImports: ma.mutual.reduce((s, m) => s + m.cut.length, 0) };
     }
     const drift = inp.drift ? computeDrift(graph, inp.drift) : null;
+    const joinedAgent = inp.agentFindings ? joinAgentFindings(graph, inp.agentFindings, fg, inp.isIgnored) : null;
 
     const fix = fixFirst(graph, {
         prod, fileGroup: fg, fanIn: gm.fanIn, revisions, complexity, complexityLabel: lizard ? 'complexity' : 'lines of code',
@@ -63,6 +69,7 @@ export function buildArch(graph: Graph, inp: ArchInputs): ArchResult {
         coupling: hist ? hist.coupling : [], months: hist ? hist.meta.months : null,
         drift: drift ? drift.groupings.find((g) => g.id === drift.primary)! : null,
         driftCa: drift ? (drift.primary === 'modules' && modules ? modules.groups.map((g) => g.ca) : gm.groups.map((g) => g.ca)) : null,
+        agent: joinedAgent?.summary ?? null,
     });
     const fixRank = new Array<number>(n).fill(-1);
     fix.forEach((it, i) => { if (it.kind === 'hotspot' && it.file !== undefined) fixRank[it.file] = i; });
@@ -91,6 +98,7 @@ export function buildArch(graph: Graph, inp: ArchInputs): ArchResult {
         fixFirst: fix,
         modules,
         drift,
+        agent: joinedAgent?.summary ?? null,
     };
 }
 
