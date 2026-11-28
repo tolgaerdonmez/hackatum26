@@ -1,23 +1,26 @@
 # One command over the analysis tools (`tnil`)
 
 `tnil check` analyses a git checkout and prints what to fix first, with the file and line, then serves the graph view so each finding opens on its place in the dependency graph.
-It runs [depgraph](../depgraph/README.md) as a child process and prints the head of depgraph's "Fix first" list, which already ranks the findings of all three tools with a 0 to 1 score per item.
-The default run uses no LLM, no key and no network; `--lint` adds the [lint aggregator](../lint-aggregator/README.md), `--llm` adds [arch-agent](../arch-agent/README.md)'s reviewers.
+It runs the team's [one-command analysis](../pipeline/README.md) (`apps/pipeline/analyze.py`) as a child process and prints the head of depgraph's "Fix first" list, which already ranks the findings of all the tools with a 0 to 1 score per item.
+The pipeline picks the configuration files and an ignore file for the repository, builds the graph with [depgraph](../depgraph/README.md) and runs [arch-agent](../arch-agent/README.md)'s deterministic rule checks when the repository has a rule registry.
+The default run uses no LLM, no key and no network; `--lint` adds the linters of the detected languages ([lint aggregator](../lint-aggregator/README.md)), `--llm` adds arch-agent's reviewers, and `--reference` (with `--llm`) adds the [arch-reference-agent](../arch-reference-agent/README.md) swarm, whose ranked fixes then make up Fix first's agent findings.
 `tnil agent-skill` prints or installs a `SKILL.md` that teaches a coding agent to use `tnil`.
 Designed in the working note [tnil-cli-spec.md](../../notes/tnil-cli-spec.md).
 
 ## Install
 
-Needs Node.js with npm.
+Needs Node.js with npm and Python 3.9 or newer (`python3`, or the interpreter in `TNIL_PYTHON`), which runs the pipeline.
 
 ```sh
-cd apps/depgraph && npm ci          # the engine tnil calls
+cd apps/depgraph && npm ci          # the engine the pipeline calls
+cd ../arch-agent && npm ci          # optional: rule checks for repositories with a rule registry, and --llm
 cd ../tnil && npm ci && npm link    # puts tnil on PATH
 ```
 
 `npm link` creates `<npm prefix>/bin/tnil`, a symlink to [bin/tnil.mjs](bin/tnil.mjs), which loads the TypeScript sources through tsx; there is no build step.
 Without linking, run it as `npm run tnil -- <command>` in `apps/tnil`.
-`--lint` additionally needs Python 3.9 or newer (and the lint aggregator's backends), `--llm` needs `npm ci` in `apps/arch-agent`, a rule registry `analysis/rules/<name>.yml` and a model key (`CHECK24_LLM_API_KEY` for the default model).
+`--lint` additionally needs Python with SSL and the programs of the linters (see the [pipeline's language table](../pipeline/README.md)), `--llm` needs `npm ci` in `apps/arch-agent`, a rule registry `analysis/rules/<name>.yml` and a model key (`CHECK24_LLM_API_KEY` for the default model).
+`--reference` also needs `npm ci` in `apps/arch-reference-agent` and the Jev access of its filter phase (`TYPESAFE_API_KEY`).
 
 ## Usage
 
@@ -48,12 +51,13 @@ Options of `check`:
 | `--port <n>` | `7317` | Preview port; `0` takes any free port. The default falls back to a free port when taken; an explicit port that is taken is an error |
 | `--host <addr>` | `127.0.0.1` | Address the preview binds to |
 | `--json` | off | Print the report as JSON; implies `--no-preview` unless `--preview` is given |
-| `--lint` | off | Run the lint aggregator first and feed its findings into the ranking |
+| `--lint` | off | Run the linters of the detected languages and feed their findings into the ranking |
 | `--lint-findings <file>` | none | Use an existing lint `findings.json` instead of running the aggregator |
 | `--llm` | off | Run arch-agent's reviewers |
-| `--model <provider/id>` | `hackatum/gpt-6-luna` | Model for `--llm` |
-| `--scope <part>` | `server` | Part of the modules file to review with `--llm` |
-| `--budget-usd <n>` | `2` | Cost cap for `--llm` |
+| `--reference` | off | With `--llm`: run the arch-reference-agent swarm after the review; its ranked list (the reviewers' findings merged with the gaps to the reference architecture) feeds Fix first |
+| `--model <provider/id>` | `hackatum/gpt-6-luna` | Model for `--llm` and `--reference` |
+| `--scope <part>` | `server` | Part of the modules file to review with `--llm` and `--reference` |
+| `--budget-usd <n>` | `2` | Cost cap of each LLM stage (the review and the swarm each get it) |
 | `--history-months <n>` | `12` | Git history window; `0` turns history off |
 | `--name <name>` | from the `origin` remote | Name used to find the repository's configuration files |
 | `--out <dir>` | `${XDG_CACHE_HOME:-~/.cache}/tnil/<name>-<hash>` | Working directory for the analysis files; tnil never writes into the analysed checkout |
@@ -76,7 +80,7 @@ The JSON report has no timestamps, timings or temporary paths, so two runs on th
 | --- | --- |
 | 0 | The analysis ran, also when no finding reaches the threshold and after Ctrl-C ended the preview |
 | 1 | The analysis or the preview failed: a tool crashed or is not installed, an explicit port is taken, `--llm` could not run |
-| 2 | Usage error: unknown command or option, invalid value, conflicting options, directory not found or not in a git checkout, `--llm` without a registry or key |
+| 2 | Usage error: unknown command or option, invalid value, conflicting options, directory not found or not in a git checkout, `--llm` without a registry or key, `--reference` without `--llm` |
 | 130 | Interrupted with Ctrl-C while the analysis was running (143 for SIGTERM) |
 
 `check` never fails because of findings: the score is relative to the repository, so every repository of some size has findings above 0.5.
@@ -86,16 +90,19 @@ The JSON report has no timestamps, timings or temporary paths, so two runs on th
 ```text
 tnil check ─> src/cli.ts (dispatch, help, version)
            ─> src/commands/check.ts (options, preview decision, signals, exit codes)
-                ├─ runAnalysis   src/analysis/pipeline.ts   lintagg (--lint) ─> depgraph ─> arch-agent + depgraph (--llm)
+                ├─ runAnalysis   src/analysis/pipeline.ts   apps/pipeline/analyze.py: profile ─> lint (--lint) ─> depgraph
+                │                                           ─> arch-agent (rule checks; reviewers with --llm)
+                │                                           ─> arch-reference-agent (--reference) ─> depgraph again
                 ├─ select        src/analysis/recommend.ts  FixItem ─> Recommendation, ids, actions, threshold, scope
                 ├─ startPreview  src/preview.ts             static node:http server over depgraph's viewer
                 └─ buildReport, renderText / renderJson     src/analysis/render.ts
 ```
 
 - `src/contract.ts` holds the shared types (`Analysis`, `Recommendation`, `CheckReport`, `Io`) and `TnilError`, an error carrying its exit code.
+- tnil maps its options onto the pipeline's (`pipelineArgs`) and reads its `manifest.json` (stages, gaps, output paths); the pipeline writes into `<--out>/pipeline/`, and `coverage.md` there lists everything the run did not analyse.
 - `check` gets its collaborators through `CheckDeps`; only `src/cli.ts` imports the analysis and preview modules, lazily, so `help` and `--version` load none of them.
 - Order with a preview: analysis, then the server binds, then the report is printed (it carries the graph URLs), then one stderr line with the URL of the first printed finding.
-- During the analysis Ctrl-C aborts the running tool through an `AbortSignal`; while the preview serves it closes the server. A second Ctrl-C exits at once.
+- During the analysis Ctrl-C aborts the pipeline and the tool it is running (the pipeline runs in its own process group) through an `AbortSignal`; while the preview serves it closes the server. A second Ctrl-C exits at once.
 
 ## Tests
 

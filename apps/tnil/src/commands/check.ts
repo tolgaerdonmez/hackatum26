@@ -42,6 +42,7 @@ export interface CheckOptions {
     lint: boolean;
     lintFindings?: string;
     llm: boolean;
+    reference: boolean;
     model: string;
     scope: string;
     budgetUsd: number;
@@ -65,6 +66,7 @@ const OPTIONS = {
     lint: { type: 'boolean', default: false },
     'lint-findings': { type: 'string' },
     llm: { type: 'boolean', default: false },
+    reference: { type: 'boolean', default: false },
     model: { type: 'string', default: 'hackatum/gpt-6-luna' },
     scope: { type: 'string', default: 'server' },
     'budget-usd': { type: 'string', default: '2' },
@@ -89,6 +91,7 @@ export function parseCheckArgs(argv: string[], cwd: string): CheckOptions {
     if (positionals.length > 1) throw new TnilError(`expected at most one directory, got ${positionals.length}: ${positionals.join(' ')}`, 2);
     if (v.preview && v['no-preview']) throw new TnilError('--preview and --no-preview cannot be used together', 2);
     if (v.lint && v['lint-findings'] !== undefined) throw new TnilError('--lint and --lint-findings cannot be used together', 2);
+    if (v.reference && !v.llm) throw new TnilError('--reference needs --llm', 2);
 
     const top = parseTop(v.top);
     const minScore = parseNumber('--min-score', v['min-score'], (x) => x >= 0 && x <= 1, 'a number from 0 to 1');
@@ -111,7 +114,7 @@ export function parseCheckArgs(argv: string[], cwd: string): CheckOptions {
 
     return {
         directory, top, minScore, port, host, model, scope, budgetUsd, historyMonths, name, out, lintFindings,
-        preview: v.preview, noPreview: v['no-preview'], json: v.json, lint: v.lint, llm: v.llm,
+        preview: v.preview, noPreview: v['no-preview'], json: v.json, lint: v.lint, llm: v.llm, reference: v.reference,
         verbose: v.verbose, quiet: v.quiet, noColor: v['no-color'], help: v.help,
     };
 }
@@ -255,6 +258,7 @@ export async function check(argv: string[], io: Io, deps: CheckDeps): Promise<nu
             lint: o.lint,
             lintFindings: o.lintFindings,
             llm: o.llm,
+            reference: o.reference,
             model: o.model,
             scope: o.scope,
             budgetUsd: o.budgetUsd,
@@ -274,7 +278,7 @@ export async function check(argv: string[], io: Io, deps: CheckDeps): Promise<nu
         }
 
         const options: CheckReport['options'] = {
-            top: o.top, minScore: o.minScore, lint: o.lint || o.lintFindings !== undefined, llm: o.llm, historyMonths: o.historyMonths,
+            top: o.top, minScore: o.minScore, lint: o.lint || o.lintFindings !== undefined, llm: o.llm, reference: o.reference, historyMonths: o.historyMonths,
         };
         const report = deps.buildReport(analysis, selection, options, server ? server.url : null);
         io.stdout.write(o.json ? deps.renderJson(report) : deps.renderText(report, { color, cwd: io.cwd }));

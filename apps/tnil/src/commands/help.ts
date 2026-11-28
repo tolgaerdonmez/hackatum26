@@ -17,8 +17,9 @@ Run 'tnil help <command>' for the options of a command.
 
 export const CHECK_USAGE = `usage: tnil check [directory] [options]
 
-Analyses the git checkout that holds [directory] (default: the current directory) with depgraph and prints the
-head of its "Fix first" list: the recommendations scoring --min-score or more, in depgraph's rank order.
+Analyses the git checkout that holds [directory] (default: the current directory) with the team's one-command
+analysis (apps/pipeline: depgraph, and arch-agent's rule checks when the repository has a rule registry) and prints
+the head of depgraph's "Fix first" list: the recommendations scoring --min-score or more, in rank order.
 A subdirectory analyses the whole checkout and shows only the findings with a location inside it.
 The default run uses no LLM, no key and no network.
 
@@ -30,12 +31,14 @@ The default run uses no LLM, no key and no network.
                            0 takes any free port; an explicit port that is taken is an error)
       --host <addr>        address the preview binds to (default 127.0.0.1)
       --json               print the report as JSON; implies --no-preview unless --preview is given
-      --lint               run the lint aggregator first and feed its findings into the ranking
+      --lint               run the linters of the detected languages and feed their findings into the ranking
       --lint-findings <f>  use an existing lint findings.json instead of running the aggregator
       --llm                run arch-agent's reviewers (needs analysis/rules/<name>.yml and a model key)
-      --model <p/id>       model for --llm (default hackatum/gpt-6-luna, needs CHECK24_LLM_API_KEY)
+      --reference          with --llm: also run the arch-reference-agent swarm, which designs the reference
+                           architecture; its ranked fixes (with the reviewers' findings) feed Fix first
+      --model <p/id>       model for --llm and --reference (default hackatum/gpt-6-luna, needs CHECK24_LLM_API_KEY)
       --scope <part>       part of the modules file to review with --llm (default server)
-      --budget-usd <n>     cost cap for --llm in US dollars (default 2)
+      --budget-usd <n>     cost cap of each LLM stage in US dollars (default 2)
       --history-months <n> git history window; 0 turns history off (default 12)
       --name <name>        name used to find the configuration files (default: from the origin remote)
       --out <dir>          working directory for the analysis files
