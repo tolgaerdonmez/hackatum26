@@ -6,7 +6,7 @@
  * so "never changed" or "no findings" contributes nothing. The formulas per kind are in the README table.
  */
 import type { Graph } from '../types.js';
-import type { CouplingPair, FixItem, MutualPair, RuleResult, Violation } from './types.js';
+import type { AgentSummary, CouplingPair, FixItem, MutualPair, RuleResult, Violation } from './types.js';
 import type { GroupingDrift } from '../drift/index.js';
 import { shortNames } from './names.js';
 
@@ -42,6 +42,8 @@ export interface FixInputs {
     /** Drift of the primary intended grouping, with Ca per group of that grouping; null without clustering. */
     drift?: GroupingDrift | null;
     driftCa?: number[] | null;
+    /** Findings imported from arch-agent's findings.json (--agent-findings). */
+    agent?: AgentSummary | null;
     limit?: number;
 }
 
@@ -169,20 +171,58 @@ export function fixFirst(graph: Graph, x: FixInputs): FixItem[] {
         });
     }
 
+    // arch-agent findings (rule-check + LLM review): activity lifts the score, badness follows arch-agent's score,
+    // and reach uses a floor so leaf entry points (e.g. controllers with fanIn 0) still rank.
+    if (x.agent?.findings.length) {
+        const afs = x.agent.findings;
+        const pAgent = percentiles(afs.map((af) => af.score), () => true, false);
+        afs.forEach((af, index) => {
+            const locs = uniq([af.file, ...af.at.map((v) => v.from)].filter((f): f is number => f !== undefined && x.prod[f]));
+            const activity = 0.5 + 0.5 * mean(locs.map((f) => pRev[f]));
+            const badness = af.score > 0 ? pAgent[index] : 1 / (1 + Math.log2(Math.max(1, af.rank || index + 1)));
+            const reachRaw = af.file !== undefined && x.prod[af.file] ? pFan[af.file] : mean(locs.map((f) => pFan[f]));
+            const reach = 0.2 + 0.8 * reachRaw;
+            const score = activity * badness * reach;
+            if (score <= 0) return;
+            items.push({
+                kind: 'agent', score: r4(score), activity: r4(activity), badness: r4(badness), reach: r4(reach),
+                ...(af.file !== undefined ? { file: af.file } : {}),
+                ...(af.group !== undefined ? { group: af.group } : {}),
+                ...(af.pair ? { pair: af.pair } : {}),
+                title: af.title,
+                why: af.explanation,
+                at: af.at.slice(0, 5),
+                agent: {
+                    id: af.id, origin: af.origin, kind: af.kind,
+                    ...(af.ruleId ? { ruleId: af.ruleId } : {}),
+                    rank: af.rank,
+                    ...(af.origin === 'review' ? { confidence: af.confidence } : {}),
+                    explanation: af.explanation,
+                    suggestedFix: af.suggestedFix,
+                    ...(af.confirmedBy?.length ? { confirmedBy: af.confirmedBy } : {}),
+                    ...(af.confirms?.length ? { confirms: af.confirms } : {}),
+                },
+            });
+        });
+    }
+
     // Interleave the kinds so that one kind cannot crowd out the others: the best item of every kind first (in score
     // order), then the second best of every kind, and so on. Scores of different kinds are not on one scale.
     const byScore = (a: FixItem, b: FixItem): number => b.score - a.score || a.kind.localeCompare(b.kind) || a.title.localeCompare(b.title);
     const byKind = new Map<string, FixItem[]>();
     for (const it of items.sort(byScore)) (byKind.get(it.kind) ?? byKind.set(it.kind, []).get(it.kind)!).push(it);
-    // the same inside the drift kind: misplaced files, split groups and fused clusters take turns
-    const drift = byKind.get('drift');
-    if (drift) {
+    const interleaveSub = (kind: string, keyOf: (it: FixItem) => string) => {
+        const list = byKind.get(kind);
+        if (!list) return;
         const sub = new Map<string, FixItem[]>();
-        for (const it of drift) (sub.get(it.drift!.type) ?? sub.set(it.drift!.type, []).get(it.drift!.type)!).push(it);
+        for (const it of list) { const k = keyOf(it); (sub.get(k) ?? sub.set(k, []).get(k)!).push(it); }
         const mixed: FixItem[] = [];
-        for (let r = 0; mixed.length < drift.length; r++) mixed.push(...[...sub.values()].filter((l) => l.length > r).map((l) => l[r]).sort(byScore));
-        byKind.set('drift', mixed);
-    }
+        for (let r = 0; mixed.length < list.length; r++) mixed.push(...[...sub.values()].filter((l) => l.length > r).map((l) => l[r]).sort(byScore));
+        byKind.set(kind, mixed);
+    };
+    // the same inside drift (misplaced, split, fused) and agent (review, rule-check)
+    interleaveSub('drift', (it) => it.drift!.type);
+    interleaveSub('agent', (it) => it.agent!.origin);
     const out: FixItem[] = [];
     for (let r = 0; out.length < (x.limit ?? 100); r++) {
         const round = [...byKind.values()].filter((l) => l.length > r).map((l) => l[r]);

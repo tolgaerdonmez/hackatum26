@@ -9,6 +9,7 @@ import { buildGroups, packageRoots, parseFeatures, suggestFeatures, type Declare
 import { emitViewer } from './viewer/emit.js';
 import { joinFindings, readFindings, type JoinResult } from './findings.js';
 import { buildArch, sourceBase } from './arch/index.js';
+import { readAgentFindings, type RawAgentFinding } from './arch/agent.js';
 import { readHistory } from './arch/history.js';
 import { productionCode, scanDeclarations } from './arch/metrics.js';
 import { validateRules } from './arch/rules.js';
@@ -30,8 +31,9 @@ Options:
   --out <dir>          Output directory (default: out/<repo name>)
   --features <file>    Declared feature groups, YAML (default: features/<repo name>.yml if it exists)
   --modules <file>     The developers' declared modules, YAML (default: modules/<repo name>.yml if it exists)
-  --findings <file>    findings.json of the lint aggregator; adds the findings layer to the viewer
-  --rules <file>       Repo-declared architecture rules, YAML (default: rules/<repo name>.yml if it exists)
+  --findings <file>       findings.json of the lint aggregator; adds the findings layer to the viewer
+  --agent-findings <file> findings.json of arch-agent; adds rule-check and LLM review findings to Fix first and node panels
+  --rules <file>          Repo-declared architecture rules, YAML (default: rules/<repo name>.yml if it exists)
   --ignore <file>      Files to leave out, YAML (default: analysis/ignore/<repo name>.yml of this repository if it exists)
   --no-ignore          Use no ignore file
   --history-months <n> Git history window for churn, hotspots, ownership and change coupling (default 12; 0 = off)
@@ -41,11 +43,11 @@ Options:
   -h, --help           Show this help
 `;
 
-interface Options { repo: string; out?: string; features?: string; modules?: string; findings?: string; rules?: string; ignore?: string; 'history-months'?: string; seeds?: string; 'drift-baseline'?: string; noClustering?: boolean; noIgnore?: boolean }
+interface Options { repo: string; out?: string; features?: string; modules?: string; findings?: string; 'agent-findings'?: string; rules?: string; ignore?: string; 'history-months'?: string; seeds?: string; 'drift-baseline'?: string; noClustering?: boolean; noIgnore?: boolean }
 
 function parseArgs(argv: string[]): Options {
     const opts: Partial<Options> = {};
-    const valued = new Set(['out', 'features', 'modules', 'findings', 'rules', 'ignore', 'history-months', 'seeds', 'drift-baseline']);
+    const valued = new Set(['out', 'features', 'modules', 'findings', 'agent-findings', 'rules', 'ignore', 'history-months', 'seeds', 'drift-baseline']);
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         if (a === '-h' || a === '--help') { process.stdout.write(USAGE); process.exit(0); }
@@ -113,6 +115,10 @@ let lint: ReturnType<typeof readFindings> | undefined;
 if (opts.findings) {
     try { lint = readFindings(path.resolve(opts.findings)); } catch (e) { fail((e as Error).message); }
 }
+let agentFindings: RawAgentFinding[] | undefined;
+if (opts['agent-findings']) {
+    try { agentFindings = readAgentFindings(path.resolve(opts['agent-findings'])); } catch (e) { fail((e as Error).message); }
+}
 const time = <T>(label: string, fn: () => T): T => {
     const t = Date.now();
     const r = fn();
@@ -126,7 +132,7 @@ const scanned = time('scan', () => scan(repoRoot, tracked));
 // counted as unresolved; then the ignored files and every edge touching them leave the graph.
 const isIgnored = (id: string): boolean => ignore !== undefined && matchIgnore(ignore, id) !== undefined;
 const files = scanned.filter((f) => !isIgnored(f.id));
-const imported = time('imports', () => extractImports(repoRoot, scanned));
+const imported = time('imports', () => extractImports(repoRoot, scanned, tracked));
 const kept = new Set(files.map((f) => f.id));
 const edges = imported.edges.filter((e) => kept.has(e.from) && kept.has(e.to));
 const unresolved = imported.unresolved.filter((u) => kept.has(u.from));
@@ -158,7 +164,7 @@ if (lint) {
 }
 const history = months ? time('history', () => readHistory(repoRoot, months)) : null;
 const arch = time('architecture', () => buildArch(graph, {
-    rules, lint, history,
+    rules, lint, history, agentFindings, isIgnored,
     declarations: scanDeclarations(repoRoot, graph, productionCode(graph)),
     sourceBase: sourceBase(repoRoot, commit, lint?.target.remote_url ?? null),
     drift: runs ? { cg: runs.cg, nodeFile: runs.nodeFile, runs: runs.runs, refs: runs.refs, groupings: intendedGroupings(graph, graph.modules?.shared ?? []), baseline } : null,
@@ -183,6 +189,11 @@ if (joined) {
     const b = joined.block, u = b.unmatched;
     const notAnalysed = b.coverage.filter((c) => c === 0).length;
     console.log(`findings: ${joined.attached} attached to ${joined.attachedFiles} files, ${u.ignored ? `${u.ignored} on ignored files left out, ` : ''}${u.findings} unmatched (${u.files} files)${u.top.length ? `, e.g. ${u.top.slice(0, 3).map((t) => `${t.path} (${t.count})`).join(', ')}` : ''}; ${notAnalysed} of ${files.length} files not analysed by any backend`);
+}
+if (arch.agent) {
+    const c = arch.agent.counts;
+    const extra = [c.commentOnly ? `${c.commentOnly} comment-only skipped` : '', c.ignored ? `${c.ignored} ignored` : '', c.unmatched ? `${c.unmatched} unmatched` : ''].filter(Boolean).join(', ');
+    console.log(`agent-findings: ${c.total} attached (${c.ruleCheck} rule-check, ${c.review} review) across ${c.files} files${extra ? `; ${extra}` : ''}`);
 }
 const rp = arch.repo;
 console.log(`architecture: propagation cost ${rp.propagationCost}, largest file cycle ${rp.largestCycle}, ${rp.mutualPairs} mutual group pairs (cut ${rp.cutImports} imports)`

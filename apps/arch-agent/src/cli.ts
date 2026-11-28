@@ -54,7 +54,7 @@ eval      score analyze runs against analysis/goldens/<repo>/ (recall, serious-i
   --ignore FILE        ignore file with the agent section (default analysis/ignore/<repo>.yml)
   --registry FILE      rule registry (default analysis/rules/<repo>.yml)          analyze
   --lint FILE          lint aggregator findings.json, for the lint_findings tool  analyze
-  --scope PART         part to analyse: server or client (default server)
+  --scope PART         part to analyse: an entry name of the modules file, e.g. server or client (default server)
   --modules a,b        analyze only these modules (default all of the part)
   --coverage X         weighted coverage target per unit (default 0.4)
   --concurrency N      reviewers at a time (default 6)

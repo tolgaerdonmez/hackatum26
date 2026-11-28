@@ -17,6 +17,7 @@
  * | 8  | templates | a `template(s)/` directory anywhere                                                               |
  * | 9  | config    | a `resources/` or `liquibase/` directory anywhere                                                  |
  * | 10 | scripts   | shell, PowerShell or batch script, Gradle build script; Python, Ruby or Perl outside feature roots   |
+ * |    |           | (a Python file inside a package, a directory with `__init__.py`, is code, never a loose script)     |
  * | 11 | config    | configuration language (YAML, XML, TOML, properties), `*.config.*` / `*rc.*` file, top-level dotfile |
  * | 12 | other     | anything else (for example app shell files no feature claims)                                     |
  *
@@ -127,16 +128,26 @@ export function nonFeature(f: FileNode, pkgRoots: ReadonlySet<string> = NO_ROOTS
  * Bucket of a file without a feature group. `roots` are the feature roots (directory paths) of the directory step,
  * `pkgRoots` the package roots (`packageRoots`).
  */
-export function bucketOf(f: FileNode, roots: string[], pkgRoots: ReadonlySet<string> = NO_ROOTS): Bucket {
+export function bucketOf(f: FileNode, roots: string[], pkgRoots: ReadonlySet<string> = NO_ROOTS, pyPackages: ReadonlySet<string> = NO_ROOTS): Bucket {
     const fixed = nonFeature(f, pkgRoots);
     if (fixed) return fixed;
     if (f.test) return 'tests';
     if (TEMPLATE_DIR.test(f.id)) return 'templates';
     if (RESOURCE_DIR.test(f.id)) return 'config';
     if (SCRIPT_FILE.test(f.id)) return 'scripts';
-    if (LOOSE_SCRIPT_FILE.test(f.id) && !roots.some((r) => r === '' || f.id.startsWith(`${r}/`))) return 'scripts';
+    if (LOOSE_SCRIPT_FILE.test(f.id) && !roots.some((r) => r === '' || f.id.startsWith(`${r}/`)) && !pyPackages.has(dirOf(f.id))) return 'scripts';
     if (CONFIG_LANGS.has(f.lang) || CONFIG_FILE.test(f.id)) return 'config';
     return 'other';
+}
+
+function dirOf(id: string): string {
+    const i = id.lastIndexOf('/');
+    return i < 0 ? '' : id.slice(0, i);
+}
+
+/** Python packages: directories that hold an `__init__.py` among `files`. */
+export function pythonPackages(files: readonly FileNode[]): Set<string> {
+    return new Set(files.filter((f) => f.id === '__init__.py' || f.id.endsWith('/__init__.py')).map((f) => dirOf(f.id)));
 }
 
 /** Files and LOC per non-empty bucket, in BUCKETS order. */

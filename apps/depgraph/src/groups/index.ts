@@ -15,7 +15,7 @@
  */
 import type { Edge, FileNode, Group, GroupResult } from '../types.js';
 import { attachLeftovers } from './attach.js';
-import { bucketOf, bucketTotals, nonFeature } from './buckets.js';
+import { bucketOf, bucketTotals, nonFeature, pythonPackages } from './buckets.js';
 import { applyDeclared, type Declared } from './declared.js';
 import { inferFromDirectories } from './dirtree.js';
 import { computeMetrics, cycles } from './metrics.js';
@@ -41,11 +41,12 @@ export function buildGroups(files: FileNode[], edges: Edge[], declared?: Declare
     const members = new Map<string, string[]>(ids.map((id) => [id, []]));
     const unassigned: string[] = [];
     const rootPaths = roots.map((r) => r.path);
+    const pyPackages = pythonPackages(files);
     for (const f of files) {
         const g = state.assign.get(f.id);
         if (g === undefined) {
             delete f.group;
-            f.bucket = bucketOf(f, rootPaths, pkgRoots);
+            f.bucket = bucketOf(f, rootPaths, pkgRoots, pyPackages);
             unassigned.push(f.id);
         } else {
             f.group = g;

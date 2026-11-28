@@ -293,7 +293,7 @@ export function readFile(a: Analysis, p: string, start = 1, maxLines = 400, onRe
 }
 
 const AST_GREP = new URL('../node_modules/.bin/ast-grep', import.meta.url).pathname;
-const AST_LANG: Record<string, string> = { java: 'java', ts: 'typescript', typescript: 'typescript', html: 'html', kotlin: 'kotlin', python: 'python' };
+const AST_LANG: Record<string, string> = { java: 'java', ts: 'typescript', typescript: 'typescript', html: 'html', kotlin: 'kotlin', python: 'python', py: 'python', dart: 'dart' };
 
 /** Structural search with ast-grep (pattern with $VAR / $$$ wildcards), restricted to files the agent scope shows. */
 export function astSearch(a: Analysis, pattern: string, lang: string, opts: { path_glob?: string; limit?: number }): Out {
