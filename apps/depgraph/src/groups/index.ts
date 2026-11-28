@@ -8,6 +8,10 @@
  * directly below a package root (`packageRoots`, from the tracked build manifests); they see only
  * the edges between the files they may place. A declared group may still claim those files.
  * Every file left without a group gets a non-feature bucket (buckets.ts).
+ * Workspace packages (`packageRoots`) shape the inference: generic and structural directory names match only within a
+ * package (dirtree.ts), leftover files join only groups of their own package and leftover clusters are named after it
+ * (attach.ts), and an inferred group that lies (almost) entirely in one package carries the package in its name
+ * (`qualifyByPackage`: `canva-editor/text`), so same-named features of different packages are told apart.
  */
 import type { Edge, FileNode, Group, GroupResult } from '../types.js';
 import { attachLeftovers } from './attach.js';
@@ -15,7 +19,7 @@ import { bucketOf, bucketTotals, nonFeature, pythonPackages } from './buckets.js
 import { applyDeclared, type Declared } from './declared.js';
 import { inferFromDirectories } from './dirtree.js';
 import { computeMetrics, cycles } from './metrics.js';
-import { cmp, type State } from './util.js';
+import { cmp, packageLabel, packageOf, slug, topCounts, uniqueId, type Draft, type State } from './util.js';
 
 export { packageRoots } from './buckets.js';
 export { parseFeatures, type Declared, type DeclaredGroup } from './declared.js';
@@ -28,8 +32,9 @@ export function buildGroups(files: FileNode[], edges: Edge[], declared?: Declare
     applyDeclared(files.filter((f) => !f.generated), declared, state);
     const inferable = files.filter((f) => !nonFeature(f, pkgRoots));
     const inferableIds = new Set(inferable.map((f) => f.id));
-    const roots = inferFromDirectories(inferable, state);
-    attachLeftovers(inferable, edges.filter((e) => inferableIds.has(e.from) && inferableIds.has(e.to)), state, roots.map((r) => r.path));
+    const roots = inferFromDirectories(inferable, state, pkgRoots);
+    attachLeftovers(inferable, edges.filter((e) => inferableIds.has(e.from) && inferableIds.has(e.to)), state, roots.map((r) => r.path), pkgRoots);
+    qualifyByPackage(state, pkgRoots);
 
     const ids = [...state.drafts.keys()].sort(cmp);
     const { metrics, groupEdges } = computeMetrics(ids, files, edges, state.assign);
@@ -62,4 +67,45 @@ export function buildGroups(files: FileNode[], edges: Edge[], declared?: Declare
         unassigned: unassigned.sort(cmp),
         buckets: bucketTotals(files),
     };
+}
+
+/** Share of an inferred group's files that must lie in one package for the group to carry the package's name. */
+export const PACKAGE_SHARE = 0.9;
+
+/**
+ * Prefixes the name of every inferred group that lies in one workspace package (>= PACKAGE_SHARE of its files) with the
+ * package (`packageLabel`), unless the name already is the package's: `text` under `libs/canva-editor/` becomes
+ * `canva-editor/text` (id `canva-editor-text`). Groups spanning packages (a feature with API and client parts) keep
+ * their plain name. Declared groups keep the name the features file gives them.
+ */
+function qualifyByPackage(state: State, pkgRoots: ReadonlySet<string>): void {
+    if (!pkgRoots.size) return;
+    const filesOf = new Map<string, string[]>();
+    for (const [f, g] of state.assign) (filesOf.get(g) ?? filesOf.set(g, []).get(g)!).push(f);
+    const renames = new Map<string, string>();
+    const taken = new Set([...state.drafts.keys()]);
+    for (const id of [...state.drafts.keys()].sort(cmp)) {
+        const d = state.drafts.get(id)!;
+        const files = filesOf.get(id) ?? [];
+        if (d.source !== 'inferred' || !files.length) continue;
+        const counts = new Map<string, number>();
+        for (const f of files) { const p = packageOf(f, pkgRoots) ?? ''; counts.set(p, (counts.get(p) ?? 0) + 1); }
+        const [pkg, n] = [...counts].sort((a, b) => b[1] - a[1] || cmp(a[0], b[0]))[0];
+        if (!pkg || n < PACKAGE_SHARE * files.length) continue;
+        const label = packageLabel(pkg);
+        if (slug(d.name) === slug(label) || slug(d.name).startsWith(`${slug(label)}-`)) continue;
+        const name = `${label}/${d.name}`;
+        taken.delete(id);
+        const newId = uniqueId(slug(name), taken);
+        taken.add(newId);
+        d.evidence.push(`named after its package: ${n} of ${files.length} files are in ${pkg}/ (${topCounts(counts, 3)})`);
+        renames.set(id, newId);
+        state.drafts.set(id, { ...d, id: newId, name });
+    }
+    if (!renames.size) return;
+    const drafts = new Map<string, Draft>();
+    for (const [id, d] of state.drafts) drafts.set(renames.get(id) ?? id, d);
+    state.drafts.clear();
+    for (const [id, d] of drafts) state.drafts.set(id, d);
+    for (const [f, g] of state.assign) if (renames.has(g)) state.assign.set(f, renames.get(g)!);
 }

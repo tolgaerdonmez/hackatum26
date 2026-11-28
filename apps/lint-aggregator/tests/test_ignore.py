@@ -184,6 +184,8 @@ class DetectTest(unittest.TestCase):
             "static/lib.min.js": "x",
             ".github/workflows/ci.yml": "on: push\n",
             "src/main/resources/config/liquibase/changelog/1.xml": "<x/>",
+            "apps/api/drizzle/0000_init.sql": "create table a();\n", "apps/api/drizzle/meta/_journal.json": "{}",
+            "apps/api/src/db/drizzle/client.ts": "export {};\n",
         }, git=True)
         det = detect(root)
         globs = {}
@@ -197,6 +199,8 @@ class DetectTest(unittest.TestCase):
         self.assertNotIn("lib/i18n/**", flat)  # code, not translations
         self.assertNotIn("src/main/java/app/demo/**", flat)  # a Java package named demo is product code
         self.assertIn("src/main/resources/config/liquibase/**", globs["migrations"])
+        self.assertIn("apps/api/drizzle/**", globs["migrations"])  # drizzle-kit's migration folder
+        self.assertNotIn("apps/api/src/db/drizzle/**", flat)  # a code folder named drizzle stays
         self.assertIn("**/*.min.js", globs["minified"])
         self.assertIn(".github/**", globs["ci-ops"])
         text = render(det, "demo", "0" * 40)

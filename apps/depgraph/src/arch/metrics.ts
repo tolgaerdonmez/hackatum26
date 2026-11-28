@@ -12,6 +12,7 @@ import type { GroupArch, MutualPair, Violation } from './types.js';
 
 export const CODE_LANGS = new Set([
     'Java', 'Kotlin', 'Groovy', 'Scala', 'TypeScript', 'JavaScript', 'C', 'C++', 'C#', 'Go', 'Rust', 'Swift', 'PHP', 'Dart', 'Python', 'Ruby',
+    'Astro', 'Vue', 'Svelte',
 ]);
 
 export function productionCode(graph: Graph): boolean[] {

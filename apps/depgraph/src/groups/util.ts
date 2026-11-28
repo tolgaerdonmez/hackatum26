@@ -39,6 +39,40 @@ export const GENERIC_NAMES = new Set(
     ].map(nameKey),
 );
 
+/**
+ * Names of the folders a code base is organised by rather than its features: framework and layer folders such as
+ * `components/`, `pages/`, `layout/`, `state/` or `modules/`. A directory with such a name is a feature inside one
+ * package at most: `layout/` of an admin app and `layout/` of an editor library share a name, not a feature, so these
+ * names (like GENERIC_NAMES) never form one group across workspace packages, and an import-graph group never takes such
+ * a name from its folder. Unlike GENERIC_NAMES they still count when feature roots are scored and do not lower
+ * attachment weights: inside one package `pages/` of an editor is a real feature.
+ */
+export const STRUCTURAL_NAMES = new Set(
+    [
+        'components', 'modules', 'features', 'pages', 'views', 'screens', 'routes', 'layout', 'layouts', 'state', 'store',
+        'stores', 'hooks', 'services', 'ui', 'styles', 'plugins', 'providers', 'contexts', 'controllers', 'middleware',
+        'middlewares', 'handlers', 'commands', 'models', 'model', 'schemas', 'entities', 'api', 'widgets', 'containers',
+        'packages', 'apps',
+    ].map(nameKey),
+);
+
+/** Deepest package root (`packageRoots` in buckets.ts) that contains the file or directory `id`, or undefined. */
+export function packageOf(id: string, pkgRoots: ReadonlySet<string>): string | undefined {
+    if (!pkgRoots.size) return undefined;
+    for (let d = parentDir(id); d; d = parentDir(d)) if (pkgRoots.has(d)) return d;
+    return undefined;
+}
+
+/**
+ * Display name of a package: its folder name, prefixed with the parent folder when the name alone says nothing
+ * (`platform/android/java/lib` -> `java-lib`, `libs/ui` -> `ui`).
+ */
+export function packageLabel(dir: string): string {
+    const segs = dir.split('/');
+    const base = segs[segs.length - 1];
+    return GENERIC_NAMES.has(nameKey(base)) && segs.length > 1 ? `${segs[segs.length - 2]}-${base}` : base;
+}
+
 /** Deterministic PRNG (mulberry32) for Louvain. */
 export function mulberry32(seed: number): () => number {
     let a = seed >>> 0;

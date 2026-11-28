@@ -16,9 +16,12 @@
  *    files to names that a strong root also has; they never start a group.
  * 6. Same-named subdirectories of different roots form one group. A name under a single strong root forms a group only
  *    when it is substantial (>= minSingle files). Unmatched directories are left for the import-graph step.
+ *    Generic and structural names (`utils`, `layout`, `state`; GENERIC_NAMES and STRUCTURAL_NAMES) match only within one
+ *    package (`packageOf`): `apps/admin/src/components/layout/` and `libs/editor/src/layout/` stay apart, and each part
+ *    then needs minSingle files on its own unless it spans several roots of its package.
  */
 import type { FileNode } from '../types.js';
-import { cmp, GENERIC_NAMES, nameKey, slug, topCounts, uniqueId, type State } from './util.js';
+import { cmp, GENERIC_NAMES, nameKey, packageOf, slug, STRUCTURAL_NAMES, topCounts, uniqueId, type State } from './util.js';
 
 export const MIN_FANOUT = 4;
 export const MAX_DOMINANCE = 0.6;
@@ -123,8 +126,11 @@ interface Unit {
     files: string[];
 }
 
-/** Forms directory groups from the files no declared group claimed, writing into `state`. Returns the feature roots. */
-export function inferFromDirectories(files: FileNode[], state: State): Root[] {
+/**
+ * Forms directory groups from the files no declared group claimed, writing into `state`. Returns the feature roots.
+ * `pkgRoots` are the package roots (`packageRoots` in buckets.ts).
+ */
+export function inferFromDirectories(files: FileNode[], state: State, pkgRoots: ReadonlySet<string> = new Set()): Root[] {
     const { roots } = detectRoots(files);
     if (!roots.length) return roots;
     const minSingle = Math.max(10, Math.round(files.length * 0.001));
@@ -161,8 +167,17 @@ export function inferFromDirectories(files: FileNode[], state: State): Root[] {
         }
     }
 
+    // Generic and structural names match within one package only.
+    const parts: [string, Unit[], string?][] = [];
     for (const k of [...byKey.keys()].sort(cmp)) {
         const us = byKey.get(k)!;
+        if (!GENERIC_NAMES.has(k) && !STRUCTURAL_NAMES.has(k)) { parts.push([k, us]); continue; }
+        const byPkg = new Map<string, Unit[]>();
+        for (const u of us) { const p = packageOf(u.dir, pkgRoots) ?? ''; (byPkg.get(p) ?? byPkg.set(p, []).get(p)!).push(u); }
+        for (const p of [...byPkg.keys()].sort(cmp)) parts.push([k, byPkg.get(p)!, byPkg.size > 1 ? p : undefined]);
+    }
+
+    for (const [k, us, pkg] of parts) {
         const nFiles = us.reduce((s, u) => s + u.files.length, 0);
         const rootsHere = [...new Set(us.map((u) => u.root))].sort(cmp);
         const strongRoots = rootsHere.filter((r) => rootByPath.get(r)!.strong);
@@ -182,6 +197,7 @@ export function inferFromDirectories(files: FileNode[], state: State): Root[] {
             `feature roots: ${rootsHere.map((r) => { const x = rootByPath.get(r)!; return `${r || '.'}/ (${x.strong ? 'strong' : 'weak'}; fan-out ${x.fanout}, ${x.score} subdirectory names shared with other roots)`; }).join('; ')}`,
         ];
         if (merged.has(k)) evidence.push(`plural spelling "${merged.get(k)}" folded in`);
+        if (pkg !== undefined) evidence.push(`structural name: "${name}" directories are matched within one package only (${pkg || 'outside packages'}${pkg ? '/' : ''})`);
         // Only the fixed list flags a group: a feature name can also repeat as a subfolder elsewhere (test helpers
         // per feature), so the data-driven layer names are used for root scoring only.
         const generic = GENERIC_NAMES.has(k);

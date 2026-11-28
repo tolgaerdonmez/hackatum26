@@ -13,7 +13,7 @@ const LANGS: Record<string, [string, Style]> = {
     css: ['CSS', 'c'], scss: ['SCSS', 'c'], less: ['Less', 'c'],
     py: ['Python', 'hash'], rb: ['Ruby', 'hash'], sh: ['Shell', 'hash'], bash: ['Shell', 'hash'],
     yml: ['YAML', 'hash'], yaml: ['YAML', 'hash'], toml: ['TOML', 'hash'], properties: ['Properties', 'hash'],
-    html: ['HTML', 'xml'], htm: ['HTML', 'xml'], xml: ['XML', 'xml'], vue: ['Vue', 'xml'], svelte: ['Svelte', 'xml'],
+    html: ['HTML', 'xml'], htm: ['HTML', 'xml'], xml: ['XML', 'xml'], vue: ['Vue', 'xml'], svelte: ['Svelte', 'xml'], astro: ['Astro', 'xml'],
     sql: ['SQL', 'none'],
 };
 /** Not code: third-party and lock files. Only tracked files are listed, so build output folders need no rule (and `build` is a real package name in Artemis). */
