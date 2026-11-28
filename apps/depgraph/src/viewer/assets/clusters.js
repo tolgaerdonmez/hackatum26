@@ -314,7 +314,8 @@
       return a.composition.slice(0, SHOWN).map((c) => {
         const l = '#' + c.cluster;
         return `<div class="it" data-act="cl-label" data-g="${a.algorithm}" data-l="${l}">
-          <span class="n">${sw(g.colour(l))}${l} <span class="cname">${esc(nameCluster(a.algorithm, filesOfLabel(g, l)))}</span></span><span class="c">${fmt(c.size)} files · ${pct(c.purity)} one feature group</span>
+          <span class="n">${sw(g.colour(l))}${l}</span><span class="c">${fmt(c.size)} files · ${pct(c.purity)} one feature group</span>
+          <span class="cname">${esc(nameCluster(a.algorithm, filesOfLabel(g, l)))}</span>
           <span class="minis">${c.groups.slice(0, 4).map(([id, n]) => `<span class="mini">${esc(byId.has(id) ? G[byId.get(id)].name : id)} ${fmt(n)}</span>`).join('')}${c.groups.length > 4 ? `<span class="mini more">+${c.groups.length - 4} more</span>` : ''}</span>
           <span class="bar"><i style="width:${100 * c.purity}%;background:${g.colour(l)}"></i></span></div>`;
       }).join('') + (a.composition.length > SHOWN ? `<div class="more">+${fmt(a.composition.length - SHOWN)} smaller clusters</div>` : '');
