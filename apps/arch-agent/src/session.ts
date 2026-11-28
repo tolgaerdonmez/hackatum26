@@ -22,7 +22,7 @@ const AGENT_DIR = path.join(APP, '.pi-agent');
 const USER_AGENT_DIR = path.join(homedir(), '.pi', 'agent');
 
 /** Environment variable pi reads a provider's API key from, for providers whose name does not give it. */
-const PROVIDER_ENV: Record<string, string> = { hackatum: CHECK24_ENV, 'hackatum-anthropic': CHECK24_ENV, 'opencode-go': 'OPENCODE_API_KEY', opencode: 'OPENCODE_API_KEY', google: 'GEMINI_API_KEY' };
+const PROVIDER_ENV: Record<string, string> = { hackatum: CHECK24_ENV, 'hackatum-anthropic': CHECK24_ENV, 'opencode-go': 'OPENCODE_API_KEY', opencode: 'OPENCODE_API_KEY', google: 'GEMINI_API_KEY', 'anthropic-env': process.env.ANTHROPIC_AUTH_TOKEN ? 'ANTHROPIC_AUTH_TOKEN' : 'ANTHROPIC_API_KEY' };
 
 export async function modelRuntime(modelId: string) {
     mkdirSync(AGENT_DIR, { recursive: true });

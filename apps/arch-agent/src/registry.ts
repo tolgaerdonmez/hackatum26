@@ -60,7 +60,13 @@ export interface RegistryRule {
 
 export interface Registry { version: 1; repo: string; commit: string; derived_by?: string; reviewed?: boolean; notes?: string; styles: RegistryStyle[]; rules: RegistryRule[] }
 
-export interface Violation { rule: string; path: string; line: number; target?: string; text?: string }
+export interface Violation {
+    rule: string; path: string; line: number; target?: string; text?: string;
+    /** cycle rules: the two units (modules or packages), the weaker direction first, and the import counts each way. */
+    pair?: { cut: [string, string]; keep: [string, string]; cutCount: number; keepCount: number; units: [string, string] };
+    /** cycle rules: every import of the weaker direction (the cheapest cut), sorted by path and line. */
+    cut?: { path: string; line: number; target: string }[];
+}
 export interface RuleResult { rule: RegistryRule; checked: number; checkedFiles: number; violations: Violation[]; error?: string }
 
 export const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
@@ -104,8 +110,6 @@ export function loadRegistry(file: string): Registry {
     if (errors.length) throw new Error(`${path.basename(file)}:\n- ${errors.join('\n- ')}`);
     return raw as Registry;
 }
-
-export function registryExists(file: string) { return existsSync(file); }
 
 export function toYaml(r: Registry, header: string): string {
     return header + stringifyYaml(r, { lineWidth: 140 });
@@ -227,7 +231,7 @@ export function checkRule(a: Analysis, r: RegistryRule): RuleResult {
         } else if (r.kind === 'cycle') {
             const sel = selectorMatcher(a, r.files!), ex = globsRe(r.except_from);
             const unit = (f: FileRec) => (r.level === 'module' ? f.module : path.dirname(f.path));
-            const pairs = new Map<string, { n: number; sample: { path: string; line: number; target: string } }>();
+            const pairs = new Map<string, { path: string; line: number; target: string }[]>();
             const inSel = new Map<number, boolean>();
             const ok = (f: FileRec) => { let v = inSel.get(f.i); if (v === undefined) inSel.set(f.i, v = sel(f) && !ex?.test(f.path)); return v; };
             for (const e of a.edges) {
@@ -238,17 +242,28 @@ export function checkRule(a: Analysis, r: RegistryRule): RuleResult {
                 if (!u || !v || u === v) continue;
                 res.checked++;
                 const k = `${u}\u0000${v}`;
-                const p = pairs.get(k);
-                if (p) p.n++; else pairs.set(k, { n: 1, sample: { path: s2.path, line: e.line, target: t.path } });
+                (pairs.get(k) ?? pairs.set(k, []).get(k)!).push({ path: s2.path, line: e.line, target: t.path });
             }
             const units = new Set<string>();
-            for (const [k, p] of pairs) {
+            // Package units are directories: show them without the prefix all of them share (src/main/java/<org>/...).
+            const dirs = [...new Set([...pairs.keys()].flatMap((k) => k.split('\u0000')))];
+            const prefix = r.level === 'package' && dirs.length > 1 ? dirs.reduce((p, d) => { while (p && !(d + '/').startsWith(p)) p = p.slice(0, p.lastIndexOf('/', p.length - 2) + 1); return p; }, dirs[0] + '/') : '';
+            const short = (u: string) => (prefix && u.startsWith(prefix) ? u.slice(prefix.length) : u);
+            const byLoc = (x: { path: string; line: number }, y: { path: string; line: number }) => x.path.localeCompare(y.path) || x.line - y.line;
+            for (const [k, uv] of pairs) {
                 const [u, v] = k.split('\u0000');
-                units.add(u);
-                const back = pairs.get(`${v}\u0000${u}`);
-                if (!back || u > v) continue;
-                res.violations.push({ rule: r.id, path: p.sample.path, line: p.sample.line, target: p.sample.target,
-                    text: `${u} <-> ${v}: ${p.n} imports one way, ${back.n} back (back e.g. ${back.sample.path}:${back.sample.line})` });
+                units.add(u); units.add(v);
+                const vu = pairs.get(`${v}\u0000${u}`);
+                if (!vu || u > v) continue;
+                // One violation per pair, located at the weaker direction: the imports to cut (ties: the alphabetically second unit's).
+                const [cut, keep, cutFrom, cutTo] = uv.length < vu.length ? [uv, vu, u, v] : [vu, uv, v, u];
+                const sorted = [...cut].sort(byLoc);
+                res.violations.push({
+                    rule: r.id, path: sorted[0].path, line: sorted[0].line, target: sorted[0].target,
+                    text: `Cut ${cut.length} import${cut.length === 1 ? '' : 's'} ${short(cutFrom)} → ${short(cutTo)} (${cut.length} vs ${keep.length} the other way)`,
+                    pair: { cut: [short(cutFrom), short(cutTo)], keep: [short(cutTo), short(cutFrom)], cutCount: cut.length, keepCount: keep.length, units: [u, v] },
+                    cut: sorted,
+                });
             }
             res.checkedFiles = units.size;
         } else if (r.kind === 'content') {

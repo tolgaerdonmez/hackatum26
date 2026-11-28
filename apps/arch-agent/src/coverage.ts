@@ -1,7 +1,7 @@
 /**
  * Review coverage: which production code the reviewers actually read.
  *
- * Every read_file / read_source call records its line range. A file's read share is the fraction of its lines read.
+ * Every read_file call records its line range. A file's read share is the fraction of its lines read.
  * Coverage of a unit (a module, or a slice of a large module) is reported two ways:
  *   - lines: lines read / lines in scope;
  *   - weighted: sum(weight x read share) / sum(weight), where a file's weight is its structural importance

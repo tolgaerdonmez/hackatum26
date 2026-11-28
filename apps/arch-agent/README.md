@@ -3,7 +3,7 @@
 Architecture analysis of a repository on top of our own static analysis, in three steps:
 
 1. **`rules`, once per repository:** an LLM session chooses the architecture style(s) from a fixed [rubric](rubric/styles.md) and writes the repository's rule registry: every rule the repository states itself (its architecture tests, with their exemptions), the rubric rules of its style and observed conventions, each precise enough to check mechanically. A person reviews it; it is stored as `analysis/rules/<repo>.yml`.
-2. **`analyze`, every run:** every stored rule is checked deterministically over the whole scope (no LLM), then reviewer sessions, one per module or slice of a large module, read the code each module is built around until a weighted coverage target and record the architecture problems they confirm. Findings are collected, not ranked; ranking and impact are a later step.
+2. **`analyze`, every run:** every stored rule is checked deterministically over the whole scope (no LLM), then reviewer sessions, one per module or slice of a large module, read the code each module is built around until a weighted coverage target and record the architecture problems they confirm. The report then ranks every finding deterministically ([Ranking](#ranking-and-report)): no model ranks anything.
 3. **`eval`:** scores runs against the [golden sets](../../analysis/goldens/README.md) (recall, recall of the serious items, look-alikes reported, overlap between runs).
 
 It runs [pi](https://github.com/earendil-works/pi) programmatically through its SDK (`@earendil-works/pi-coding-agent`), not the pi TUI, and traces every model call and tool call to a local [Arize Phoenix](https://github.com/Arize-ai/phoenix).
@@ -20,11 +20,12 @@ rules    rule-deriver session (prompts/rules.md + rubric/styles.md)
            record_registry (validated, every rule run once) ─> registry.yml (--write: analysis/rules/<repo>.yml)
 
 analyze  analysis/rules/<repo>.yml ─> checkRule for every dependency / content / cycle rule (src/registry.ts, no LLM)
-           ─> one finding per rule and violating file (origin rule-check)
+           ─> one finding per forbidden target file, cycle pair or file (origin rule-check)
          planUnits: modules, large ones split by layer (≤ --unit-lines) ─> reviewer sessions, --concurrency at a time
            (prompts/reviewer.md): structure, read_file the weighted core, grep / ast-grep, record_finding (origin review)
            coverage below target ─> asked again with the next files (twice at most)
-         ─> findings.json, findings.md, rules.json, coverage.json, cost.json, evidence.json, run.json
+         rank every finding (src/rank.ts, no LLM) ─> findings.json, findings.md, rules.json, coverage.json, cost.json,
+           evidence.json, rejected.json, run.json
 
 eval     findings.json of one or more runs + analysis/goldens/<repo>/ ─> eval-<runs>.json
 every LLM and tool call ─> src/tracing-extension.ts ─> OpenInference spans ─> Phoenix (http://localhost:6006)
@@ -34,7 +35,7 @@ every LLM and tool call ─> src/tracing-extension.ts ─> OpenInference spans �
 - **Tools** (`src/extension.ts`): `repo_overview`, `list_dir`, `list_modules`, `module_summary`, `module_dependencies`, `layer_matrix`, `file_info` (Layer 1 metrics, god-class data), `rule_violations` (depgraph's declared rules), `clusters`, `hotspots` (depgraph's Fix-first list), `read_file`, `search_code` (ripgrep), `ast_search` ([ast-grep](https://ast-grep.github.io), pinned in `package.json`) and `lint_findings` (PMD, Checkstyle, ESLint, lizard via the [lint aggregator](../lint-aggregator/README.md)). The `rules` step adds `list_rule_sources`, `check_rule` and `record_registry`; reviewers add `rule_hits`, `coverage_status` and `record_finding`.
   A layer is the package or folder directly below a module root (`api`, `service`, `web`, `repository`, ...), taken from depgraph's declared modules file (`apps/depgraph/modules/<repo>.yml`).
 - **Read-only**: pi's built-in `read`, `bash`, `edit` and `write` tools are not enabled. The only writes are `record_registry` and `record_finding`, which validate their input and write fixed files in the run's output directory.
-- **Evidence and validation**: each analysis tool result gets an id (`E<n>`) and remembers the paths and `file:line` locations it showed. `record_finding` rejects a finding (and tells the model what to fix) when an evidence id does not exist, a cited path is missing or outside the scope or not shown by the cited evidence, a line range is outside the file, an `import_line` is not a real dependency to `target_path`, or `rule_id` is not a registry rule. `record_registry` rejects an invalid registry, a declared rule without a `path:line` source, and a dependency, content or cycle rule that checks nothing.
+- **Evidence and validation**: each analysis tool result gets an id (`E<n>`) and remembers the paths and `file:line` locations it showed. `record_finding` rejects a finding (and tells the model what to fix) when an evidence id does not exist, a cited path is missing or outside the scope or not shown by the cited evidence, a line range is outside the file or overlaps no line the cited evidence showed, a `target_path` is not a file in the scope, an `import_line` is not a real dependency to `target_path`, or `rule_id` is not a registry rule. `record_registry` rejects an invalid registry, a declared rule without a `path:line` source, and a dependency, content or cycle rule that checks nothing.
 - **Cost and budget**: every assistant message's token usage and pi's catalog cost go into the LLM span, `cost.json` (per call, per agent, reviewers together) and the run summary. When `--budget-usd` or `--budget-tokens` is reached, running sessions are aborted, further tool calls are blocked, waiting units are skipped and the report is written with what was recorded. Phoenix's trace total equals `cost.json` (LLM spans report prompt tokens as input + cache reads + cache writes; roll-ups on agent and run spans use `arch.*` names).
 - **Jev compaction** (`--compact-at N`): every session the agent starts (the rule deriver and each reviewer) compacts its context once it passes N tokens, keeping the newest `--keep-recent` tokens untouched.
   The compaction runs through [fast-jev-compaction-pi](https://github.com/zaycruz/fast-jev-compaction-pi), pinned in `package.json` and reviewed before it was added. TypeSafe's Jev decides which old tool calls and results to drop or truncate, and everything kept stays verbatim. Settings are in `.pi/fast-jev-compaction.json`.
@@ -92,6 +93,22 @@ rules:
 
 A selector's fields (`paths` globs, `parts`, `modules`, `layers`, `annotations` on the main type or Angular decorators, `name` regex on the class name) must all match; the values inside one field are alternatives.
 
+## Ranking and report
+
+Registry violations become one finding per thing to fix: a dependency rule's violations are grouped by the forbidden target file (one fix: expose it through the module's api or move it), a cycle rule's per pair of modules or packages (located at the weaker direction, the cheapest cut), a content rule's per file. Every finding, reviewer findings included, then gets a deterministic impact (dependents, modules spanned, hotspot, LOC, effort), a score and a rank (`src/rank.ts`):
+
+```text
+dependency  w x log2(1 + importing files) x (1 + hotspot(target))
+cycle       w x level x log2(1 + imports kept) x (1 + 1 / imports to cut)        level: module 1, package 0.5
+content     w x log2(1 + matching lines) x (1 + hotspot(file))
+review      log2(2 + fan-in + fan-out(primary)) x (1 + hotspot(primary)) x (1 + 0.25 x min(4, modules depending on primary - 1))
+w           rule origin: declared 1, rubric 0.6, inferred 0.4
+```
+
+A review finding's primary file is the cited file of the reviewed module with the highest structural weight, not the model's first location, and the model's confidence is shown but not scored: what a reviewer reports varies between runs, how a file ranks does not. A review finding that cites the same import line (or a short range containing it) or forbidden target as a rule-check finding confirms it; both keep their own score and the report shows each under the other. An import the importer uses only in comments (Javadoc `{@link}`) is marked `comment_only` and does not count; a dependency or cycle finding made only of such imports scores 0 and is listed as a likely false positive (bytecode-based tests such as ArchUnit do not see these imports). Ties are broken by id; rule-check ids are hashes of the rule and the target, pair or file, so they stay the same across runs, and review ids hash the kind and primary location.
+
+`findings.md` opens with ten findings to fix first: the highest-ranked rule-check findings (at most three per rule), then the highest-ranked review findings (one per primary file, at most half the list); with `--modules`, only findings involving those modules. Entries are numbered 1 to 10 and carry their overall rank. After that come the modules in scope (size and imports within the analysed part, cycles, findings, each finding counted for its target module, both modules of a cycle, else its primary location's module), the ranked review findings, the five highest-ranked findings of each rule, the likely false positives, the registry, coverage and styles. `run.json` lists the Fix-first entries as `top10` (rule-check ids, `review|<primary file>` for review entries); `eval` recomputes each run's Fix first with the current formula and reports how many entries two runs share. Every location links to the code at the analysed commit (`code_url`, from depgraph's `sourceBase`) and to the file in depgraph's viewer (`graph_url`, relative to the run directory); both are stored per location in `findings.json`. A failed or stopped run, or a unit that was not reviewed completely, says so at the top of the report, and the CLI exits with 1.
+
 ## Review coverage
 
 Reviewers do not read every file. A unit's coverage is weighted by structural importance:
@@ -105,7 +122,7 @@ so reading the files a module is built around (its central services, APIs, entit
 
 ## Setup
 
-Needs Node.js with npm, [uv](https://docs.astral.sh/uv/) for Phoenix (nothing is installed globally) and the CHECK24 key through cylinder (below). Other pi providers work with the user's pi credentials in `~/.pi/agent/auth.json`, read in place and never copied.
+Needs Node.js with npm, [uv](https://docs.astral.sh/uv/) for Phoenix (nothing is installed globally; without a running Phoenix the run still writes all its files and only loses the trace) and the CHECK24 key through cylinder (below). Other pi providers work with the user's pi credentials in `~/.pi/agent/auth.json`, read in place and never copied. Any Anthropic-compatible endpoint works as provider `anthropic-env` (models `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5`, priced like the CHECK24 catalogue) when `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` (or `ANTHROPIC_API_KEY`) are set, e.g. `--model anthropic-env/claude-opus-5-5`.
 
 ```sh
 cd apps/arch-agent

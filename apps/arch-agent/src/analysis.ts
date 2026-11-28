@@ -162,7 +162,7 @@ export class Analysis {
         if (this.ruleSourceCache) return this.ruleSourceCache;
         const re = this.ignore?.agent?.ruleSourcesRegex;
         let all: string[] = [];
-        if (re) { try { all = execFileSync('git', ['-C', this.repoDir, 'ls-files'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\n'); } catch { all = []; } }
+        if (re) { try { all = execFileSync('git', ['-C', this.repoDir, 'ls-files'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }).split('\n'); } catch { all = []; } }
         return (this.ruleSourceCache = all.filter((p) => p && this.isRuleSource(p)).sort());
     }
     private ruleSourceCache?: string[];
