@@ -714,6 +714,8 @@
     function blastPanel() {
       const v = V();
       const rows = v.risk();
+      // generated files are left out of the ranking as in Heat (they still count as dependents of what they import)
+      const genOut = v.risk({ generated: true }).length - rows.length;
       const dep = v.dependents();
       const inGroup = S.view === 'group' && ctx.GV ? ctx.GV.gi : null;
       let ranked = rows.map((r, i) => ({ r, rank: i + 1 }));
@@ -721,10 +723,11 @@
       let maxCyc = 0;
       for (let f = 0; f < dep.cycleSize.length; f++) if (dep.cycleSize[f] > maxCyc) maxCyc = dep.cycleSize[f];
       let h = head('Blast radius', inGroup != null ? 'Riskiest files in ' + esc(G[inGroup].name) : 'Which problem files does the most code depend on?', esc(filterLine()));
-      h += `<div class="formula"><b>risk</b> = 100 × √(score percentile × reach percentile)<br><b>reach</b> = mean of the percentiles of direct and transitive dependents<div class="note">Over ${fmt(rows.length)} production files with findings. Select a file or group to see what depends on it.</div></div>`;
+      h += `<div class="formula"><b>risk</b> = 100 × √(score percentile × reach percentile)<br><b>reach</b> = mean of the percentiles of direct and transitive dependents<div class="note">Over ${fmt(rows.length)} production files with findings${genOut ? `; ${plural(genOut, 'generated file')} with findings left out` : ''}. Select a file or group to see what depends on it.</div></div>`;
       if (maxCyc > 50) h += `<div class="note">${fmt(maxCyc)} files form one import cycle and share the same transitive dependents, so direct dependents also count: they still separate heavily used files inside the cycle.</div>`;
       if (!ranked.length) { setPanelH(h + empty(inGroup != null ? 'No production file in this group has findings under the filters.' : undefined)); return; }
-      h += `<h2>Riskiest files <span>risk · <i class="k1"></i>score <i class="k2"></i>reach</span></h2><div class="rlist">${ranked.slice(0, st.riskLimit).map((x) => riskRowHTML(x.r, x.rank)).join('')}</div>`;
+      h += `<h2>Riskiest files <span>risk · <i class="k1"></i>score <i class="k2"></i>reach</span></h2><div class="rlist">${ranked.slice(0, st.riskLimit).map((x) => riskRowHTML(x.r, x.rank)).join('')}</div>
+        <div class="listfoot"><span>production files, generated code left out</span></div>`;
       if (ranked.length > st.riskLimit) h += `<button class="btn showmore" data-act="lset" data-k="riskLimit" data-v="${st.riskLimit + 50}">Show 50 more of ${fmt(ranked.length - st.riskLimit)}</button>`;
       h += `<div class="foot">Transitive dependents computed in ${fmt(dep.ms)} ms</div>`;
       setPanelH(h);
@@ -741,11 +744,11 @@
       if (bs.file != null) {
         const f = bs.file, cyc = dep.cycleSize[f];
         const rows = v.risk(), ri = rows.findIndex((r) => r.file === f);
-        title = esc(fBase[f]); sub = `<span class="mono">${esc(fPath[f])}</span>`;
+        title = esc(fBase[f]); sub = `<span class="mono">${esc(fPath[f])}</span>${fGen[f] ? ' <span class="badge gen">generated</span>' : ''}`;
         stats = `<div class="stats">
           <div><div class="v">${fmt(dep.direct[f])}</div><div class="k">direct dependents</div></div>
           <div><div class="v">${fmt(dep.transitive[f])}</div><div class="k">transitive dependents</div></div>
-          <div><div class="v">${ri >= 0 ? rows[ri].risk.toFixed(1) : '–'}</div><div class="k">${ri >= 0 ? 'risk · rank ' + fmt(ri + 1) + ' of ' + fmt(rows.length) : 'not ranked (no findings or test)'}</div></div></div>
+          <div><div class="v">${ri >= 0 ? rows[ri].risk.toFixed(1) : '–'}</div><div class="k">${ri >= 0 ? 'risk · rank ' + fmt(ri + 1) + ' of ' + fmt(rows.length) : 'not ranked (' + (fGen[f] ? 'generated code' : fTest[f] ? 'test file' : 'no findings') + ')'}</div></div></div>
           ${cyc > 1 ? `<div class="cycnote"><span class="badge cycle">in a cycle of ${fmt(cyc)} files</span> All of them reach each other, so they share one transitive count.</div>` : ''}`;
         own = findingsHTML({ file: f });
       } else if (bs.sel.group != null) {
