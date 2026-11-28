@@ -88,7 +88,7 @@ Documented architectures (in-scope components; matches by a Claude Sonnet judge,
 | --- | --- | --- | --- |
 | TEAMMATES (ArDoCo) | 6 components, 7 edges, 4 layers | 0.91 / 0.91 / 0.93 | 0.50 / 0.67 / 0.67 |
 | ZooKeeper (ArchEval) | 3 components, 2 edges | 0.29 / 0.51 / 0.42 | 0.40 / 0.33 / 0.33 |
-| Kafka Streams (ArchEval) | 8 components, 10 edges | 0.56 / 0.59 / 0.62 | 0.27 / 0.40 / 0.35 |
+| Kafka Streams (ArchEval) | 8 components, 10 edges | 0.56 / 0.58 / 0.62 | 0.27 / 0.40 / 0.35 |
 
 Iteration 1 made mappers name the components inside large modules and the reducer decompose and name modules by responsibility; iteration 2 added external systems and the softer effort weight. A per-module quota for the arch-agent findings shown to the compare agent was measured (golden items shown 8 to 7) and not kept.
 
