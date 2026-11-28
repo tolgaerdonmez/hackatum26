@@ -274,7 +274,7 @@ export function searchCode(a: Analysis, pattern: string, opts: { path_glob?: str
         const m = /^\.\/(.+?):(\d+):(.*)$/.exec(l);
         if (!m) continue;
         const p = m[1];
-        if (a.isIgnored(p)) continue;
+        if (a.isHidden(p)) continue;
         const f = a.byPath.get(p);
         if (f?.test && !opts.include_tests) continue;
         if (!f && /(^|\/)(src\/test)\//.test(p) && !opts.include_tests) continue;
@@ -345,5 +345,74 @@ export function checkDependencyRule(a: Analysis, r: DependencyRule): Out {
     o.push(`by layer pair: ${top(byLayer, 10).map(([k, v]) => `${k}:${v}`).join(' ') || '-'}`);
     for (const e of bad.slice(0, limit)) o.push(`${o.ref(a.files[e.from].path, e.line)} -> ${o.ref(a.files[e.to].path)} [${e.kind}]`);
     if (bad.length > limit) o.push(`... ${bad.length - limit} more`);
+    return o;
+}
+
+// ---- review tools (coverage-tracked reading, structural search, Layer 1 lint data, registry hits) ----------------
+
+/** A whole file (or a page of it), recorded as read for coverage. Rule sources (architecture tests) are readable too. */
+export function readFile(a: Analysis, p: string, start = 1, maxLines = 400, onRead?: (p: string, s: number, e: number) => void): Out {
+    const o = new Out();
+    const rel = normalise(p);
+    const n = a.lineCount(rel);
+    if (n === undefined) { o.push(`${rel}: not readable (missing, ignored, or outside the agent scope)`); return o; }
+    const s = Math.max(1, start), e = Math.min(n, s + Math.min(600, Math.max(20, maxLines)) - 1);
+    const lines = a.readLines(rel, s, e)!;
+    const f = a.file(rel);
+    o.push(`${o.ref(rel)} lines ${s}-${e} of ${n}${f ? `; module ${f.module ?? '-'}, layer ${f.layer ?? '-'}` : a.isRuleSource(rel) ? '; rule source (test code, read for the rules it states)' : ''}${e < n ? `; continue with start ${e + 1}` : ''}`);
+    lines.forEach((l, k) => { o.locs.add(`${rel}:${s + k}`); o.push(`${s + k}| ${l.length > 240 ? l.slice(0, 240) + '...' : l}`); });
+    onRead?.(rel, s, e);
+    return o;
+}
+
+const AST_GREP = new URL('../node_modules/.bin/ast-grep', import.meta.url).pathname;
+const AST_LANG: Record<string, string> = { java: 'java', ts: 'typescript', typescript: 'typescript', html: 'html', kotlin: 'kotlin', python: 'python' };
+
+/** Structural search with ast-grep (pattern with $VAR / $$$ wildcards), restricted to files the agent scope shows. */
+export function astSearch(a: Analysis, pattern: string, lang: string, opts: { path_glob?: string; limit?: number }): Out {
+    const o = new Out();
+    const l = AST_LANG[lang.toLowerCase()];
+    if (!l) { o.push(`unsupported language ${lang}; use one of ${Object.keys(AST_LANG).join(', ')}`); return o; }
+    const args = ['run', '-p', pattern, '-l', l, '--json=stream'];
+    if (opts.path_glob) args.push('--globs', opts.path_glob);
+    args.push('.');
+    let raw = '';
+    try { raw = execFileSync(AST_GREP, args, { cwd: a.repoDir, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }); }
+    catch (e: any) { if (e.stdout) raw = e.stdout; else { o.push(`ast-grep failed: ${String(e.stderr || e.message).slice(0, 400)}`); return o; } }
+    const limit = opts.limit ?? 25;
+    const hits: { p: string; line: number; text: string; f?: FileRec }[] = [];
+    for (const line of raw.split('\n')) {
+        if (!line.trim()) continue;
+        let m: any; try { m = JSON.parse(line); } catch { continue; }
+        const p = normalise(m.file);
+        if (a.isHidden(p)) continue;
+        hits.push({ p, line: (m.range?.start?.line ?? 0) + 1, text: String(m.lines ?? m.text ?? '').split('\n')[0].trim(), f: a.byPath.get(p) });
+    }
+    const byMod = new Map<string, number>(), byLayer = new Map<string, number>();
+    for (const h of hits) { inc(byMod, h.f?.module ?? '-', 1); inc(byLayer, `${h.f?.part ?? '-'}/${h.f?.layer ?? '-'}`, 1); }
+    o.push(`${hits.length} matches in ${new Set(hits.map((h) => h.p)).size} files; by module: ${top(byMod, 12).map(([k, v]) => `${k}:${v}`).join(' ')}; by part/layer: ${top(byLayer, 12).map(([k, v]) => `${k}:${v}`).join(' ')}`);
+    for (const h of hits.slice(0, limit)) o.push(`${o.ref(h.p, h.line)}: ${h.text.length > 160 ? h.text.slice(0, 160) + '...' : h.text}`);
+    if (hits.length > limit) o.push(`... ${hits.length - limit} more`);
+    return o;
+}
+
+export interface LintFinding { path: string; line: number; backend: string; rule: string; category: string; severity: string; message: string }
+
+/** Lint aggregator findings (Layer 1) for a file or a module, grouped by rule. */
+export function lintFindings(a: Analysis, lint: Map<string, LintFinding[]> | undefined, opts: { path?: string; module?: string; category?: string; limit?: number }): Out {
+    const o = new Out();
+    if (!lint) { o.push('no lint aggregator result was given to this run (--lint)'); return o; }
+    const limit = opts.limit ?? 20;
+    let fs: LintFinding[] = [];
+    if (opts.path) fs = lint.get(normalise(opts.path)) ?? [];
+    else if (opts.module) for (const f of a.visibleFiles()) { if (f.module === opts.module) fs.push(...(lint.get(f.path) ?? [])); }
+    else { o.push('give path or module'); return o; }
+    if (opts.category) fs = fs.filter((x) => x.category === opts.category);
+    const byRule = new Map<string, number>(), byCat = new Map<string, number>(), byFile = new Map<string, number>();
+    for (const x of fs) { inc(byRule, `${x.backend}/${x.rule}`, 1); inc(byCat, x.category, 1); inc(byFile, x.path, 1); }
+    o.push(`${fs.length} lint findings${opts.path ? ` in ${o.ref(normalise(opts.path))}` : ` in module ${opts.module}`}; by category: ${top(byCat, 8).map(([k, v]) => `${k}:${v}`).join(' ')}; top rules: ${top(byRule, 10).map(([k, v]) => `${k}:${v}`).join(' ')}`);
+    if (!opts.path) o.push(`files with most findings: ${top(byFile, 8).map(([k, v]) => `${o.ref(k)}:${v}`).join(' ')}`);
+    for (const x of fs.slice(0, limit)) o.push(`${o.ref(x.path, x.line)} ${x.backend}/${x.rule} [${x.category}] ${x.message.slice(0, 140)}`);
+    if (fs.length > limit) o.push(`... ${fs.length - limit} more`);
     return o;
 }

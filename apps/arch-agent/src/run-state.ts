@@ -7,7 +7,13 @@
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { Analysis } from './analysis.ts';
+import type { Analysis, FileRec } from './analysis.ts';
+import type { Coverage } from './coverage.ts';
+import type { Registry, RuleResult } from './registry.ts';
+import type { LintFinding } from './tools.ts';
+
+/** A slice of the code one reviewer covers: a module, or part of a large module. */
+export interface Unit { id: string; module: string; layers: string[] | null; files: FileRec[]; lines: number }
 
 export interface Evidence {
     id: string;
@@ -39,6 +45,8 @@ export interface LlmCall {
 export interface Budget { usd: number; tokens: number }
 
 export interface RunState {
+    /** rules: derive the rule registry once; review: check the stored registry and review the code. */
+    mode: 'rules' | 'review';
     runId: string;
     outDir: string;
     analysis: Analysis;
@@ -49,6 +57,15 @@ export interface RunState {
     styles: any[];
     rules: any[];
     findings: any[];
+    registry?: Registry;
+    ruleResults: RuleResult[];
+    coverage?: Coverage;
+    coverageTarget: number;
+    lint?: Map<string, LintFinding[]>;
+    /** Reviewer session id -> the unit it covers. */
+    units: Map<string, Unit>;
+    /** Session id -> the span its agent span is parented to (reviewer sessions sit under the review phase span). */
+    parentSpans: Map<string, any>;
     rejected: { at: string; errors: string[]; input: unknown }[];
     llmCalls: LlmCall[];
     /** Session id -> agent label ("orchestrator", "rule-checker#1", ...). */

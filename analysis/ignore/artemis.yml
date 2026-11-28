@@ -125,3 +125,12 @@ ignore:
     reason: Smoke-test app that installs the packed TUM AET UI library into a fresh Angular project.
     globs:
       - packages/tum-aet-ui/consumer/**
+agent:
+  reason: "LLM agents review production code only. Test code (3,684 files, more than the production code) stays in the analysis tools but is hidden from agents, except the ArchUnit architecture tests, which agents read only as the source of Artemis's own rules. The problem-statement assets are JavaScript and CSS the server embeds into rendered exercise content; the two TUM AET UI files are test setup."
+  tests: exclude
+  exclude:
+    - src/main/resources/problem-statement-js/**
+    - src/main/resources/problem-statement-css/**
+    - packages/tum-aet-ui/test-*.ts
+  rule_sources:
+    - src/test/java/de/tum/cit/aet/artemis/**/architecture/**

@@ -50,6 +50,20 @@ export interface IgnoreSpec {
     repo: string;
     entries: IgnoreEntry[];
     keep: IgnoreEntry[];
+    /** What LLM agents (apps/arch-agent) read, on top of the ignore list; depgraph itself does not use it. */
+    agent?: AgentScope;
+}
+
+export interface AgentScope {
+    reason: string;
+    /** "exclude" (default): agents never see test code, except the rule sources. */
+    tests: 'exclude' | 'include';
+    /** More globs agents skip (content that is not production code but stays in the analysis tools). */
+    exclude: string[];
+    excludeRegex: RegExp | null;
+    /** Files (for example architecture tests) agents may read as sources of the repository's own rules. */
+    ruleSources: string[];
+    ruleSourcesRegex: RegExp | null;
 }
 
 /** `a/{b,c}/*.{ts,js}` -> four brace-free patterns. Braces do not nest. */
@@ -119,9 +133,26 @@ function entry(raw: unknown, where: string, keep: boolean): IgnoreEntry {
     return { category: category as string, reason: reason.trim(), globs: globs as string[], evidence, regex };
 }
 
+const globList = (v: unknown, where: string): { globs: string[]; regex: RegExp | null } => {
+    if (v === undefined || v === null) return { globs: [], regex: null };
+    if (!Array.isArray(v) || !v.every((g) => typeof g === 'string' && g)) throw new IgnoreError(`${where} must be a list of globs`);
+    try { return { globs: v as string[], regex: v.length ? new RegExp(v.map((g: string) => globRegex(g).source).join('|')) : null }; } catch (e) { throw new IgnoreError(`${where}: ${(e as Error).message}`); }
+};
+
+function agentScope(raw: unknown): AgentScope {
+    if (!isObj(raw)) throw new IgnoreError('agent must be a mapping');
+    const unknown = Object.keys(raw).filter((k) => !['reason', 'tests', 'exclude', 'rule_sources'].includes(k)).sort();
+    if (unknown.length) throw new IgnoreError(`agent: unknown key(s) ${unknown.join(', ')}`);
+    if (typeof raw.reason !== 'string' || !raw.reason.trim()) throw new IgnoreError('agent: reason is required');
+    const tests = raw.tests ?? 'exclude';
+    if (tests !== 'exclude' && tests !== 'include') throw new IgnoreError(`agent: tests must be exclude or include, got ${JSON.stringify(tests)}`);
+    const ex = globList(raw.exclude, 'agent.exclude'), rs = globList(raw.rule_sources, 'agent.rule_sources');
+    return { reason: raw.reason.trim(), tests, exclude: ex.globs, excludeRegex: ex.regex, ruleSources: rs.globs, ruleSourcesRegex: rs.regex };
+}
+
 export function validateIgnore(raw: unknown, source: string): IgnoreSpec {
     if (!isObj(raw)) throw new IgnoreError(`${source}: not a mapping`);
-    const unknown = Object.keys(raw).filter((k) => !['version', 'repo', 'ignore', 'keep'].includes(k)).sort();
+    const unknown = Object.keys(raw).filter((k) => !['version', 'repo', 'ignore', 'keep', 'agent'].includes(k)).sort();
     if (unknown.length) throw new IgnoreError(`${source}: unknown key(s) ${unknown.join(', ')}`);
     if (raw.version !== FORMAT_VERSION) throw new IgnoreError(`${source}: version must be ${FORMAT_VERSION}`);
     if (typeof raw.repo !== 'string' || !raw.repo) throw new IgnoreError(`${source}: repo is required`);
@@ -132,6 +163,7 @@ export function validateIgnore(raw: unknown, source: string): IgnoreSpec {
             source, repo: raw.repo,
             entries: ignore.map((e, i) => entry(e, `ignore[${i}]`, false)),
             keep: keep.map((e, i) => entry(e, `keep[${i}]`, true)),
+            ...(raw.agent === undefined ? {} : { agent: agentScope(raw.agent) }),
         };
     } catch (e) { throw new IgnoreError(`${source}: ${(e as Error).message}`); }
 }

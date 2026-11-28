@@ -106,3 +106,18 @@ test('the viewer data carries the ignore summary', () => {
     delete g.ignored;
     assert.equal('ignored' in toViewerData(g), false);
 });
+
+test('the optional agent section is validated like ignore.py', () => {
+    const text = SPEC + 'agent:\n  reason: Agents read production code only.\n  exclude:\n    - src/content/**\n  rule_sources: ["test/arch/**"]\n';
+    const agent = validateIgnore(parseYaml(text), 'demo.yml').agent!;
+    assert.equal(agent.tests, 'exclude');
+    assert.deepEqual(agent.exclude, ['src/content/**']);
+    assert.equal(agent.excludeRegex!.test('src/content/a/b.js'), true);
+    assert.equal(agent.ruleSourcesRegex!.test('test/arch/LayerTest.java'), true);
+    assert.equal(spec().agent, undefined);
+    for (const bad of ['  tests: maybe\n', '  extra: 1\n', '  tests: include\n  keep: [x]\n']) {
+        assert.throws(() => validateIgnore(parseYaml(text + bad), 'demo.yml'), IgnoreError);
+    }
+    assert.throws(() => validateIgnore(parseYaml(SPEC + 'agent:\n  tests: exclude\n'), 'demo.yml'), IgnoreError);
+    assert.throws(() => validateIgnore(parseYaml(SPEC + 'agent:\n  reason: r\n  exclude: ["src/[ab]"]\n'), 'demo.yml'), IgnoreError);
+});
