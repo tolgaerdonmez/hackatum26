@@ -1,7 +1,6 @@
 # CHECK24 Challenge: Judging Code Quality of Large Repositories
 
 Source: CHECK24 challenge slides presented at the HackaTUM 2026 kickoff (2026-11-27), transcribed from photos and a short video.
-The "How we'll judge" slide was only visible in a blurry video frame, so its wording is a best-effort reconstruction.
 
 ## The task
 
@@ -19,11 +18,11 @@ The "How we'll judge" slide was only visible in a blurry video frame, so its wor
 
 | Criterion | What it means |
 |---|---|
-| **Actionability** | The report opens with the most important findings to fix first, not a list of 500 warnings. |
+| **Actionability** | Your report opens with the most important findings to fix first, not a list of 500 warnings. |
 | **Traceability** | Click any finding and land on the part of the graph and the lines of code behind it. |
 | **Understandability** | Someone new to the codebase sees its main modules and how they connect within minutes. |
-| **Robustness** | Run it again on the same repo and the top findings stay (nearly) the same. |
-| **Efficiency** | Use the LLM wisely: only where a deterministic approach can't do the job. |
+| **Robustness** | Run it twice on the same repo, and the top findings stay (nearly) the same. |
+| **Efficiency** | AI used wisely: only where a deterministic approach can't do the job. |
 
 ## What a good judgement looks like
 

@@ -5,6 +5,16 @@ We analyze three of them and deliver an interactive visualization and a quality 
 The [challenge brief](docs/project/check24-challenge.md) is the source of truth for the task and the judging criteria.
 This repository holds everything for the project: documentation, team notes, and later the code.
 
+## How we'll be judged
+
+From the [challenge brief](docs/project/check24-challenge.md):
+
+- **Actionability:** Your report opens with the most important findings to fix first, not a list of 500 warnings.
+- **Traceability:** Click any finding and land on the part of the graph and the lines of code behind it.
+- **Understandability:** Someone new to the codebase sees its main modules and how they connect within minutes.
+- **Robustness:** Run it twice on the same repo, and the top findings stay (nearly) the same.
+- **Efficiency:** AI used wisely: only where a deterministic approach can't do the job.
+
 ## Where things live
 
 | Path | What |
