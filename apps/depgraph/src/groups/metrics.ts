@@ -1,7 +1,16 @@
 import type { Edge, FileNode, GroupEdge, GroupMetrics } from '../types.js';
+import { CODE_LANGS } from '../arch/metrics.js';
 import { cmp } from './util.js';
 
-/** Per-group metrics and aggregated group edges from file-level edges. `groupOf` maps file id -> group id. */
+/**
+ * Per-group metrics and aggregated group edges from file-level edges. `groupOf` maps file id -> group id.
+ *
+ * Production only: `files`, `loc` and `languages` count the group's production files, its test files are counted in
+ * `tests`; edges, cohesion, dependsOn / dependedOnBy and the group edges (hence group cycles) use edges whose both ends
+ * are production code files (not tests, a code language: the population of the architecture layer, `productionCode` in
+ * src/arch/metrics.ts), so the group edges in both directions agree with architecture.json's mutual group pairs.
+ * Template edges end in HTML or CSS and drop out.
+ */
 export function computeMetrics(
     groupIds: string[],
     files: FileNode[],
@@ -13,10 +22,17 @@ export function computeMetrics(
         metrics.set(id, { files: 0, loc: 0, tests: { files: 0, loc: 0 }, languages: {}, internalEdges: 0, outgoingEdges: 0, incomingEdges: 0, cohesion: 0, dependsOn: 0, dependedOnBy: 0 });
     }
     const langs = new Map<string, Map<string, number>>();
+    const prodCode = new Set<string>();
     for (const f of files) {
+        if (!f.test && CODE_LANGS.has(f.lang)) prodCode.add(f.id);
         const g = groupOf.get(f.id);
         if (g === undefined) continue;
         const m = metrics.get(g)!;
+        if (f.test) {
+            m.tests.files++;
+            m.tests.loc += f.loc.code;
+            continue;
+        }
         m.files++;
         m.loc += f.loc.code;
         const l = langs.get(g) ?? langs.set(g, new Map()).get(g)!;
@@ -26,6 +42,7 @@ export function computeMetrics(
 
     const weights = new Map<string, number>();
     for (const e of edges) {
+        if (!prodCode.has(e.from) || !prodCode.has(e.to)) continue;
         const a = groupOf.get(e.from);
         const b = groupOf.get(e.to);
         if (a !== undefined && a === b) { metrics.get(a)!.internalEdges++; continue; }

@@ -65,6 +65,10 @@ Leftover files are never grouped across feature roots, and the files of a separa
 Each run writes `features.suggested.yml` with the groups it found; copy it to `features/<repo>.yml` and edit it to fix the grouping.
 For Artemis there is no declared file yet, so all 41 groups are inferred (47 without the ignore file).
 
+Group metrics count production files only, so they agree with `architecture.json`: `files`, `loc` and `languages` are the group's non-test files, and its test files are counted in `metrics.tests` (they keep their group membership).
+Group edges, cohesion, `dependsOn` / `dependedOnBy` and group cycles use edges between production code files (not tests, a code language: the population of the architecture layer), so the group pairs with edges both ways in `graph.json` are exactly the mutual group pairs in `architecture.json` (208 on Artemis).
+On Artemis `hyperion` has 516 production and 284 test files, `shared` 5 production and 65 test files (test architecture infrastructure), and `pageobjects` only test files (Playwright page objects).
+
 ### Analysis coverage
 
 `findings.json` has no list of analysed files per backend, so coverage is derived and recorded per run (backend + ruleset):

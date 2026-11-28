@@ -38,6 +38,6 @@ export function buildGroups(files: FileNode[], edges: Edge[], declared?: Feature
         return { id, name: d.name, source: d.source, files: members.get(id)!.sort(cmp), evidence: d.evidence, metrics: metrics.get(id)! };
     });
     const cyc = cycles(ids, groupEdges);
-    // TODO(builder B): production-only metrics/edges/cycles, buckets for unassigned files.
+    // TODO(builder B): buckets for unassigned files.
     return { groups, groupEdges, cycles: cyc, largestCycle: { groups: Math.max(0, ...cyc.map((c) => c.length)), of: ids.length }, unassigned: unassigned.sort(cmp), buckets: [] };
 }
