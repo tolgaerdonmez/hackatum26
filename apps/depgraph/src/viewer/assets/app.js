@@ -181,19 +181,25 @@
   const STYLE = [
     { selector: 'node', style: {
       width: 'data(size)', height: 'data(size)', label: 'data(label)', 'font-family': FONT, 'font-size': 'data(fs)',
-      color: '#d5dae0', 'text-valign': 'bottom', 'text-halign': 'center', 'text-margin-y': 5, 'text-wrap': 'wrap', 'text-max-width': 180,
+      color: '#d5dae0', 'text-valign': 'bottom', 'text-halign': 'center', 'text-margin-y': 5, 'text-wrap': 'wrap', 'text-max-width': 1200,
       'text-outline-color': BG, 'text-outline-width': 2.5, 'text-outline-opacity': 1, 'min-zoomed-font-size': 7,
+      'text-background-color': BG, 'text-background-opacity': 0.55, 'text-background-padding': 1, 'text-background-shape': 'round-rectangle',
       'background-color': '#2a3442', 'border-width': 1.5, 'border-color': '#7f8fa3', 'overlay-opacity': 0, 'z-index-compare': 'manual', 'z-index': 5,
     } },
+    { selector: 'node.lbl', style: { 'z-index': 7 } },
     { selector: 'node.grp.declared', style: { 'background-color': '#1f3b5c', 'border-color': '#5b9cf0' } },
     { selector: 'node.grp.inferred', style: { 'background-color': '#283039', 'border-color': '#9aa8ba', 'border-style': 'dashed', 'border-width': 2 } },
     { selector: 'node.grp.unassigned', style: { 'background-color': '#1d2126', 'border-color': '#5f6873', 'border-style': 'dotted', 'border-width': 2, color: '#98a1ac' } },
     { selector: 'node.ring', style: { color: '#aab3bd' } },
+    // collapsed groups around an opened group put their label on the side away from it
+    { selector: 'node.ring.lt', style: { 'text-valign': 'top', 'text-margin-y': -5 } },
+    { selector: 'node.ring.ll', style: { 'text-valign': 'center', 'text-halign': 'left', 'text-margin-y': 0, 'text-margin-x': -6, 'text-justification': 'right' } },
+    { selector: 'node.ring.lr', style: { 'text-valign': 'center', 'text-halign': 'right', 'text-margin-y': 0, 'text-margin-x': 6, 'text-justification': 'left' } },
     { selector: 'node.others', style: { 'background-color': '#1a1e24', 'border-color': '#5f6873', 'border-style': 'dashed', 'border-width': 2, color: '#98a1ac' } },
     // the expanded group is a plain node drawn behind its units (not a compound parent, which cose packs poorly)
     { selector: 'node.frame', style: {
       shape: 'round-rectangle', width: 'data(fw)', height: 'data(fh)', 'background-color': '#121922', 'border-width': 1.5, 'border-color': '#35577f',
-      label: 'data(label)', 'text-valign': 'top', 'text-halign': 'center', 'text-margin-y': -12, 'font-size': 28, 'font-weight': 'bold',
+      label: 'data(label)', 'text-valign': 'top', 'text-halign': 'center', 'text-margin-y': -12, 'font-size': 'data(fs)', 'font-weight': 'bold',
       color: '#e3e6ea', 'corner-radius': 18, 'z-index': 0, 'min-zoomed-font-size': 0,
     } },
     { selector: 'node.frame.inferred', style: { 'border-style': 'dashed', 'border-color': '#5c6878' } },
@@ -216,26 +222,118 @@
     { selector: 'edge.hl', style: { opacity: 0.95, 'z-index': 4 } },
     { selector: 'node.faded', style: { opacity: 0.22, 'text-opacity': 0.35 } },
     { selector: 'edge.faded', style: { opacity: 0.05 } },
-    { selector: 'node:selected', style: { 'border-color': '#ffffff', 'border-width': 3, 'border-style': 'solid' } },
-    { selector: 'node.frame:selected', style: { 'border-width': 2, 'border-color': '#5b9cf0' } },
+    { selector: 'node:selected', style: { 'border-color': '#ffffff', 'border-width': 3, 'border-style': 'solid', 'z-index': 15 } },
+    { selector: 'node.frame:selected', style: { 'border-width': 2, 'border-color': '#5b9cf0', 'z-index': 0 } },
     { selector: 'edge:selected', style: { 'line-color': '#f2f4f7', 'target-arrow-color': '#f2f4f7', opacity: 1, 'z-index': 10 } },
   ];
   // findings layer (viewer data built with --findings): analytics in quality.js, lens UI in lenses.js
   const Q = D.findings && window.DepgraphQuality && window.DepgraphLenses ? window.DepgraphQuality.create(D) : null;
   let L = null;
+  // labels the declutter pass hides (too small, dimmed or overlapping a more important label); kept last so it wins
+  const LABEL_STYLE = [{ selector: 'node.nolbl', style: { 'text-opacity': 0 } }];
   const cy = cytoscape({
-    container: $('cy'), style: Q ? STYLE.concat(window.DepgraphLenses.STYLE) : STYLE, minZoom: 0.03, maxZoom: 6, boxSelectionEnabled: false, selectionType: 'single', textureOnViewport: false,
+    container: $('cy'), style: (Q ? STYLE.concat(window.DepgraphLenses.STYLE) : STYLE).concat(LABEL_STYLE), minZoom: 0.03, maxZoom: 6, boxSelectionEnabled: false, selectionType: 'single', textureOnViewport: false,
   });
 
-  // Fit elements into the part of the stage not covered by the breadcrumb (top) and legend/slider (bottom) overlays.
-  function fitView(eles, maxZoom) {
-    eles = eles && eles.nonempty() ? eles : cy.elements();
-    const bb = eles.boundingBox({ includeLabels: true });
+  // The HUD (breadcrumbs and lens question at the top; legend, threshold slider and Fit at the bottom) floats over the
+  // stage. Fitting keeps the graph in the band between them, measured from the HUD as it is drawn right now.
+  function hudInsets() {
+    const st = $('cy').getBoundingClientRect();
+    const cr = $('crumbs').getBoundingClientRect();
+    let bottom = 24;
+    for (const el of document.querySelectorAll('.hud-bottom > *')) {
+      const r = el.getBoundingClientRect();
+      if (el.hidden || !r.height) continue;
+      bottom = Math.max(bottom, st.bottom - r.top + 14);
+    }
+    return { top: Math.max(24, cr.bottom - st.top + 14), bottom, side: 28 };
+  }
+  function fitOnce(eles, maxZoom) {
+    const bb = eles.boundingBox({ includeLabels: true, includeOverlays: false });
     const el = $('cy'), W = el.clientWidth, H = el.clientHeight;
-    const top = Math.min(H * 0.2, $('crumbs').offsetHeight + 28), bottom = 84, side = 36;
+    const { top, bottom, side } = hudInsets();
     const z = Math.max(cy.minZoom(), Math.min((W - 2 * side) / Math.max(1, bb.w), (H - top - bottom) / Math.max(1, bb.h), maxZoom || 1.6));
     cy.zoom(z);
     cy.pan({ x: (W - bb.w * z) / 2 - bb.x1 * z, y: top + (H - top - bottom - bb.h * z) / 2 - bb.y1 * z });
+  }
+  // Labels keep a readable size on screen, so their extent depends on the zoom: fit, resize the labels, fit again.
+  function fitView(eles, maxZoom) {
+    eles = eles && eles.nonempty() ? eles : cy.elements();
+    fitOnce(eles, maxZoom);
+    updateLabels();
+    fitOnce(eles, maxZoom);
+    updateLabels();
+  }
+
+  // ------------------------------------------------------------------ labels
+  // Every node has a natural font size (data fs0, model units) and a target size on screen (data px). A label that is
+  // shown is drawn at least at its target size, so it stays readable at any zoom; labels that would be too small to
+  // matter, belong to dimmed nodes or would overlap a more important label are hidden (class nolbl) and come back as
+  // the user zooms in. Priority: selection and hover, the blast-radius seed and affected nodes, the lens colour step,
+  // then size. Group names in the overview and the groups around an opened group are always candidates.
+  const LABEL_TOP_N = 8;        // most important units that get a label candidate regardless of their size on screen
+  const LABEL_MIN_NODE = 16;    // otherwise a unit needs at least this rendered size (px) before its label is tried
+  let hoverNode = null, lblRaf = 0, lblZoom = 0;
+  function scheduleLabels() { if (!lblRaf) lblRaf = requestAnimationFrame(() => { lblRaf = 0; updateLabels(); }); }
+  cy.on('viewport', () => { if (Math.abs(cy.zoom() - lblZoom) > lblZoom * 1e-3) scheduleLabels(); });
+  function labelRank(n) {
+    if (n.selected() || n.hasClass('hover') || (hoverNode && n.same(hoverNode)) || n.hasClass('bseed')) return { p: 1e7, must: true };
+    if (n.hasClass('faded') || n.hasClass('ldim') || n.hasClass('bdim')) return null;
+    let p = n.data('size') || 0, must = false;
+    if (n.hasClass('bpie')) { p += 1e6 + (n.data('pie') || 0) * 1000; must = true; }
+    for (let s = 5; s >= 0; s--) if (n.hasClass('q' + s)) { p += s * 1e4; break; }
+    if (n.hasClass('grp') || n.hasClass('others')) { p += 2e6; must = true; }
+    return { p, must };
+  }
+  // natural size when that is readable, never below the target on screen and never above 1.7 x the target
+  const labelFs = (fs0, px, z) => Math.min(Math.max(fs0, px / z), (1.7 * px) / z);
+  function updateLabels() {
+    if (lblRaf) { cancelAnimationFrame(lblRaf); lblRaf = 0; }
+    const z = cy.zoom(); lblZoom = z;
+    const frame = cy.$id('cmp');
+    const cands = [], off = [];
+    let units = [];
+    cy.nodes().forEach((n) => {
+      if (n.hasClass('frame')) return;
+      const r = labelRank(n);
+      if (!r) { off.push(n); return; }
+      const c = { n, p: r.p, must: r.must };
+      cands.push(c);
+      if (!r.must) units.push(c);
+    });
+    // the most important units by lens step and size are candidates even when small on screen
+    units.sort((a, b) => b.p - a.p);
+    units.slice(0, LABEL_TOP_N).forEach((c) => (c.must = true));
+    const keep = cands.filter((c) => c.must || (c.n.data('size') || 0) * z >= LABEL_MIN_NODE);
+    const keepSet = new Set(keep.map((c) => c.n.id()));
+    cy.batch(() => {
+      if (frame.nonempty()) frame.data('fs', labelFs(frame.data('fs0') || 28, frame.data('px') || 15, z));
+      for (const c of keep) { const n = c.n; n.data('fs', labelFs(n.data('fs0') || n.data('fs'), n.data('px') || 11, z)); n.removeClass('nolbl'); }
+      for (const c of cands) if (!keepSet.has(c.n.id())) { c.n.data('fs', c.n.data('fs0') || c.n.data('fs')); c.n.addClass('nolbl'); }
+      for (const n of off) { n.data('fs', n.data('fs0') || n.data('fs')); n.addClass('nolbl'); }
+    });
+    // greedy placement: most important first, skip a label that would overlap one already placed
+    keep.sort((a, b) => b.p - a.p);
+    const pad = 3 / z, placed = [];
+    const box = (n) => n.boundingBox({ includeNodes: false, includeEdges: false, includeLabels: true, includeOverlays: false, includeUnderlays: false, includeOutlines: false });
+    if (frame.nonempty()) placed.push(box(frame));
+    // a node with a shown label is drawn above plain nodes (class lbl), so its label is not cut by them; the selection
+    // and highlighted nodes are drawn higher still, so no other label may run over them
+    const bodies = [];
+    cy.nodes(':selected, .bseed, .hover').not('.frame').forEach((n) => bodies.push({ n, b: n.boundingBox({ includeLabels: false, includeOverlays: false, includeUnderlays: false, includeOutlines: true }) }));
+    const over = (b, q) => b.x1 - pad < q.x2 && b.x2 + pad > q.x1 && b.y1 - pad < q.y2 && b.y2 + pad > q.y1;
+    const hide = [];
+    for (const c of keep) {
+      const b = box(c.n);
+      if (!(b.w > 0)) continue;
+      const hit = placed.some((q) => over(b, q)) || bodies.some((x) => !x.n.same(c.n) && over(b, x.b));
+      if (hit && c.p < 1e7) hide.push(c.n); else placed.push(b);
+    }
+    const hidden = new Set(hide.map((n) => n.id()));
+    cy.batch(() => {
+      hide.forEach((n) => { n.addClass('nolbl'); n.data('fs', n.data('fs0') || n.data('fs')); });
+      cy.nodes().forEach((n) => n.toggleClass('lbl', keepSet.has(n.id()) && !hidden.has(n.id())));
+    });
   }
 
   // ------------------------------------------------------------------ overview
@@ -259,7 +357,7 @@
     for (const g of G) {
       if (AG.cnt[g.idx] === 0) continue;
       const r = Math.sqrt(AG.loc[g.idx] / maxLoc);
-      els.push({ group: 'nodes', data: { id: g.node, gi: g.idx, label: g.name + '\n' + short(AG.loc[g.idx]) + ' LOC', size: 30 + 110 * r, fs: 17 + 7 * r }, classes: 'grp ' + g.source });
+      els.push({ group: 'nodes', data: { id: g.node, gi: g.idx, label: g.name + '\n' + short(AG.loc[g.idx]) + ' LOC', size: 30 + 110 * r, fs: 17 + 7 * r, fs0: 17 + 7 * r, px: 11 + 2 * r }, classes: 'grp ' + g.source });
     }
     for (const p of AG.list) {
       if (!AG.cnt[p.a] || !AG.cnt[p.b]) continue;
@@ -270,12 +368,13 @@
     cy.elements().remove();
     cy.add(els);
     cy.endBatch();
+    // layout before the lens paints, so positions never depend on the lens (lens styles change border widths)
     if (!overviewPos) layoutOverview();
     else cy.nodes().forEach((n) => { const p = overviewPos[n.id()]; if (p) n.position(p); });
     if (L) L.paint();
     renderCrumbs();
-    fitView();
     syncThreshold();
+    fitView();
     showDefaultPanel();
   }
 
@@ -293,7 +392,15 @@
       nodeRepulsion: (nd) => 250000 + nd.data('size') * nd.data('size') * 60,
       nodeOverlap: 40, gravity: 60, numIter: 3000, coolingFactor: 0.97, componentSpacing: 60,
     }).run());
-    removeOverlaps(nodes, 18);
+    // group names are drawn at a fixed size on screen: estimate the fit zoom, size the labels for it and push apart
+    // what then overlaps; spreading lowers the zoom, so repeat a few times. The HUD height is a fixed estimate, so
+    // the layout does not depend on the lens or filters the viewer was opened with.
+    for (let k = 0; k < 4; k++) {
+      const bb = nodes.boundingBox({ includeLabels: true }), el = $('cy'), ins = { top: 120, bottom: 130, side: 28 };
+      const z = Math.min((el.clientWidth - 2 * ins.side) / Math.max(1, bb.w), (el.clientHeight - ins.top - ins.bottom) / Math.max(1, bb.h), 1.6);
+      cy.batch(() => nodes.forEach((nd) => nd.data('fs', Math.max(nd.data('fs0'), nd.data('px') / Math.max(z, 0.05)))));
+      removeOverlaps(nodes, 14 / Math.max(z, 0.05), 400);
+    }
     overviewPos = {};
     cy.nodes().forEach((nd) => (overviewPos[nd.id()] = { ...nd.position() }));
   }
@@ -437,18 +544,20 @@
     else if (rel === rp) rel = rel.split('/').pop() || '(root)';
     const parts = rel.split('/');
     if (parts.length > 2) rel = '…/' + parts.slice(-2).join('/');
+    // long folder names: keep the last segment only, so a shown label does not cover half the group
+    if (rel.length > 30 && parts.length > 1) rel = '…/' + parts[parts.length - 1];
     return rel + '/\n' + fmt(u.count) + ' files';
   }
 
   function renderGroupView(keepSelection) {
     const gi = GV.gi, g = G[gi];
     GV.lists = new Map(); GV.unitExt = new Map(); GV.unitInternal = new Int32Array(GV.units.length);
-    const els = [{ group: 'nodes', data: { id: 'cmp', gi, label: g.name, fw: 10, fh: 10 }, classes: 'frame ' + g.source, grabbable: false }];
+    const els = [{ group: 'nodes', data: { id: 'cmp', gi, label: g.name, fw: 10, fh: 10, fs: 28, fs0: 28, px: 15 }, classes: 'frame ' + g.source, grabbable: false }];
     const maxLoc = Math.max(1, ...GV.units.map((u) => u.loc));
     for (const u of GV.units) {
       const r = Math.sqrt(u.loc / maxLoc);
       const isTest = u.kind === 'file' && fTest[u.f];
-      els.push({ group: 'nodes', data: { id: u.id, ui: u.i, label: unitLabel(u), size: (u.kind === 'file' ? 14 : 24) + (u.kind === 'file' ? 30 : 60) * r, fs: u.kind === 'file' ? 14 : 16 }, classes: 'unit ' + u.kind + (isTest ? ' test' : '') });
+      els.push({ group: 'nodes', data: { id: u.id, ui: u.i, label: unitLabel(u), size: (u.kind === 'file' ? 14 : 24) + (u.kind === 'file' ? 30 : 60) * r, fs: u.kind === 'file' ? 14 : 16, fs0: u.kind === 'file' ? 14 : 16, px: 11 }, classes: 'unit ' + u.kind + (isTest ? ' test' : '') });
     }
     // aggregate file edges onto units and onto the collapsed groups around
     const U = GV.units.length, internal = new Map(), extOut = new Map(), extIn = new Map();
@@ -500,12 +609,12 @@
     for (const l of extIn.values()) maxX = Math.max(maxX, l.length);
     for (const o of others) {
       const r = Math.sqrt(AG.loc[o] / maxGroupLoc);
-      els.push({ group: 'nodes', data: { id: G[o].node, gi: o, label: G[o].name, size: 18 + 40 * r, fs: 19 + 3 * r }, classes: 'grp ring ' + G[o].source });
+      els.push({ group: 'nodes', data: { id: G[o].node, gi: o, label: G[o].name, size: 18 + 40 * r, fs: 19 + 3 * r, fs0: 19 + 3 * r, px: 11.5 }, classes: 'grp ring ' + G[o].source });
     }
     const restOut = [], restIn = [];
     for (const o of rest) { if (extOut.has(o)) restOut.push(...extOut.get(o)); if (extIn.has(o)) restIn.push(...extIn.get(o)); }
     if (rest.length) {
-      els.push({ group: 'nodes', data: { id: 'g:others', label: '+' + rest.length + ' more groups', size: 34, fs: 19 }, classes: 'ring others' });
+      els.push({ group: 'nodes', data: { id: 'g:others', label: '+' + rest.length + ' more groups', size: 34, fs: 19, fs0: 19, px: 11.5 }, classes: 'ring others' });
       maxX = Math.max(maxX, restOut.length, restIn.length);
       if (restOut.length) { els.push({ group: 'edges', data: { id: 'xo:out', source: 'cmp', target: 'g:others', weight: restOut.length, w: edgeWidth(restOut.length, maxX) }, classes: 'ext' }); GV.lists.set('xo:out', { edges: restOut, a: { group: gi }, b: { label: rest.length + ' more groups' } }); }
       if (restIn.length) { els.push({ group: 'edges', data: { id: 'xo:in', source: 'g:others', target: 'cmp', weight: restIn.length, w: edgeWidth(restIn.length, maxX) }, classes: 'ext' }); GV.lists.set('xo:in', { edges: restIn, a: { label: rest.length + ' more groups' }, b: { group: gi } }); }
@@ -528,18 +637,18 @@
     layoutGroupView();
     if (L) L.paint();
     renderCrumbs();
-    fitView();
     syncThreshold();
+    fitView();
     if (!keepSelection) showDefaultPanel();
   }
 
   // Push apart nodes whose boxes (including labels) overlap; cose leaves some overlaps behind.
-  function removeOverlaps(nodes, pad) {
+  function removeOverlaps(nodes, pad, iterations) {
     const items = nodes.map((n) => {
       const bb = n.boundingBox({ includeLabels: true, includeOverlays: false }), p = n.position();
       return { n, x: p.x, y: p.y, ox: (bb.x1 + bb.x2) / 2 - p.x, oy: (bb.y1 + bb.y2) / 2 - p.y, w: bb.w + pad, h: bb.h + pad };
     });
-    for (let it = 0; it < 120; it++) {
+    for (let it = 0; it < (iterations || 120); it++) {
       let moved = false;
       for (let i = 0; i < items.length; i++) {
         const a = items[i];
@@ -587,7 +696,7 @@
       return { nd, ang };
     }).sort((a, b) => a.ang - b.ang);
     // collapsed groups sit on a rectangle hugging the frame, at their overview bearing
-    const M = 90;
+    const M = 130;
     let hw = bb.w / 2 + PAD + M, hh = bb.h / 2 + PAD + M;
     const need = n * 150; // perimeter per collapsed group (node + label)
     const per = 4 * (hw + hh);
@@ -606,8 +715,11 @@
     for (const it of items) {
       const a = a0 + (it.a - a0) * scale;
       const c = Math.cos(a), sn = Math.sin(a);
-      const t = Math.min(Math.abs(c) > 1e-9 ? hw / Math.abs(c) : Infinity, Math.abs(sn) > 1e-9 ? hh / Math.abs(sn) : Infinity);
+      const tx = Math.abs(c) > 1e-9 ? hw / Math.abs(c) : Infinity, ty = Math.abs(sn) > 1e-9 ? hh / Math.abs(sn) : Infinity;
+      const t = Math.min(tx, ty);
       it.nd.position({ x: cx + t * c, y: cyy + t * sn });
+      // label away from the frame: above on the top edge, below on the bottom edge, outside on the sides
+      it.nd.removeClass('lt ll lr').addClass(ty <= tx ? (sn < 0 ? 'lt' : '') : c < 0 ? 'll' : 'lr');
     }
   }
 
@@ -647,6 +759,7 @@
   let focused = null;
   function focus(ele) {
     focused = ele;
+    scheduleLabels();
     cy.batch(() => {
       cy.elements().removeClass('faded hl reveal');
       if (!ele || ele.removed()) return;
@@ -739,7 +852,8 @@
     tip.style.left = Math.min(p.x + 14, $('cy').clientWidth - 370) + 'px';
     tip.style.top = p.y + 14 + 'px';
   });
-  cy.on('mouseout', 'node, edge', () => (tip.hidden = true));
+  cy.on('mouseout', 'node, edge', () => { tip.hidden = true; if (hoverNode) { hoverNode = null; scheduleLabels(); } });
+  cy.on('mouseover', 'node', (ev) => { if (!ev.target.hasClass('frame')) { hoverNode = ev.target; scheduleLabels(); } });
   cy.on('viewport', () => (tip.hidden = true));
 
   // ------------------------------------------------------------------ crumbs + legend
@@ -1123,7 +1237,7 @@
       D, Q, cy, esc, fmt, short, plural, G, NG, UN, KINDS, fPath, fBase, fDir, fCode, fGroup, fTest, groupFiles, S, panel,
       get GV() { return GV; }, shortDir, eachFile, unitTitle: (u) => unitLabel(u).split('\n')[0],
       select, selectNone: () => select(null), refocus, centerOn, panIntoView, panelFor, setPanel, showDefaultPanel, showFilePanel, showGroupPanel,
-      showEdgePanelFor, renderCrumbs, jumpToFile, jumpToGroup, selectGroupEdge, expandGroup,
+      showEdgePanelFor, renderCrumbs, jumpToFile, jumpToGroup, selectGroupEdge, expandGroup, labels: scheduleLabels,
     });
     // the lens state may come from the URL hash, including the test and edge-kind filters
     $('kinds').querySelectorAll('button').forEach((b) => b.classList.toggle('on', S.kinds[+b.dataset.k]));

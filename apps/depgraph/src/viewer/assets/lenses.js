@@ -54,8 +54,8 @@
     { selector: 'edge.ldim', style: { opacity: 0.05 } },
     { selector: 'edge.bin', style: { 'line-color': AFFECT, 'target-arrow-color': AFFECT, opacity: 0.8, 'z-index': 5 } },
     // keep selection and hover visible above the lens colours
-    { selector: 'node:selected', style: { 'border-color': '#ffffff', 'border-width': 3, 'border-style': 'solid' } },
-    { selector: 'node.frame:selected', style: { 'border-width': 2, 'border-color': '#5b9cf0' } },
+    { selector: 'node:selected', style: { 'border-color': '#ffffff', 'border-width': 3, 'border-style': 'solid', 'z-index': 15, 'outline-color': '#ffffff', 'outline-width': 2, 'outline-offset': 4, 'outline-opacity': 0.9 } },
+    { selector: 'node.frame:selected', style: { 'border-width': 2, 'border-color': '#5b9cf0', 'z-index': 0, 'outline-width': 0 } },
     { selector: 'edge.flag:selected', style: { 'line-color': '#ffb27a', 'target-arrow-color': '#ffb27a', opacity: 1 } },
     { selector: 'edge.flag.faded', style: { opacity: 0.1 } },
     { selector: 'edge.flag.hl', style: { opacity: 1, 'z-index': 8 } },
@@ -296,6 +296,7 @@
         if (st.lens === 'bounds') paintBounds();
         if (st.lens === 'blast') paintBlast();
       });
+      ctx.labels();
     }
 
     function edgePair(e) {
@@ -890,10 +891,10 @@
     panel.addEventListener('mouseover', (ev) => {
       const row = ev.target.closest('.hrow, .rrow, .srow, .evrow summary, .it');
       const n = row ? nodeForRow(row.dataset.act ? row : row.closest('[data-f]') || row.querySelector('[data-f]') || row) : null;
-      if (hovered && (!n || !n.same(hovered))) { hovered.removeClass('hover'); hovered = null; }
-      if (n && n.nonempty() && !hovered) { hovered = n; n.addClass('hover'); }
+      if (hovered && (!n || !n.same(hovered))) { hovered.removeClass('hover'); hovered = null; ctx.labels(); }
+      if (n && n.nonempty() && !hovered) { hovered = n; n.addClass('hover'); ctx.labels(); }
     });
-    panel.addEventListener('mouseleave', () => { if (hovered) { hovered.removeClass('hover'); hovered = null; } });
+    panel.addEventListener('mouseleave', () => { if (hovered) { hovered.removeClass('hover'); hovered = null; ctx.labels(); } });
 
     function tooltipHTML(t) {
       if (st.lens === 'structure' || !t.isNode()) {
