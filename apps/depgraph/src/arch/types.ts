@@ -1,0 +1,233 @@
+/**
+ * Shapes of the architecture layer: repo-declared rules, layer 1 graph, history and class-level metrics and the
+ * "Fix first" ranking. Files are referenced by their index in `Graph.files` (the same order as the viewer data).
+ * Every list is sorted deterministically, so the same checkout, findings and rules give byte-identical output.
+ */
+
+/** `rules/<repo>.yml`: the repository's own architecture rules, as stated by the repository. */
+export interface RulesFile {
+    rules: RuleSpec[];
+}
+
+/** Where the repository states the rule. */
+export interface RuleSource {
+    /** Repo-relative path of the file that states or enforces the rule. */
+    file: string;
+    line?: number;
+    quote?: string;
+}
+
+interface RuleBase {
+    id: string;
+    name: string;
+    source?: RuleSource;
+    note?: string;
+    /** Edge kinds the rule applies to (default: import). */
+    edgeKinds?: ('import' | 'template' | 'http')[];
+}
+
+/**
+ * Module access: a file in module X may use a file in another module Y only when the target sits in one of Y's
+ * allowed layers (sub-packages). Module and layer come from named groups of the `module` regex on the path.
+ */
+export interface ModuleAccessRule extends RuleBase {
+    kind: 'module-access';
+    /** Picomatch globs: files the rule covers, as importer and as target. */
+    scope: string[];
+    /** Regex with named groups `module` and optionally `layer` (absent = the module root, never allowed). */
+    module: string;
+    /** Layers other modules may use. */
+    allow: string[];
+    /** Modules everyone may use in full (shared kernel); never counted as targets. */
+    shared?: string[];
+    /** Modules for which the repository has an enforcing check; violations elsewhere are an enforcement gap. */
+    enforcedFor?: string[];
+}
+
+/** Forbidden dependency: no file matching `from` may depend on a file matching `to` (dependency-cruiser style). */
+export interface ForbiddenRule extends RuleBase {
+    kind: 'forbidden';
+    from: string[];
+    to: string[];
+    /** Files excluded from `from` (e.g. tests). */
+    except?: string[];
+}
+
+export type RuleSpec = ModuleAccessRule | ForbiddenRule;
+
+/** One violating dependency (one edge = one import line). */
+export interface Violation {
+    from: number;
+    to: number;
+    line: number;
+}
+
+/** Violations of one rule between two modules (or the single pair "from globs -> to globs" of a forbidden rule). */
+export interface ViolationPair {
+    from: string;
+    to: string;
+    /** Distinct (importing file, target file) pairs. */
+    filePairs: number;
+    /** Violating import lines. */
+    imports: number;
+    /** True when the target module has an enforcing check in the repository (module-access with enforcedFor). */
+    enforced: boolean | null;
+    /** Every violating import, sorted by importing file and line. */
+    violations: Violation[];
+}
+
+export interface RuleResult {
+    id: string;
+    name: string;
+    kind: RuleSpec['kind'];
+    source: RuleSource | null;
+    note: string | null;
+    /** Human-readable statement of what is allowed, e.g. "api, domain, dto; shared: core". */
+    allows: string;
+    /** Files in the rule's scope. */
+    files: number;
+    modules: number;
+    filePairs: number;
+    imports: number;
+    /** Violations whose target module has no enforcing check (null when the rule names no enforcedFor). */
+    unenforcedImports: number | null;
+    enforcedFor: string[] | null;
+    pairs: ViolationPair[];
+}
+
+export interface GroupArch {
+    /** Production code files in the group. */
+    files: number;
+    /** Afferent coupling: distinct production code files outside the group that depend on it. */
+    ca: number;
+    /** Efferent coupling: distinct production code files outside the group it depends on. */
+    ce: number;
+    /** Ce / (Ca + Ce); null without external edges. */
+    instability: number | null;
+    /** Abstract files (only interfaces / abstract classes) / code files with a type declaration. */
+    abstractness: number | null;
+    /** |A + I - 1|; null when either is null. */
+    distance: number | null;
+    /** min(Ca, Ce). */
+    hub: number;
+    /** Group ids this group depends on / is depended on by. */
+    dependsOn: number;
+    dependedOnBy: number;
+}
+
+export interface MutualPair {
+    a: number;
+    b: number;
+    /** File edges a -> b and b -> a. */
+    ab: number;
+    ba: number;
+    /** The weaker direction: cutting it breaks the mutual dependency. */
+    cutFrom: number;
+    cutTo: number;
+    /** Every import in the weaker direction (the cut), sorted by file and line. */
+    cut: Violation[];
+}
+
+export interface CouplingPair {
+    a: number;
+    b: number;
+    /** Commits in the window that changed both. */
+    shared: number;
+    /** shared / mean(revisions of a, revisions of b). */
+    degree: number;
+}
+
+export interface HistoryMeta {
+    months: number;
+    /** Window, ISO dates, anchored at the HEAD commit (not the wall clock). */
+    since: string;
+    until: string;
+    commits: number;
+    authors: number;
+    /** True when the clone is shallow and its history starts after `since`. */
+    truncated: boolean;
+    /** Commits that touched more files than this are left out of change coupling. */
+    maxCommitFiles: number;
+    minShared: number;
+    minDegree: number;
+}
+
+export interface GodClass {
+    file: number;
+    line: number;
+    wmc: number | null;
+    atfd: number | null;
+    tcc: number | null;
+}
+
+export type FixKind = 'hotspot' | 'boundary' | 'cycle' | 'coupling';
+
+export interface FixItem {
+    kind: FixKind;
+    /** activity x badness x reach, each in 0..1. */
+    score: number;
+    activity: number;
+    badness: number;
+    reach: number;
+    title: string;
+    /** Why it is ranked here, in one line. */
+    why: string;
+    /** Graph target: a file, a group, or a group pair. */
+    file?: number;
+    group?: number;
+    pair?: [number, number];
+    /** Code locations behind the item (first few), file index and line. */
+    at: Violation[];
+}
+
+/** Everything the architecture layer computed; written to architecture.json and (column-oriented) to the viewer. */
+export interface ArchResult {
+    /** Hosted source URL base (`https://github.com/o/r/blob/<commit>/`), or null. */
+    sourceBase: string | null;
+    /** Population of the per-file metrics: production code files (not tests, code languages). */
+    codeFiles: number;
+    files: {
+        prod: boolean[];
+        fanIn: number[];
+        fanOut: number[];
+        hub: number[];
+        abstract: boolean[];
+        /** Size of the file's import cycle (1 = none). */
+        cycle: number[];
+        revisions: number[];
+        churn: number[];
+        authors: number[];
+        /** Revisions by the main author / revisions; 0 without revisions. */
+        mainShare: number[];
+        /** Complexity used for hotspots: lizard sum of CCN when present, otherwise lines of code. */
+        complexity: number[];
+        maxCcn: number[];
+        functions: number[];
+        /** hotspot = percentile(revisions) x percentile(complexity), 0..1. */
+        hotspot: number[];
+        violationsOut: number[];
+        violationsIn: number[];
+        /** Index into `fixFirst` of the file's own hotspot item, -1 when none. */
+        fixRank: number[];
+    };
+    complexitySource: 'lizard' | 'loc';
+    groups: GroupArch[];
+    repo: {
+        /** Share of production code files an average file can reach (transitive closure incl. itself). */
+        propagationCost: number;
+        byLanguage: Record<string, { files: number; propagationCost: number }>;
+        largestCycle: number;
+        filesInCycles: number;
+        mutualPairs: number;
+        /** Sum of the weaker directions over all mutual group pairs. */
+        cutImports: number;
+    };
+    mutual: MutualPair[];
+    rules: RuleResult[];
+    history: HistoryMeta | null;
+    coupling: CouplingPair[];
+    godClasses: GodClass[];
+    /** Findings that look like duplication (CPD and similar), per file; empty when no backend reports them. */
+    duplication: { file: number; count: number }[];
+    fixFirst: FixItem[];
+}

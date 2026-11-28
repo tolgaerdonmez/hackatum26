@@ -1,0 +1,20 @@
+# Architecture rules Artemis (ls1intum/Artemis) states itself; checked by depgraph over the whole scope the rule states.
+# Format: rules/README.md. Research: docs/research/2026-11-27-architecture-analysis/repository-specific-rules.md
+rules:
+  - id: module-access
+    kind: module-access
+    name: Other modules may use only a module's api, domain or dto packages
+    source:
+      file: src/test/java/de/tum/cit/aet/artemis/shared/architecture/module/AbstractModuleAccessArchitectureTest.java
+      line: 31
+      quote: "shouldOnlyAccessApiDomainDtoAndAllowedException: classes outside a module may depend only on its .api.., .domain.. and .dto.. packages"
+    note: >-
+      A module is the first package below de.tum.cit.aet.artemis, its layer the next one. core is treated as a shared kernel
+      (as in the research; without it the count roughly triples). The per-module getIgnoredClasses() exemptions are not
+      applied. Artemis runs this check only for the modules listed in enforcedFor.
+    scope:
+      - src/main/java/de/tum/cit/aet/artemis/**
+    module: '^src/main/java/de/tum/cit/aet/artemis/(?<module>[^/]+)/(?:(?<layer>[^/]+)/)?'
+    allow: [api, domain, dto]
+    shared: [core]
+    enforcedFor: [athena, atlas, exam, fileupload, hyperion, iris, lecture, lti, modeling, plagiarism, text, tutorialgroup]

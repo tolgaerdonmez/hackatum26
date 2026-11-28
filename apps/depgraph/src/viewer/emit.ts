@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ViewerFindings } from '../findings.js';
+import type { ArchResult } from '../arch/types.js';
 import type { ClusteringResult, DeclaredModules, Graph } from '../types.js';
 
 const KINDS = ['import', 'template', 'http'] as const;
@@ -15,6 +16,8 @@ const KINDS = ['import', 'template', 'http'] as const;
  * v3 added the optional `clustering` block (as in graph.json; absent with --no-clustering) and the optional `modules`
  * block (the developers' declared modules); `membership` and `file_module` arrays are aligned with `files`, which keep
  * graph.json's file order.
+ * The optional `arch` block (architecture rules and layer 1 metrics, assets/arch.js) is the ArchResult with per-file
+ * boolean columns as 0/1; viewers that do not know it ignore it.
  */
 export interface ViewerData {
     v: 3;
@@ -29,12 +32,19 @@ export interface ViewerData {
     specs: string[];
     edges: { from: number[]; to: number[]; kind: number[]; line: number[]; spec: number[] };
     findings?: ViewerFindings;
+    arch?: ViewerArch;
     clustering?: ClusteringResult;
     /** The developers' declared modules: names, and per file the index into names (-1 = none). Absent without a modules file. */
     modules?: { file: string; source: DeclaredModules['source']; note: string | null; names: string[]; file_module: number[] };
 }
 
-export function toViewerData(graph: Graph, findings?: ViewerFindings): ViewerData {
+export type ViewerArch = Omit<ArchResult, 'files'> & { files: Omit<ArchResult['files'], 'prod' | 'abstract'> & { prod: number[]; abstract: number[] } };
+
+export function toViewerArch(a: ArchResult): ViewerArch {
+    return { ...a, files: { ...a.files, prod: a.files.prod.map((x) => (x ? 1 : 0)), abstract: a.files.abstract.map((x) => (x ? 1 : 0)) } };
+}
+
+export function toViewerData(graph: Graph, findings?: ViewerFindings, arch?: ArchResult): ViewerData {
     const fileIndex = new Map<string, number>();
     graph.files.forEach((f, i) => fileIndex.set(f.id, i));
 
@@ -98,6 +108,7 @@ export function toViewerData(graph: Graph, findings?: ViewerFindings): ViewerDat
         specs,
         edges,
         ...(findings ? { findings } : {}),
+        ...(arch ? { arch: toViewerArch(arch) } : {}),
         ...(graph.clustering ? { clustering: graph.clustering } : {}),
         ...(graph.modules ? { modules: viewerModules(graph.modules) } : {}),
     };
@@ -116,7 +127,7 @@ function assetsDir(): string {
  * Writes a static, offline viewer into `outDir`: index.html, its CSS/JS, cytoscape.min.js and graph-data.js
  * (which assigns `window.__DEPGRAPH__`). Opens directly via file://, no server or network needed.
  */
-export function emitViewer(graph: Graph, outDir: string, findings?: ViewerFindings): void {
+export function emitViewer(graph: Graph, outDir: string, findings?: ViewerFindings, arch?: ArchResult): void {
     mkdirSync(outDir, { recursive: true });
 
     const src = assetsDir();
@@ -126,6 +137,6 @@ export function emitViewer(graph: Graph, outDir: string, findings?: ViewerFindin
     copyFileSync(require.resolve('cytoscape/dist/cytoscape.min.js'), path.join(outDir, 'cytoscape.min.js'));
 
     // JSON.parse on a string literal is parsed much faster by JS engines than an equivalent object literal.
-    const json = JSON.stringify(toViewerData(graph, findings));
+    const json = JSON.stringify(toViewerData(graph, findings, arch));
     writeFileSync(path.join(outDir, 'graph-data.js'), `window.__DEPGRAPH__ = JSON.parse(${JSON.stringify(json)});\n`);
 }

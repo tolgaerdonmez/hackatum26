@@ -228,13 +228,16 @@
   ];
   // findings layer (viewer data built with --findings): analytics in quality.js, lens UI in lenses.js
   const Q = D.findings && window.DepgraphQuality && window.DepgraphLenses ? window.DepgraphQuality.create(D) : null;
+  // architecture layer (viewer data built with an `arch` block): lens and detail sections in arch.js
+  const HAS_ARCH = !!(D.arch && window.DepgraphArch);
+  let AC = null;
   let L = null;
   // clustering cross-check (viewer data with a clustering block): panel UI in clusters.js
   let CL = null;
   // labels the declutter pass hides (too small, dimmed or overlapping a more important label); kept last so it wins
   const LABEL_STYLE = [{ selector: 'node.nolbl', style: { 'text-opacity': 0 } }];
   const cy = cytoscape({
-    container: $('cy'), style: (Q ? STYLE.concat(window.DepgraphLenses.STYLE) : STYLE).concat(D.clustering && window.DepgraphClusters ? window.DepgraphClusters.STYLE : []).concat(LABEL_STYLE), minZoom: 0.03, maxZoom: 6, boxSelectionEnabled: false, selectionType: 'single', textureOnViewport: false,
+    container: $('cy'), style: STYLE.concat(HAS_ARCH ? window.DepgraphArch.STYLE : [], Q ? window.DepgraphLenses.STYLE : [], D.clustering && window.DepgraphClusters ? window.DepgraphClusters.STYLE : [], LABEL_STYLE), minZoom: 0.03, maxZoom: 6, boxSelectionEnabled: false, selectionType: 'single', textureOnViewport: false,
   });
 
   // The HUD (breadcrumbs and lens question at the top; legend, threshold slider and Fit at the bottom) floats over the
@@ -977,7 +980,7 @@
       </div>
       <div class="note">Cohesion = internal / (internal + outgoing + incoming) file edges. Metrics count all edges; the lists below follow the active filters.</div>
       ${CL && CL.on() ? CL.groupHTML(gi) : ''}
-      ${L ? L.findingsHTML({ group: gi }) : ''}
+      ${L ? L.findingsHTML({ group: gi }) : ''}${AC ? AC.sectionHTML({ group: gi }) : ''}
       <h2>Languages</h2>${langsHTML(m.languages)}
       <h2>Depends on <span>file edges</span></h2>${depList(AG.out[gi], 'out', gi)}
       <h2>Depended on by <span>file edges</span></h2>${depList(AG.inc[gi], 'in', gi)}
@@ -1006,7 +1009,7 @@
         <div><div class="v">${short(u.loc)}</div><div class="k">lines of code</div></div>
         <div><div class="v">${fmt(GV.unitInternal[u.i] || 0)}</div><div class="k">edges inside</div></div>
       </div>
-      ${L ? L.findingsHTML({ files }) : ''}
+      ${L ? L.findingsHTML({ files }) : ''}${AC ? AC.sectionHTML({ files }) : ''}
       <h2>Languages</h2>${langsHTML(langs)}
       <h2>Links to other groups <span>out / in</span></h2>
       <div class="list">${extRows.slice(0, 20).map((r) => `<div class="it" data-act="group" data-g="${r.o}"><span class="n">${esc(G[r.o].name)}</span><span class="c">${fmt(r.out)} → · ← ${fmt(r.inc)}</span></div>`).join('') || '<div class="note">None.</div>'}</div>
@@ -1031,7 +1034,7 @@
         <div><div class="v">${fmt(fBlank[f])}</div><div class="k">blank</div></div>
       </div>
       ${CL ? CL.fileHTML(f) : ''}
-      ${L ? L.findingsHTML({ file: f }) : ''}
+      ${L ? L.findingsHTML({ file: f }) : ''}${AC ? AC.sectionHTML({ file: f }) : ''}
       <h2>Depends on <span>${fmt(outs.length)}</span></h2><div class="deps">${outHTML || '<div class="note">None.</div>'}${outs.length > LIM ? `<div class="more note">+${fmt(outs.length - LIM)} more</div>` : ''}</div>
       <h2>Used by <span>${fmt(ins.length)}</span></h2><div class="deps">${inHTML || '<div class="note">None.</div>'}${ins.length > LIM ? `<div class="more note">+${fmt(ins.length - LIM)} more</div>` : ''}</div>
       ${filterNote()}`);
@@ -1246,13 +1249,16 @@
   $('repo').innerHTML = `<b>${esc(D.repo.name)}</b>${D.repo.commit ? `<code>${esc(D.repo.commit.slice(0, 8))}</code>` : ''}`;
   document.title = D.repo.name + ' · depgraph';
   let LOAD_MS = 0;
+  const lensCtx = {
+    D, Q, cy, esc, fmt, short, plural, G, NG, UN, KINDS, fPath, fBase, fDir, fCode, fGroup, fTest, groupFiles, S, panel,
+    get GV() { return GV; }, shortDir, eachFile, unitTitle: (u) => unitLabel(u).split('\n')[0],
+    select, selectNone: () => select(null), refocus, centerOn, panIntoView, panelFor, setPanel, showDefaultPanel, showFilePanel, showGroupPanel,
+    showEdgePanelFor, renderCrumbs, jumpToFile, jumpToGroup, selectGroupEdge, expandGroup, labels: scheduleLabels, touch: () => { if (L) L.touch(); },
+  };
+  if (HAS_ARCH) { AC = window.DepgraphArch.create(lensCtx); lensCtx.arch = AC; }
+  if (!Q && AC) L = window.DepgraphArch.standalone(lensCtx, AC);
   if (Q) {
-    L = window.DepgraphLenses.create({
-      D, Q, cy, esc, fmt, short, plural, G, NG, UN, KINDS, fPath, fBase, fDir, fCode, fGroup, fTest, groupFiles, S, panel,
-      get GV() { return GV; }, shortDir, eachFile, unitTitle: (u) => unitLabel(u).split('\n')[0],
-      select, selectNone: () => select(null), refocus, centerOn, panIntoView, panelFor, setPanel, showDefaultPanel, showFilePanel, showGroupPanel,
-      showEdgePanelFor, renderCrumbs, jumpToFile, jumpToGroup, selectGroupEdge, expandGroup, labels: scheduleLabels,
-    });
+    L = window.DepgraphLenses.create(lensCtx);
     // the lens state may come from the URL hash, including the test and edge-kind filters
     $('kinds').querySelectorAll('button').forEach((b) => b.classList.toggle('on', S.kinds[+b.dataset.k]));
   }

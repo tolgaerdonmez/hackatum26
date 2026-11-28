@@ -7,6 +7,11 @@ import { extractImports } from './imports/index.js';
 import { buildGroups, suggestFeatures } from './groups/index.js';
 import { emitViewer } from './viewer/emit.js';
 import { joinFindings, readFindings, type JoinResult } from './findings.js';
+import { buildArch, sourceBase } from './arch/index.js';
+import { readHistory } from './arch/history.js';
+import { productionCode, scanDeclarations } from './arch/metrics.js';
+import { validateRules } from './arch/rules.js';
+import type { RulesFile } from './arch/types.js';
 import { compareClusterings, DEFAULT_SEEDS } from './clustering/index.js';
 import { assignModules, validateModules } from './modules.js';
 import type { FeaturesFile, Graph, Loc } from './types.js';
@@ -24,16 +29,18 @@ Options:
   --features <file>    Declared feature groups, YAML (default: features/<repo name>.yml if it exists)
   --modules <file>     The developers' declared modules, YAML (default: modules/<repo name>.yml if it exists)
   --findings <file>    findings.json of the lint aggregator; adds the findings layer to the viewer
+  --rules <file>       Repo-declared architecture rules, YAML (default: rules/<repo name>.yml if it exists)
+  --history-months <n> Git history window for churn, hotspots, ownership and change coupling (default 12; 0 = off)
   --seeds <n>          Louvain/Leiden runs per algorithm for the clustering cross-check (default ${DEFAULT_SEEDS})
   --no-clustering      Skip comparing the feature groups with Louvain/Leiden groupings
   -h, --help           Show this help
 `;
 
-interface Options { repo: string; out?: string; features?: string; modules?: string; findings?: string; seeds?: string; noClustering?: boolean }
+interface Options { repo: string; out?: string; features?: string; modules?: string; findings?: string; rules?: string; 'history-months'?: string; seeds?: string; noClustering?: boolean }
 
 function parseArgs(argv: string[]): Options {
     const opts: Partial<Options> = {};
-    const valued = new Set(['out', 'features', 'modules', 'findings', 'seeds']);
+    const valued = new Set(['out', 'features', 'modules', 'findings', 'rules', 'history-months', 'seeds']);
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         if (a === '-h' || a === '--help') { process.stdout.write(USAGE); process.exit(0); }
@@ -62,6 +69,14 @@ const name = path.basename(repoRoot);
 const outDir = path.resolve(opts.out ?? path.join('out', name));
 const featuresPath = opts.features ?? path.join('features', `${name}.yml`);
 if (opts.features && !existsSync(featuresPath)) fail(`features file not found: ${featuresPath}`);
+const rulesPath = opts.rules ?? path.join('rules', `${name}.yml`);
+if (opts.rules && !existsSync(rulesPath)) fail(`rules file not found: ${rulesPath}`);
+let rules: RulesFile | undefined;
+if (existsSync(rulesPath)) {
+    try { rules = validateRules(parseYaml(readFileSync(rulesPath, 'utf8'))); } catch (e) { fail(`${rulesPath}: ${(e as Error).message}`); }
+}
+const months = opts['history-months'] === undefined ? 12 : Number(opts['history-months']);
+if (!Number.isInteger(months) || months < 0) fail('--history-months needs a whole number of months (0 = off)');
 const modulesPath = opts.modules ?? path.join('modules', `${name}.yml`);
 if (opts.modules && !existsSync(modulesPath)) fail(`modules file not found: ${modulesPath}`);
 let modulesSpec: ReturnType<typeof validateModules> | undefined;
@@ -106,7 +121,14 @@ if (lint) {
     joined = time('findings', () => joinFindings(graph, lint!));
     for (const w of joined.warnings) console.error(`warning: ${w}`);
 }
-emitViewer(graph, outDir, joined?.block);
+const history = months ? time('history', () => readHistory(repoRoot, months)) : null;
+const arch = time('architecture', () => buildArch(graph, {
+    rules, lint, history,
+    declarations: scanDeclarations(repoRoot, graph, productionCode(graph)),
+    sourceBase: sourceBase(repoRoot, commit, lint?.target.remote_url ?? null),
+}));
+writeFileSync(path.join(outDir, 'architecture.json'), JSON.stringify(arch));
+emitViewer(graph, outDir, joined?.block, arch);
 
 console.log(`${name}: ${files.length} files, ${totals.loc.code} LOC, ${edges.length} edges (${unresolved.filter((u) => !u.external).length} unresolved internal), ${grouped.groups.length} groups, ${grouped.unassigned.length} unassigned files, ${grouped.cycles.length} group cycles`);
 if (joined) {
@@ -114,6 +136,11 @@ if (joined) {
     const notAnalysed = b.coverage.filter((c) => c === 0).length;
     console.log(`findings: ${joined.attached} attached to ${joined.attachedFiles} files, ${u.findings} unmatched (${u.files} files)${u.top.length ? `, e.g. ${u.top.slice(0, 3).map((t) => `${t.path} (${t.count})`).join(', ')}` : ''}; ${notAnalysed} of ${files.length} files not analysed by any backend`);
 }
+const rp = arch.repo;
+console.log(`architecture: propagation cost ${rp.propagationCost}, largest file cycle ${rp.largestCycle}, ${rp.mutualPairs} mutual group pairs (cut ${rp.cutImports} imports)`
+    + `${arch.rules.map((r) => `; ${r.id}: ${r.imports} violating imports in ${r.filePairs} file pairs, ${r.pairs.length} module pairs`).join('')}`
+    + `${arch.history ? `; history ${arch.history.since}..${arch.history.until}: ${arch.history.commits} commits${arch.history.truncated ? ' (shallow clone: window truncated)' : ''}, ${arch.coupling.length} hidden change couplings` : '; no history'}`);
+if (arch.history?.truncated) console.error('warning: the clone is shallow and its history starts after the window; churn and coupling are undercounted');
 if (graph.clustering) {
     const c = graph.clustering;
     const parts = c.algorithms.map((a) => a.status === 'ok'

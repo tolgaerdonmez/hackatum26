@@ -83,6 +83,9 @@
     const fd = (x) => (x == null || Number.isNaN(x) ? '–' : x === 0 ? '0' : x < 10 ? x.toFixed(1) : fmt(x));
     const fs = (x) => (Number.isInteger(x) || x >= 100 ? fmt(x) : x.toFixed(1));
     const langName = (f) => D.langs[D.files.lang[f]];
+    // architecture lens (arch.js): present when the viewer data has an `arch` block; this file delegates to it
+    const A = ctx.arch || null;
+    const LENS_LIST = LENSES.concat(A ? [{ id: 'arch', name: 'Architecture', q: A.question }] : []);
 
     // ------------------------------------------------------------ state
     const st = {
@@ -134,7 +137,7 @@
 
     function renderBar() {
       const fc = facetCounts();
-      const lensBtns = LENSES.map((l, i) => `<button type="button" data-lens="${l.id}" class="${st.lens === l.id ? 'on' : ''}" aria-pressed="${st.lens === l.id}" title="${esc(l.q || 'Dependency structure without findings colouring')} (key ${i + 1})"><kbd>${i + 1}</kbd>${esc(l.name)}</button>`).join('');
+      const lensBtns = LENS_LIST.map((l, i) => `<button type="button" data-lens="${l.id}" class="${st.lens === l.id ? 'on' : ''}" aria-pressed="${st.lens === l.id}" title="${esc(l.q || 'Dependency structure without findings colouring')} (key ${i + 1})"><kbd>${i + 1}</kbd>${esc(l.name)}</button>`).join('');
       const sevBtns = SEV.map((s, i) => `<button type="button" class="sevchip${st.sev.indexOf(s) >= 0 ? ' on' : ''}" data-sev="${s}" aria-pressed="${st.sev.indexOf(s) >= 0}" title="${s === 'error' ? 'Weight 5' : s === 'warning' ? 'Weight 2' : 'Weight 0.5'} in the score"><i style="background:${SEV_COL[i]}"></i>${s}<small>${short(fc.sev[i])}</small></button>`).join('');
       const dd = (id, label, all, sel, counts, title) => {
         const n = sel.length, allOn = n === all.length;
@@ -145,7 +148,7 @@
       const mismatch = M.commit && M.commit.match === false
         ? `<span class="warnpill" title="Findings were computed on commit ${esc(String(M.commit.findings || '?').slice(0, 12))}, the graph on ${esc(String(M.commit.graph || '?').slice(0, 12))}. Paths may have moved; some findings may sit on the wrong lines.">⚠ findings and graph from different commits</span>` : '';
       bar.innerHTML = `<div class="seg lenses" role="group" aria-label="Lens">${lensBtns}</div>
-        <div class="ffilters${st.lens === 'structure' ? ' idle' : ''}">
+        <div class="ffilters${st.lens === 'structure' || st.lens === 'arch' ? ' idle' : ''}">
           ${mismatch}
           <div class="sevs" role="group" aria-label="Severity">${sevBtns}</div>
           ${dd('be', 'Backend', M.backends, st.backends, fc.be, 'Lint backends. Java is checked by PMD, Checkstyle and lizard; TypeScript by ESLint and lizard.')}
@@ -204,7 +207,7 @@
     document.addEventListener('mousedown', (ev) => { if (!ev.target.closest('.dd')) closeMenus(); });
 
     function setLens(id) {
-      if (!LENSES.some((l) => l.id === id) || id === st.lens) return;
+      if (!LENS_LIST.some((l) => l.id === id) || id === st.lens) return;
       st.lens = id;
       renderBar();
       ctx.refocus();
@@ -245,7 +248,7 @@
       const t = ev.target;
       if (ev.metaKey || ev.ctrlKey || ev.altKey || (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA'))) return;
       const n = +ev.key;
-      if (n >= 1 && n <= LENSES.length) { setLens(LENSES[n - 1].id); ev.preventDefault(); }
+      if (n >= 1 && n <= LENS_LIST.length) { setLens(LENS_LIST[n - 1].id); ev.preventDefault(); }
     });
 
     // ------------------------------------------------------------ painting
@@ -292,6 +295,12 @@
     }
 
     function paint() {
+      if (st.lens === 'arch') {
+        cy.batch(() => { cy.nodes().removeClass(LENS_CLASSES); cy.edges().removeClass('lq flag ldim bin'); restoreLabels(); });
+        A.paint();
+        return;
+      }
+      if (A) A.clear();
       cy.batch(() => {
         cy.nodes().removeClass(LENS_CLASSES);
         cy.edges().removeClass('lq flag ldim bin');
@@ -390,6 +399,7 @@
     }
 
     function customFocus(ele) {
+      if (st.lens === 'arch') return A.customFocus(ele);
       if (st.lens === 'structure' || !ele || !ele.isNode()) return false;
       if (st.lens === 'blast' && !ele.hasClass('others')) return true;
       // colour lenses: the node colours are the answer, so do not fade other nodes; show only the selection's links
@@ -419,6 +429,7 @@
     }
     function legendHTML() {
       if (st.lens === 'structure') return null;
+      if (st.lens === 'arch') return A.legendHTML();
       const how = `<button type="button" class="howbtn" data-how="1" aria-expanded="false">How this is calculated</button>`;
       if (st.lens === 'blast' && lastBlast) {
         return `<span class="lg-t">Blast radius of <b>${esc(lastBlast.bs.label)}</b></span>
@@ -463,7 +474,7 @@
     });
 
     function questionHTML() {
-      const l = LENSES.find((x) => x.id === st.lens);
+      const l = LENS_LIST.find((x) => x.id === st.lens);
       if (!l || !l.q) return '';
       let extra = '';
       if (st.lens === 'rules' && st.rule) { const d = layer().detail; if (d) extra = ` · coloured by <b>${esc(d.spread.name)}</b>`; }
@@ -607,6 +618,7 @@
     // ------------------------------------------------------------ default panels
     function defaultPanel() {
       if (st.lens === 'structure') return false;
+      if (st.lens === 'arch') return A.defaultPanel();
       S.edgePanel = null;
       S.redraw = () => defaultPanel();
       if (st.lens === 'heat') heatPanel();
@@ -880,6 +892,7 @@
     // ------------------------------------------------------------ selection hooks
     function onSelect(ele) {
       if (!ele || ele.empty && ele.empty()) return false;
+      if (st.lens === 'arch') return A.onSelect(ele);
       if (st.lens === 'blast' && ele.isNode() && !ele.hasClass('others')) {
         if (!lastBlast) paint();
         return blastSelectionPanel();
@@ -917,7 +930,7 @@
       if (name === 'lstruct') { ctx.showGroupPanel(+el.dataset.g); return true; }
       if (name === 'unit') { const u = ctx.GV && ctx.GV.units[+el.dataset.u]; if (u) { const n = cy.$id(u.id); ctx.select(n); ctx.panIntoView(n); ctx.panelFor(n); } return true; }
       if (name === 'lreset') { st.sev = SEV.slice(); st.backends = M.backends.slice(); st.cats = M.categories.slice(); st.repo = false; findingsChanged(); return true; }
-      return false;
+      return A ? A.act(name, el) : false;
     }
 
     // hovering a ranked row highlights its node
@@ -950,6 +963,7 @@
     panel.addEventListener('mouseleave', () => { if (hovered) { hovered.removeClass('hover'); hovered = null; ctx.labels(); } });
 
     function tooltipHTML(t) {
+      if (st.lens === 'arch') return A.tooltipHTML(t);
       if (st.lens === 'structure' || !t.isNode()) {
         if (st.lens === 'bounds' && t.isEdge()) {
           const p = edgePair(t);
@@ -1036,13 +1050,15 @@
       if (s) p.set('sel', s);
       if (st.rule && st.lens === 'rules') p.set('rule', ruleKeyName(st.rule));
       if (st.depth !== Infinity && st.lens === 'blast') p.set('depth', String(st.depth));
+      if (st.lens === 'arch' && A.metric !== 'fix') p.set('metric', A.metric);
       const h = '#' + [...p.entries()].map(([k, x]) => k + '=' + encodeURIComponent(x).replace(/%2F/g, '/').replace(/%3A/g, ':').replace(/%2C/g, ',').replace(/%7E/g, '~')).join('&');
       if (location.hash === h) return;
       try { history.replaceState(null, '', h); } catch (e) { location.replace(h); }
     }
     const H = new URLSearchParams(location.hash.replace(/^#/, ''));
     const list = (v, all) => (v == null ? all.slice() : v === 'none' ? [] : v.split(',').filter((x) => all.indexOf(x) >= 0));
-    if (H.get('lens') && LENSES.some((l) => l.id === H.get('lens'))) st.lens = H.get('lens');
+    if (H.get('lens') && LENS_LIST.some((l) => l.id === H.get('lens'))) st.lens = H.get('lens');
+    if (A && H.get('metric')) A.setMetric(H.get('metric'));
     st.sev = list(H.get('sev'), SEV);
     st.backends = list(H.get('be'), M.backends);
     st.cats = list(H.get('cat'), M.categories);

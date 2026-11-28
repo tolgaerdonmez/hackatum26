@@ -2,6 +2,7 @@
 
 Builds the file-level dependency graph of a repository checkout, groups the files into feature groups and writes a static, offline viewer for it.
 With a lint aggregator result file it adds a findings layer: where findings sit, what depends on problem code, how a rule spreads and which group dependencies cross into finding-heavy code.
+It always adds an architecture layer: the repository's own declared rules checked over their whole scope (`rules/<repo>.yml`), the layer 1 rules of the [architecture research](../../docs/research/2026-11-27-architecture-analysis/layer-1-rules.md) (graph metrics, git history, class-level metrics) and a ranked "Fix first" list (issue #15).
 Promoted from the dependency-graph spike; planned in the OpenSpec change [add-quality-map](../../openspec/changes/add-quality-map/proposal.md), issue #6.
 
 ## Usage
@@ -23,12 +24,15 @@ npm run depgraph -- --help
 | `--features <file>` | Declared feature groups as YAML (default `features/<repo name>.yml` when it exists) |
 | `--modules <file>` | The developers' declared modules as YAML ([format](modules/README.md); default `modules/<repo name>.yml` when it exists); adds them to the [groupings comparison](#clustering-cross-check) |
 | `--findings <file>` | `findings.json` of the [lint aggregator](../lint-aggregator/README.md); adds the findings layer |
+| `--rules <file>` | Repo-declared architecture rules as YAML (default `rules/<repo name>.yml` when it exists); format in [rules/README.md](rules/README.md) |
+| `--history-months <n>` | Git history window for churn, hotspots, ownership and change coupling (default 12; `0` turns history off) |
 | `--seeds <n>` | Runs per algorithm for the [clustering cross-check](#clustering-cross-check) (default 5) |
 | `--no-clustering` | Skip the clustering cross-check |
 
-The output directory gets `graph.json`, `features.suggested.yml` and the viewer (`index.html`, `app.js`, `quality.js`, `lenses.js`, `groupings.js`, `clusters.js`, `styles.css`, `cytoscape.min.js`, `graph-data.js`).
+The output directory gets `graph.json`, `architecture.json`, `features.suggested.yml` and the viewer (`index.html`, `app.js`, `quality.js`, `lenses.js`, `arch.js`, `groupings.js`, `clusters.js`, `styles.css`, `cytoscape.min.js`, `graph-data.js`).
 Open `index.html` directly from disk; it needs no server or network.
-The output is deterministic: the same checkout and findings file give byte-identical files.
+The output is deterministic: the same checkout, findings file and rules file give byte-identical files (the history window ends at the HEAD commit, not at the time of the run).
+History needs the commits of the window: a shallow clone (`--depth 1`, as the `references/` submodules) has none, so clone with `--shallow-since` or full history; the build warns when the window is truncated.
 
 ## Data flow
 
@@ -44,7 +48,8 @@ checkout ──depgraph: scan, imports, groups ┴─> graph.json + graph-data.j
 3. `src/clustering/` compares the feature groups with Louvain and Leiden groupings of the file graph and stores the result as `graph.clustering` (see below).
 4. `src/viewer/emit.ts` writes the viewer data (`v: 3`): column-oriented files and edges, plus the optional `clustering` block (as in `graph.json`) and the optional `findings` block (interned rule, backend, category and message tables, one column per finding field, a coverage bitmask per file, the runs and unmatched counts).
    `graph.json` does not contain findings.
-5. `src/viewer/assets/quality.js` computes every number the lenses show from the viewer data and the active filters (pure functions, no DOM; its header comment documents the API). `app.js` draws the graph and `lenses.js` the lens switch, filters, legends and lens panels.
+5. `src/arch/` computes the architecture layer and writes it to `architecture.json` and the viewer data (`arch` block): `rules.ts` checks the repo-declared rules, `metrics.ts` the graph metrics (with a declaration scan for abstractness), `history.ts` reads `git log --numstat` for the window, `classlevel.ts` reuses lizard metrics and PMD GodClass findings from `findings.json`, and `fixfirst.ts` ranks the root causes. `src/viewer/assets/arch.js` presents it.
+6. `src/viewer/assets/quality.js` computes every number the lenses show from the viewer data and the active filters (pure functions, no DOM; its header comment documents the API). `app.js` draws the graph and `lenses.js` the lens switch, filters, legends and lens panels.
 
 ### Feature groups
 
@@ -132,10 +137,32 @@ Implementation plan D5; the same scoring as the lint aggregator so numbers agree
 "Groups the rule could hit" are the groups with code analysed by the rule's backend; for a category, groups with any analysed code.
 Unassigned files are not a group for labels, flags and cycles.
 
+## Architecture layer: formulas
+
+Population: production code files (not tests; code languages such as Java, TypeScript, JavaScript, Python). Counts are distinct files over every edge kind between production code files. Groups are depgraph's feature groups; repo rules use their own modules.
+
+| Measure | Definition |
+| --- | --- |
+| Repo rule violation | One import line that breaks a rule of `rules/<repo>.yml` ([rules/README.md](rules/README.md)), counted per importing / target module pair as file pairs and import lines; with `enforcedFor`, also whether the repository's own check covers the target module |
+| Fan-in, fan-out | Distinct production code files that depend on the file / that it depends on |
+| Hub score | min(fan-in, fan-out), per file; per group min(Ca, Ce) |
+| Ca, Ce, instability | Ca = distinct files outside the group that depend on it, Ce = distinct files outside the group it depends on, I = Ce / (Ca + Ce) |
+| Abstractness, distance | A = files that declare only interfaces or abstract classes / files with a type declaration (top-level declaration scan); D = abs(A + I − 1) |
+| Import cycle | Strongly connected component of the file graph; size per file, largest cycle, files in cycles |
+| Propagation cost | Mean share of production code files a file reaches through dependencies, itself included (density of the visibility matrix); overall and per language over same-language edges |
+| Mutual pair, cheapest cut | Two groups that depend on each other; the cut is every import of the weaker direction (fewer imports). Ranked by cut size, smallest first |
+| Revisions, churn | Commits in the window that changed the file (merges left out, paths as at HEAD, renames not followed); churn = added + deleted lines |
+| Ownership | Distinct authors (by e-mail) in the window; main-author share = the top author's revisions / revisions |
+| Complexity | lizard's sum of cyclomatic complexity per file (`avg_ccn × functions` from `findings.json`); without findings the file's lines of code |
+| Hotspot | percentile of revisions × percentile of complexity, over production code files (0 for files not changed in the window) |
+| Change coupling | File pairs from commits with at most 50 files that changed together in at least 5 commits with degree shared / mean(revisions) of at least 30%, in different groups and with no import either way; tests, translations and generated folders left out |
+| God class, duplication | PMD GodClass findings (WMC, ATFD, TCC from the message); duplication from CPD-style findings when a backend reports them (the lint aggregator has none yet) |
+| Fix first | score = activity × badness × reach, each a repo-relative percentile (share at or below; changes and finding scores use 0 for 0). Hotspot: changes, mean of the complexity and finding-score percentiles, fan-in. Rule (one item per rule and module pair): mean changes of the importing files, imports of the pair among all pairs, mean fan-in of the reached files. Cycle (one item per mutual pair): changes of the cut's importing files, 1 / (1 + log2 imports to cut), mean Ca percentile of the two groups. Coupling: shared commits, coupling degree, mean fan-in. The kinds are interleaved (best of each kind, then second best of each, ...) so one kind cannot crowd out the others; top 100 |
+
 ## Lenses
 
-With a findings layer the viewer gets a second toolbar row: the lens switch on the left (keys `1` to `5`) and the findings filters on the right.
-Without `--findings` none of this appears and the viewer is the plain structure viewer.
+With a findings layer the viewer gets a second toolbar row: the lens switch on the left (keys `1` to `6`) and the findings filters on the right.
+Without `--findings` the row holds only Structure and Architecture (keys `1` and `2`).
 `src/viewer/assets/lenses.js` draws the lenses; every number comes from `quality.js`.
 
 | Lens | Question | Graph | Panel with nothing selected |
@@ -145,7 +172,9 @@ Without `--findings` none of this appears and the viewer is the plain structure 
 | Blast radius | Which problem files does the most code depend on? | Selecting a file, folder or group fills every node by the share of its files that depend on it (pie and percentage) and rings it in blue; the selection is white with an outline ring; unaffected nodes fade and lose their labels | Risk ranking with score and reach percentile bars, direct and transitive dependents and a cycle marker |
 | Rule spread | Is a rule a local problem or a systemic one? | Picking a rule or category recolours by that rule's density; code its backend does not check is hatched | Searchable rule and category list with a spread glyph and the local / spread / systemic label, filterable by label and category |
 | Boundaries | Where does clean code depend on problem code? | Flagged group dependencies in orange, the others dimmed | Flagged dependencies with file edges and both densities, the threshold, the group-cycle fact and mutual dependencies |
+| Architecture | Which architecture rules break, and what to fix first? | Nodes coloured by a switchable metric (Fix first, Hotspot, Rule violations, Distance D for groups / hub score for files) on the same ramp; group edges behind Fix-first items (or every rule-breaking pair, or every cheapest cut) in pink and dashed orange, the others dimmed | Fix first (each item links to its graph node and `file:line`), each repo rule with its source, module pairs and every violating import, structure numbers and the cheapest cuts, groups by distance D, hub files, history (hotspots, hidden change coupling, ownership) and god classes. Selecting a marked group edge lists its violating imports and its cut |
 
+In every lens, file, folder and group panels also get an architecture section: fan-in and fan-out, changes, authors, hotspot, complexity, rule-breaking imports with their lines, god class, import cycle and change-coupled files; for a group Ca, Ce, I, A, D, rule-breaking imports by target group and mutual dependencies with their cut.
 Selecting a node in Blast radius shows "N files in M groups depend on this" with a depth control (direct, 2 steps, all) and the affected groups; selecting a flagged dependency in Boundaries lists the hot target files with their importers.
 In every lens the file, folder and group panels have a findings section: counts by severity, density with its colour step, which runs checked the file ("not analysed" stated plainly), and for a file its findings grouped by rule (worst severity first, then most findings; the first 8 rules, then "Show all"), with identical messages shown once with their count and their lines as links to the hosted source, and the rule documentation.
 Every ranked list has a column header naming its numbers.
@@ -169,6 +198,9 @@ When `findings.target.commit` differs from the checkout, a warning stays in the 
 - Large import cycles flatten transitive dependents: on Artemis 1,051 Java files form one cycle, so every file in it has the same transitive count (about 6,400). Reach therefore also counts direct dependents, which still separate heavily used files inside the cycle, and the viewer marks files in a cycle ("in a cycle of N files").
 - Files the lint aggregator excludes (for example directories named `build`, `generated` or `dist`, and `*.generated.*` files) are not analysed even when they are first-party code; on Artemis that hides 6 Java files in a `build` package.
 - Dependencies come from static imports, Angular templates and matched HTTP calls only; reflection, dependency injection by type and dynamic imports are not seen.
+- Architecture metrics are file-level on the import graph; the research measured classes with jdeps on bytecode. On Artemis the module rule matches the research (2,107 file pairs in 248 module pairs against 2,106 in 247), but propagation cost is higher on the file graph (Java 0.23 against 0.109 on the class graph).
+- Repo rules do not apply a repository's own exemptions (for Artemis the per-module `getIgnoredClasses()`), so modules with a check can still show violations their check tolerates.
+- Abstractness comes from a line-based scan of top-level declarations, not a parser; change coupling and ownership follow paths as they are at HEAD (renames are not followed); duplication needs a CPD-style backend the lint aggregator does not run yet.
 - `ngraph.leiden` 0.3.0 is the only maintained JavaScript Leiden library found; with its refinement on it reaches lower modularity than Louvain on Artemis (0.52 against 0.63), and it ignores the resolution parameter for modularity. The reference Leiden implementation (Python igraph 1.0.0) reaches 0.64 on the same graph, so read the Leiden row as this library's result, not as Leiden being worse.
 - Inferred feature groups partly come from Louvain clusters of leftover files (`src/groups/attach.ts`), so for those files the comparison is not fully independent.
 
@@ -179,4 +211,4 @@ npm run typecheck
 npm test
 ```
 
-`tests/findings.test.ts` covers the join, coverage, commit check and validation; `tests/quality.test.ts` covers the analytics on small hand-built fixtures in `tests/fixtures/`; `tests/clustering.test.ts` covers NMI, ARI, modularity, stability and composition on synthetic partitions and graphs, and both algorithms on two joined cliques; `tests/groupings.test.ts` covers the declared-module mapping, the pairwise comparison of groupings and the viewer's cross table (`groupings.js`).
+`tests/findings.test.ts` covers the join, coverage, commit check and validation; `tests/quality.test.ts` covers the analytics and `tests/arch.test.ts` the architecture layer (rules, graph metrics, history, class level, Fix first, determinism) on small hand-built fixtures in `tests/fixtures/`; `tests/clustering.test.ts` covers NMI, ARI, modularity, stability and composition on synthetic partitions and graphs, and both algorithms on two joined cliques; `tests/groupings.test.ts` covers the declared-module mapping, the pairwise comparison of groupings and the viewer's cross table (`groupings.js`).

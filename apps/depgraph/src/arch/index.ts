@@ -1,0 +1,89 @@
+/**
+ * Architecture layer: repo-declared rules (rules.ts), layer 1 graph metrics (metrics.ts), git history (history.ts),
+ * class-level metrics from the lint aggregator (classlevel.ts) and the "Fix first" ranking (fixfirst.ts).
+ * Pure given its inputs; the CLI reads the rules file, findings and git history and passes them in.
+ */
+import { execFileSync } from 'node:child_process';
+import type { FindingsFile, Graph } from '../types.js';
+import { classLevel } from './classlevel.js';
+import { fixFirst, percentiles } from './fixfirst.js';
+import { historyMetrics, type Commit } from './history.js';
+import { fileGroups, graphMetrics, productionCode } from './metrics.js';
+import { checkRules } from './rules.js';
+import type { ArchResult, HistoryMeta, RulesFile } from './types.js';
+
+export interface ArchInputs {
+    rules?: RulesFile;
+    lint?: FindingsFile;
+    /** Git history in the window, or null when unavailable (not a git checkout, or --history-months 0). */
+    history?: { commits: Commit[]; meta: Omit<HistoryMeta, 'commits' | 'authors' | 'maxCommitFiles' | 'minShared' | 'minDegree'> } | null;
+    /** Declarations per file (typed = has a type declaration, abstract = only interfaces / abstract classes). */
+    declarations: { typed: boolean[]; abstract: boolean[] };
+    sourceBase: string | null;
+}
+
+export function buildArch(graph: Graph, inp: ArchInputs): ArchResult {
+    const n = graph.files.length;
+    const prod = productionCode(graph);
+    const index = new Map<string, number>(graph.files.map((f, i) => [f.id, i]));
+    const fg = fileGroups(graph, index);
+    const gm = graphMetrics(graph, prod, inp.declarations);
+    const rules = inp.rules ? checkRules(graph, inp.rules) : [];
+    const violationsOut = new Array<number>(n).fill(0), violationsIn = new Array<number>(n).fill(0);
+    for (const r of rules) for (const p of r.pairs) for (const v of p.violations) { violationsOut[v.from]++; violationsIn[v.to]++; }
+
+    const hist = inp.history ? historyMetrics(graph, inp.history.commits, inp.history.meta, prod, fg, { months: inp.history.meta.months }) : null;
+    const zeros = (): number[] => new Array<number>(n).fill(0);
+    const revisions = hist ? hist.revisions : zeros();
+
+    const cl = classLevel(graph, inp.lint);
+    const lizard = cl.ccn.some((c) => c !== null);
+    const complexity = graph.files.map((f, i) => (lizard ? cl.ccn[i] ?? 0 : f.loc.code));
+
+    const isProd = (i: number): boolean => prod[i];
+    const pRev = percentiles(revisions, isProd, true), pCx = percentiles(complexity, isProd, false);
+    const hotspot = graph.files.map((_, i) => (prod[i] && revisions[i] ? Math.round(pRev[i] * pCx[i] * 1000) / 1000 : 0));
+
+    const fix = fixFirst(graph, {
+        prod, fileGroup: fg, fanIn: gm.fanIn, revisions, complexity, complexityLabel: lizard ? 'complexity (sum of CCN)' : 'lines of code',
+        findingsScore: inp.lint ? cl.score : null, worst: cl.worst, groupCa: gm.groups.map((g) => g.ca), rules, mutual: gm.mutual,
+        coupling: hist ? hist.coupling : [], months: hist ? hist.meta.months : null,
+    });
+    const fixRank = new Array<number>(n).fill(-1);
+    fix.forEach((it, i) => { if (it.kind === 'hotspot' && it.file !== undefined) fixRank[it.file] = i; });
+
+    return {
+        sourceBase: inp.sourceBase,
+        codeFiles: prod.filter(Boolean).length,
+        files: {
+            prod, fanIn: gm.fanIn, fanOut: gm.fanOut, hub: gm.hub, abstract: inp.declarations.abstract, cycle: gm.cycle,
+            revisions, churn: hist ? hist.churn : zeros(), authors: hist ? hist.authors : zeros(), mainShare: hist ? hist.mainShare : zeros(),
+            complexity, maxCcn: cl.maxCcn, functions: cl.functions, hotspot, violationsOut, violationsIn, fixRank,
+        },
+        complexitySource: lizard ? 'lizard' : 'loc',
+        groups: gm.groups,
+        repo: {
+            propagationCost: gm.propagationCost, byLanguage: gm.byLanguage, largestCycle: gm.largestCycle, filesInCycles: gm.filesInCycles,
+            mutualPairs: gm.mutual.length, cutImports: gm.mutual.reduce((s, m) => s + m.cut.length, 0),
+        },
+        mutual: gm.mutual,
+        rules,
+        history: hist ? hist.meta : null,
+        coupling: hist ? hist.coupling.slice(0, 300) : [],
+        godClasses: cl.godClasses,
+        duplication: cl.duplication,
+        fixFirst: fix,
+    };
+}
+
+/** `https://host/owner/repo/blob/<commit>/` from the findings target or the checkout's origin remote, or null. */
+export function sourceBase(repoRoot: string, commit: string | null, remote: string | null): string | null {
+    let url = remote;
+    if (!url) { try { url = execFileSync('git', ['-C', repoRoot, 'remote', 'get-url', 'origin'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); } catch { url = null; } }
+    if (!url || !commit) return null;
+    const ssh = /^git@([^:]+):(.+?)(\.git)?$/.exec(url);
+    if (ssh) url = `https://${ssh[1]}/${ssh[2]}`;
+    url = url.replace(/\.git$/, '').replace(/\/$/, '');
+    if (!/^https:\/\//.test(url)) return null;
+    return `${url}/blob/${commit}/`;
+}
