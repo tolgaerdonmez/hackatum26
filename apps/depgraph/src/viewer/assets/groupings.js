@@ -58,5 +58,63 @@
     });
   }
 
-  root.DepgraphGroupings = { rankLabels, crosstab, bestMatch };
+  /**
+   * Regroup the files into boxes, one per label: the boxes of the "Group the graph by" view.
+   * Boxes are ordered by number of files, largest first, ties by label (as rankLabels); files without a label share
+   * one trailing box (label null, none true) when there are any. Returns { boxes: [{ label, files, none }], of }, where
+   * files are ascending file indexes and of[f] is the box index of file f.
+   */
+  function partition(labels) {
+    const ranked = rankLabels(labels);
+    const index = new Map(ranked.map((x, i) => [x.label, i]));
+    const boxes = ranked.map((x) => ({ label: x.label, files: [], none: false }));
+    const of = new Int32Array(labels.length);
+    let none = -1;
+    for (let f = 0; f < labels.length; f++) {
+      const l = labels[f];
+      let k;
+      if (l === null || l === undefined) {
+        if (none < 0) { none = boxes.length; boxes.push({ label: null, files: [], none: true }); }
+        k = none;
+      } else k = index.get(l);
+      of[f] = k;
+      boxes[k].files.push(f);
+    }
+    return { boxes, of };
+  }
+
+  /**
+   * What a box is made of in another grouping: the labels its files have there, largest first. `top` keeps the largest
+   * label and then up to max - 1 more that each hold at least minShare of the labelled files; it names a calculated
+   * cluster by its dominant feature groups ("exercise + assessment"). Returns { top, ranked, labelled }.
+   */
+  function topLabels(files, labels, max, minShare) {
+    const ranked = rankLabels(files.map((f) => labels[f]));
+    const labelled = ranked.reduce((s, x) => s + x.files, 0);
+    const top = ranked.filter((x, i) => i === 0 || (i < max && x.files >= minShare * labelled));
+    return { top, ranked, labelled };
+  }
+
+  /**
+   * File edges aggregated between boxes: one entry per ordered box pair (a depends on b) with the edge indexes behind
+   * it. Edges inside one box, edges of files without a box (of < 0) and edges `keep` rejects are left out. Sorted by
+   * edge count, largest first, then by a and b, so the order is deterministic.
+   */
+  function boxEdges(of, from, to, keep) {
+    let K = 0;
+    for (let f = 0; f < of.length; f++) if (of[f] + 1 > K) K = of[f] + 1;
+    const M = new Map();
+    for (let e = 0; e < from.length; e++) {
+      if (keep && !keep(e)) continue;
+      const a = of[from[e]], b = of[to[e]];
+      if (a < 0 || b < 0 || a === b) continue;
+      const key = a * K + b;
+      let p = M.get(key);
+      if (!p) M.set(key, (p = { a, b, edges: [] }));
+      p.edges.push(e);
+    }
+    return [...M.values()].sort((x, y) => y.edges.length - x.edges.length || x.a - y.a || x.b - y.b);
+  }
+
+  root.DepgraphGroupings = { rankLabels, crosstab, bestMatch, partition, topLabels, boxEdges };
 })(typeof window !== 'undefined' ? window : globalThis);

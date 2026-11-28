@@ -103,3 +103,54 @@ test('cross table: rows and columns by size, the rest combined, files per cell',
     assert.deepEqual(GH.rankLabels(['b', 'a', 'b', null, 'a', 'c']).map((x: { label: string }) => x.label), ['a', 'b', 'c']);
     assert.throws(() => GH.crosstab(['a'], [], 1, 1), /length/);
 });
+
+test('regrouping: one box per label by size, files without a label share a trailing box', () => {
+    //            0     1     2     3     4     5    6
+    const labels = ['#2', '#1', '#2', null, '#3', '#1', '#2'];
+    const p = GH.partition(labels);
+    assert.deepEqual(p.boxes.map((b: { label: string | null; files: number[]; none: boolean }) => [b.label, b.files, b.none]), [
+        ['#2', [0, 2, 6], false],
+        ['#1', [1, 5], false],
+        ['#3', [4], false],
+        [null, [3], true],
+    ]);
+    assert.deepEqual(Array.from(p.of), [0, 1, 0, 3, 2, 1, 0]);
+    // every file sits in exactly one box, and the box lists agree with `of`
+    p.boxes.forEach((b: { files: number[] }, k: number) => b.files.forEach((f) => assert.equal(p.of[f], k)));
+    assert.equal(GH.partition(['a', 'b']).boxes.some((b: { none: boolean }) => b.none), false);
+    // the same labels give the same boxes
+    assert.deepEqual(GH.partition(labels), p);
+});
+
+test('regrouping: a cluster is named by its largest feature groups', () => {
+    const feature = ['exercise', 'exercise', 'exercise', 'exercise', 'assessment', 'assessment', 'text', null, 'core', 'exercise'];
+    // files 0-9: 5 exercise, 2 assessment, 1 text, 1 core, 1 without a group (not counted)
+    const all = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+    const t = GH.topLabels(all, feature, 3, 0.1);
+    assert.equal(t.labelled, 9);
+    assert.deepEqual(t.top.map((x: { label: string; files: number }) => [x.label, x.files]), [['exercise', 5], ['assessment', 2], ['core', 1]]);
+    // below the share the third group is left out; the largest is always kept
+    assert.deepEqual(GH.topLabels(all, feature, 3, 0.2).top.map((x: { label: string }) => x.label), ['exercise', 'assessment']);
+    assert.deepEqual(GH.topLabels([0, 1, 2], feature, 3, 0.9).top.map((x: { label: string }) => x.label), ['exercise']);
+    assert.deepEqual(GH.topLabels(all, feature, 1, 0).top.map((x: { label: string }) => x.label), ['exercise']);
+    assert.deepEqual(GH.topLabels([7], feature, 3, 0.1).top, []);
+});
+
+test('regrouping: file edges are aggregated between boxes', () => {
+    const { of } = GH.partition(['a', 'a', 'b', 'b', 'c', null]);
+    //            e0 e1 e2 e3 e4 e5 e6
+    const from = [0, 1, 0, 2, 3, 4, 5];
+    const to = [2, 3, 1, 0, 4, 0, 0];
+    const pairs = GH.boxEdges(of, from, to);
+    // e2 is inside box a; e5 (c -> a), e6 (no label -> a) are separate pairs; a -> b holds e0 and e1
+    assert.deepEqual(pairs.map((p: { a: number; b: number; edges: number[] }) => [p.a, p.b, p.edges]), [
+        [0, 1, [0, 1]],
+        [1, 0, [3]],
+        [1, 2, [4]],
+        [2, 0, [5]],
+        [3, 0, [6]],
+    ]);
+    // a filter (the viewer's edge-kind and test filters) drops edges before they are counted
+    const kept = GH.boxEdges(of, from, to, (e: number) => e !== 0 && e !== 6);
+    assert.deepEqual(kept.map((p: { a: number; b: number; edges: number[] }) => [p.a, p.b, p.edges.length]), [[0, 1, 1], [1, 0, 1], [1, 2, 1], [2, 0, 1]]);
+});

@@ -1,5 +1,8 @@
-/* depgraph "Compare groupings" view: colours the graph by one of several groupings of the same files and compares them.
- * Plain browser JS, loaded after groupings.js and before app.js.
+/* depgraph "Compare groupings" view: regroups the graph by one of several groupings of the same files (or colours the
+ * feature groups by one) and compares them.
+ * Plain browser JS, loaded after groupings.js and before boxes.js and app.js.
+ * Two modes: "boxes" (the default) hands the stage to boxes.js, which draws one to four panes, each regrouped by one
+ * grouping; "pies" keeps the feature-group boxes of the main graph and colours each as a pie of the chosen grouping.
  * Groupings (all over the clustered files, so every comparison sees the same files):
  *   louvain, leiden   calculated: community detection on the dependency graph (D.clustering)
  *   modules           declared: the developers' modules (D.modules, from modules/<repo>.yml)
@@ -14,6 +17,8 @@
  *   defaultPanel()     true when it drew the "nothing selected" panel (the comparison panel while on)
  *   summaryHTML(), groupHTML(gi), fileHTML(f)   sections for the summary, group and file panels
  *   act(name, el)      true when the panel click action is one of ours
+ *   boxed()            true while the regrouped panes are shown; then app.js routes these to them:
+ *   crumbsHTML(), place(), fit(), escape(), threshold(i), filtersChanged(), revealFile(f), showFeatureGroup(gi)
  * Every metric comes from D.clustering (src/clustering/index.ts); the viewer's test and edge filters do not change it. */
 (function () {
   'use strict';
@@ -61,16 +66,24 @@
     const summary = new Map(C.groupings.map((g) => [g.id, g]));
     const GR = [];
     const label = (fn) => Array.from({ length: NF }, (_, f) => (inGraph[f] ? fn(f) : null));
+    // labels: over the compared files only (colours, matrix, agreement); boxLabels: over every file (the boxes of the
+    // "Group the graph by" view, where files without a group share the noneName box)
+    const all = (fn) => Array.from({ length: NF }, (_, f) => fn(f));
     for (const a of okAlgs) {
+      const lab = label((f) => (a.membership[f] ? '#' + a.membership[f] : null));
       GR.push({ id: a.algorithm, kind: 'calculated', name: a.algorithm === 'louvain' ? 'Louvain clusters' : 'Leiden clusters', one: a.algorithm === 'louvain' ? 'Louvain cluster' : 'Leiden cluster',
-        labels: label((f) => (a.membership[f] ? '#' + a.membership[f] : null)), show: (l) => l, alg: a });
+        labels: lab, boxLabels: lab, noneName: 'Not clustered', show: (l) => l, alg: a });
     }
     if (D.modules) {
-      const M = D.modules;
-      GR.push({ id: 'modules', kind: 'declared', name: 'Developer modules', one: 'Developer module', labels: label((f) => (M.file_module[f] >= 0 ? M.names[M.file_module[f]] : null)), show: (l) => l });
+      const M = D.modules, mod = (f) => (M.file_module[f] >= 0 ? M.names[M.file_module[f]] : null);
+      GR.push({ id: 'modules', kind: 'declared', name: 'Developer modules', one: 'Developer module', labels: label(mod), boxLabels: all(mod), noneName: 'No module', show: (l) => l });
     }
-    GR.push({ id: 'features', kind: 'features', name: 'Feature groups', one: 'Feature group', labels: label((f) => (fGroup[f] === UN ? null : G[fGroup[f]].id)), show: (l) => (byId.has(l) ? G[byId.get(l)].name : l) });
+    const feat = (f) => (fGroup[f] === UN ? null : G[fGroup[f]].id);
+    const featureLabel = all(feat);
+    GR.push({ id: 'features', kind: 'features', name: 'Feature groups', one: 'Feature group', labels: label(feat), boxLabels: featureLabel, noneName: 'Unassigned', show: (l) => (byId.has(l) ? G[byId.get(l)].name : l) });
     const gr = (id) => GR.find((g) => g.id === id);
+    // a grouping's name inside a sentence: "Louvain clusters", "developer modules"
+    const lc = (g) => g.name.replace(/^(Developer|Feature)/, (m) => m.toLowerCase());
     for (const g of GR) {
       g.ranked = H.rankLabels(g.labels);
       g.rank = new Map(g.ranked.map((x, i) => [x.label, i + 1]));
@@ -78,6 +91,30 @@
     }
 
     let active = false;
+    // 'boxes': the graph is regrouped by the panes' groupings (boxes.js); 'pies': feature-group boxes as pies of colourBy
+    let mode = window.DepgraphBoxes ? 'boxes' : 'pies';
+    let paneG = [GR[0].id];
+    const firstCalc = (GR.find((g) => g.kind === 'calculated') || GR[0]).id;
+    // regrouped by calculated clusters: colour by feature groups; by modules or feature groups: by the first clustering
+    const boxColour = () => (paneG.some((id) => gr(id).kind === 'calculated') ? 'features' : firstCalc);
+    const splitDefault = (n) => {
+      const pref = [gr('modules') ? 'modules' : 'features', firstCalc, ...GR.map((g) => g.id)];
+      return [...new Set(pref)].slice(0, n);
+    };
+    const BX = window.DepgraphBoxes ? window.DepgraphBoxes.create({
+      H, GR, esc, fmt, short, fBase, fPath: ctx.fPath, fCode, eFrom: ctx.eFrom, eTo: ctx.eTo, PALETTE, OTHER, MUTED, HILITE,
+      featureLabel, featureShow: (id) => (id == null ? '' : byId.has(id) ? G[byId.get(id)].name : id),
+      fileOK: ctx.fileOK, edgeOK: ctx.edgeOK, outEdges: ctx.outEdges, inEdges: ctx.inEdges, filterKey: ctx.filterKey,
+      showEdges: ctx.showEdges,
+      setPane: (i, id) => { paneG = paneG.slice(); paneG[i] = id; boxesChanged(); },
+      removePane: (i) => { if (paneG.length > 1) { paneG = paneG.filter((_, j) => j !== i); boxesChanged(); } },
+      onPick: (x) => {
+        if (x.file != null) { active = true; focus = { files: new Set([x.file]), title: x.title, colour: HILITE }; focusPanel = null; refresh(); ctx.showFilePanel(x.file); return; }
+        showFiles(x.title, x.files, HILITE);
+      },
+      onClear: () => { if (focus) { focus = null; refresh(); } drawPanel(); },
+    }) : null;
+    const boxed = () => active && mode === 'boxes' && !!BX;
     let colourBy = GR[0].id;
     let rowsBy = gr('modules') ? 'modules' : 'features';
     let colsBy = GR[0].id;
@@ -89,7 +126,7 @@
     const pct = (x) => Math.round(100 * x) + '%';
     const range = (s) => (!s ? '-' : s.min === s.max ? f2(s.mean) : `${f2(s.mean)} <span class="rng" title="range over seeds">${f2(s.min)}–${f2(s.max)}</span>`);
     const sw = (col) => `<span class="clsw" style="background:${col}"></span>`;
-    const labelChip = (g, l, extra) => `<span class="chip cl" data-act="cl-label" data-g="${g.id}" data-l="${esc(l)}">${g.id === colourBy ? sw(g.colour(l)) : ''}${esc(g.show(l))}${extra ? ' ' + extra : ''}</span>`;
+    const labelChip = (g, l, extra) => `<span class="chip cl" data-act="cl-label" data-g="${g.id}" data-l="${esc(l)}">${g.id === colourNow() ? sw(g.colour(l)) : ''}${esc(g.show(l))}${extra ? ' ' + extra : ''}</span>`;
     const filesOfLabel = (g, l) => { const out = []; g.labels.forEach((x, f) => { if (x === l) out.push(f); }); return out; };
 
     // ------------------------------------------------------------ graph colouring
@@ -139,16 +176,27 @@
       setSlices(n, percents([hit, total - hit], total), [focus.colour, MUTED]);
       n.addClass(hit ? 'clhit' : 'clfade');
     }
+    // the grouping that colours the graph right now
+    const colourNow = () => (boxed() ? boxColour() : colourBy);
     function paint() {
       cy.batch(() => {
         cy.nodes().removeClass('clp clnone clfade clhit');
-        if (!active) return;
+        // regrouped: the panes draw over the main graph, which keeps its lens colours underneath
+        if (!active || boxed()) return;
         const g = gr(colourBy);
         cy.nodes().forEach((n) => paintNode(n, g));
       });
+      if (boxed()) { BX.setColour(boxColour()); BX.paint(focus); }
       ctx.labels();
     }
     function refresh() { paint(); ctx.renderCrumbs(); syncButton(); }
+    /** Show or update the regrouped panes (or hide them in pies mode or when the view is off). */
+    function boxesChanged() {
+      if (!BX) return;
+      if (boxed()) { BX.setColour(boxColour()); BX.show(paneG); } else { BX.hide(); ctx.syncThreshold(); }
+      refresh();
+      if (!focus) drawPanel();
+    }
     function syncButton() {
       const b = document.getElementById('clustersBtn');
       if (!b) return;
@@ -158,17 +206,31 @@
 
     function legendHTML() {
       if (!active) return null;
-      const g = gr(colourBy);
+      const g = gr(colourNow());
       const named = g.ranked.slice(0, PALETTE.length).map((x) => `<span class="li">${sw(g.colour(x.label))}${esc(g.show(x.label))} <small>${fmt(x.files)}</small></span>`).join('');
       const rest = g.ranked.length - Math.min(PALETTE.length, g.ranked.length);
       const focusNote = focus ? `<span class="li">${sw(focus.colour)}${esc(focus.title)}</span><span class="li">${sw(MUTED)}the rest</span>` : '';
+      const by = paneG.map((id) => gr(id));
+      const note = boxed()
+        ? `Boxes are ${by.length > 1 ? 'each pane\'s groups' : esc(lc(by[0]))}, sized by files; ${by.some((x) => x.kind === 'calculated') ? 'a cluster is named by its largest feature groups joined with "+" (each at least 10% of its files), then its number and file count; ' : ''}each box and file is a pie of the ${esc(lc(g))} of its files.${by.length > 1 ? ' Hover or click a box or file to light up the same files in every pane.' : ''} Press C to return to the lens colours.`
+        : `Each node is a pie of the ${esc(lc(g))} its files belong to. Close the panel or press C to return to the lens colours.`;
       return `<span class="li"><b>${esc(g.name)}</b> (files)</span>${focus ? focusNote : named + (rest ? `<span class="li">${sw(OTHER)}${rest} smaller</span>` : '')}
         <span class="li"><span class="clsw none"></span>not in the comparison${g.kind === 'calculated' ? ' (no dependencies)' : ''}</span>
-        <span class="li note">Each node is a pie of the ${esc(g.name.toLowerCase())} its files belong to. Close the panel or press C to return to the lens colours.</span>`;
+        <span class="li note">${note}</span>`;
     }
     function questionHTML() {
       if (!active) return '';
-      return `<div class="lensq"><span class="k">Groupings</span>Coloured by <b>${esc(gr(colourBy).name.toLowerCase())}</b>${focus ? ` · highlighting <b>${esc(focus.title)}</b>` : ''}</div>`;
+      const lit = focus ? ` · highlighting <b>${esc(focus.title)}</b>` : '';
+      if (boxed()) {
+        const by = paneG.map((id) => `<b>${esc(lc(gr(id)))}</b>`);
+        return `<div class="lensq"><span class="k">Groupings</span>${by.length > 1 ? `Side by side: ${by.join(' | ')}` : `Grouped by ${by[0]}`} · coloured by <b>${esc(lc(gr(boxColour())))}</b>${lit}</div>`;
+      }
+      return `<div class="lensq"><span class="k">Groupings</span>Feature groups coloured by <b>${esc(lc(gr(colourBy)))}</b>${lit}</div>`;
+    }
+    /** Breadcrumbs while the graph is regrouped (the panes have their own); null otherwise. */
+    function crumbsHTML() {
+      if (!boxed()) return null;
+      return `<div class="path"><b>Groupings</b><span class="sep">/</span><span>${paneG.length > 1 ? `${paneG.length} groupings side by side` : 'the graph regrouped'}</span></div>${questionHTML()}`;
     }
 
     // ------------------------------------------------------------ panels
@@ -177,7 +239,7 @@
       '<b>Calculated clusters</b> (Louvain, Leiden) group files only by how they depend on each other; the algorithms never see folder names.',
       D.modules ? '<b>Developer modules</b> are the split the developers declared themselves (for Artemis the module packages its architecture tests use, and the matching client folders).' : 'No developer modules are declared for this repository (add modules/&lt;repo&gt;.yml).',
       '<b>Feature groups</b> are depgraph\'s grouping by feature across server and client.',
-      'Pick a grouping to colour the graph: every node becomes a pie of the groups its files belong to. Flip between them on the same layout; a node that changes from one colour to many is grouped differently by the two.',
+      'Group the graph by one of them: its groups become the boxes, each file sits in its group and the arrows add up the file dependencies between boxes. Show two to four groupings side by side and hover a box to see where its files land in the others. Or keep the feature-group boxes and colour them as pies of another grouping.',
       'The table below shows how well each pair agrees (1 = identical, about 0 = unrelated), and the matrix shows where the files of one grouping go in another; click a cell to light up those files.',
     ].join(' ');
 
@@ -187,7 +249,7 @@
       return `<table class="t cltab"><thead><tr><th>Pair</th><th>NMI</th><th>ARI</th><th>Files</th></tr></thead><tbody>${rows}</tbody></table>`;
     }
     function groupingsTable() {
-      const rows = C.groupings.map((g) => `<tr class="click${g.id === colourBy ? ' on' : ''}" data-act="cl-colour" data-g="${g.id}"><td class="l">${esc(g.name)}</td><td>${fmt(g.groups)}</td><td>${f2(g.modularity)}</td><td>${fmt(g.labelled)}</td></tr>`).join('');
+      const rows = C.groupings.map((g) => `<tr class="click${g.id === (boxed() ? paneG[0] : colourBy) ? ' on' : ''}" data-act="cl-colour" data-g="${g.id}"><td class="l">${esc(g.name)}</td><td>${fmt(g.groups)}</td><td>${f2(g.modularity)}</td><td>${fmt(g.labelled)}</td></tr>`).join('');
       return `<table class="t cltab"><thead><tr><th>Grouping</th><th>Groups</th><th>Modularity</th><th>Files</th></tr></thead><tbody>${rows}</tbody></table>`;
     }
     const seg = (act, current, title) => `<div class="clpick"><span>${title}</span><div class="seg clseg">${GR.map((g) => `<button type="button" data-act="${act}" data-g="${g.id}" class="${g.id === current ? 'on' : ''}">${esc(g.name.replace(/ (clusters|modules|groups)$/, ''))}</button>`).join('')}</div></div>`;
@@ -197,7 +259,7 @@
       table = H.crosstab(R.labels, Cg.labels, MAX_ROWS, MAX_COLS);
       if (!table.total) return '<div class="note">No file is in both groupings.</div>';
       const best = H.bestMatch(table);
-      const head = table.cols.map((c, j) => `<th class="vh" title="${esc(c.label === null ? `${c.others} smaller groups` : Cg.show(c.label))}: ${fmt(c.files)} files"><span>${c.label === null ? `+${c.others} more` : esc(Cg.show(c.label))}</span>${c.label !== null && Cg.id === colourBy ? sw(Cg.colour(c.label)) : ''}</th>`).join('');
+      const head = table.cols.map((c, j) => `<th class="vh" title="${esc(c.label === null ? `${c.others} smaller groups` : Cg.show(c.label))}: ${fmt(c.files)} files"><span>${c.label === null ? `+${c.others} more` : esc(Cg.show(c.label))}</span>${c.label !== null && Cg.id === colourNow() ? sw(Cg.colour(c.label)) : ''}</th>`).join('');
       const body = table.rows.map((r, i) => {
         const cells = table.cols.map((c, j) => {
           const n = table.cells[i][j];
@@ -205,7 +267,7 @@
           const share = n / r.files;
           return `<td class="cell${best[i].col === j ? ' best' : ''}" data-act="cl-cell" data-r="${i}" data-c="${j}" style="background:rgba(91,156,240,${(0.12 + 0.88 * share).toFixed(3)})" title="${fmt(n)} files: ${esc(r.label === null ? 'smaller groups' : R.show(r.label))} → ${esc(c.label === null ? 'smaller groups' : Cg.show(c.label))} (${pct(share)} of the row)">${n >= 1000 ? short(n) : fmt(n)}</td>`;
         }).join('');
-        return `<tr><th class="rh" data-act="cl-cell" data-r="${i}" data-c="-1" title="${fmt(r.files)} files">${r.label !== null && R.id === colourBy ? sw(R.colour(r.label)) : ''}${r.label === null ? `+${r.others} more` : esc(R.show(r.label))}<small>${pct(best[i].share)}</small></th>${cells}</tr>`;
+        return `<tr><th class="rh" data-act="cl-cell" data-r="${i}" data-c="-1" title="${fmt(r.files)} files">${r.label !== null && R.id === colourNow() ? sw(R.colour(r.label)) : ''}${r.label === null ? `+${r.others} more` : esc(R.show(r.label))}<small>${pct(best[i].share)}</small></th>${cells}</tr>`;
       }).join('');
       return `<div class="clmatrix"><table><thead><tr><th class="corner">${esc(R.name)} ↓ / ${esc(Cg.name)} →</th>${head}</tr></thead><tbody>${body}</tbody></table></div>
         <div class="note">Each row is one ${esc(R.one.toLowerCase())}; a cell counts its files that fall into one ${esc(Cg.one.toLowerCase())}, shaded by its share of the row; the outlined cell holds most of the row, and the percentage next to the row name is that share. ${fmt(table.total)} files are in both groupings${table.skipped ? `, ${fmt(table.skipped)} are in only one and left out` : ''}. Click a cell or a row name to light up its files.</div>`;
@@ -222,21 +284,37 @@
       }).join('') + (a.composition.length > SHOWN ? `<div class="more">+${fmt(a.composition.length - SHOWN)} smaller clusters</div>` : '');
     }
 
+    function hintHTML() {
+      if (!boxed()) return `Boxes are feature groups, each a pie of the ${esc(lc(gr(colourBy)))} its files belong to.`;
+      if (paneG.length > 1) return 'Each pane groups the same files its own way; hover or click a box or file to light up those files in every pane.';
+      const g = gr(paneG[0]), c = gr(boxColour());
+      return `Boxes are ${esc(lc(g))}; double-click one to see its files coloured by ${esc(c.one.replace(/^(Developer|Feature)/, (m) => m.toLowerCase()))}.`;
+    }
+    function controlsHTML() {
+      if (!BX) return seg('cl-colour', colourBy, 'Colour the graph by');
+      const panesSeg = `<div class="clpick"><span>View</span><div class="seg clseg">${[1, 2, 3, 4].filter((n) => n <= Math.min(BX.MAX_PANES, GR.length)).map((n) => `<button type="button" data-act="cl-panes" data-n="${n}" class="${boxed() && paneG.length === n ? 'on' : ''}">${n === 1 ? 'One graph' : n + ' side by side'}</button>`).join('')}</div></div>`;
+      const pies = `<label class="switch clswitch" title="Keep the feature-group boxes and colour each as a pie of the chosen grouping (the earlier view)"><input type="checkbox" data-act="cl-pies"${mode === 'pies' ? ' checked' : ''}><span class="track"></span>Pies on feature groups instead</label>`;
+      if (mode === 'pies') return `${pies}${seg('cl-colour', colourBy, 'Colour the graph by')}`;
+      return `${paneG.length === 1 ? seg('cl-box', paneG[0], 'Group the graph by') : '<div class="note">Each pane has its own grouping picker above it.</div>'}${panesSeg}${pies}`;
+    }
+
     function drawPanel() {
       S.edgePanel = null; S.redraw = () => drawPanel();
-      const calc = gr(colourBy).kind === 'calculated' ? gr(colourBy).alg : okAlgs[0];
+      const cg = boxed() ? gr(paneG.find((id) => gr(id).kind === 'calculated') || firstCalc) : gr(colourBy);
+      const calc = cg.kind === 'calculated' ? cg.alg : okAlgs[0];
       const algRows = C.algorithms.map((a) => (a.status === 'ok'
         ? `<tr><td class="l">${a.algorithm === 'louvain' ? 'Louvain' : 'Leiden'}</td><td>${fmt(a.clusters)}</td><td>${range(a.vsGroups.nmi)}</td><td>${range(a.stability && a.stability.ari)}</td></tr>`
         : `<tr><td class="l">${a.algorithm}</td><td colspan="3" class="l">${esc(a.status)}: ${esc(a.reason)}</td></tr>`)).join('');
       setPanel(`
         <div class="head"><div><h1>Compare groupings</h1><div class="sub">${GR.length} groupings of the same ${fmt(C.graph.nodes)} files</div></div></div>
+        <div class="clhint">${hintHTML()}</div>
         <div class="actions"><button class="btn" data-act="cl-close" title="Back to the lens colours (C or Escape)">Close</button></div>
         <p class="clexplain">${EXPLAINER}</p>
-        ${seg('cl-colour', colourBy, 'Colour the graph by')}
+        ${controlsHTML()}
         <h2>How much the groupings agree <span>click a pair to map it below</span></h2>
         ${pairsTable()}
         <div class="note">NMI and ARI: 1 = the same grouping, about 0 = unrelated; computed over the files in both groupings.</div>
-        <h2>The groupings <span>click one to colour the graph by it</span></h2>
+        <h2>The groupings <span>click one to ${boxed() ? 'group' : 'colour'} the graph by it</span></h2>
         ${groupingsTable()}
         <div class="note">Modularity: how much more files depend on files of their own group than chance predicts. ${fmt(C.graph.nodes)} ${C.scope.tests ? '' : 'production '}files with dependencies are compared (all edge kinds); ${fmt(C.graph.unconnected)} without any are not.${D.modules ? ` Developer modules come from <code>${esc(D.modules.file)}</code>.` : ''}</div>
         <h2>Where the files of one grouping go in another</h2>
@@ -280,7 +358,7 @@
     function showLabel(gid, l) {
       const g = gr(gid);
       if (!g) return;
-      const colour = g.id === colourBy && g.rank.get(l) <= PALETTE.length ? g.colour(l) : HILITE;
+      const colour = g.id === colourNow() && g.rank.get(l) <= PALETTE.length ? g.colour(l) : HILITE;
       showFiles(`${g.one} ${g.show(l)}`, filesOfLabel(g, l), colour);
     }
 
@@ -293,7 +371,7 @@
       if (c < 0) {
         const files = [];
         table.cols.forEach((_, j) => files.push(...table.files(r, j)));
-        showFiles(rowName, files.sort((x, y) => x - y), row.label !== null && R.id === colourBy ? R.colour(row.label) : HILITE);
+        showFiles(rowName, files.sort((x, y) => x - y), row.label !== null && R.id === colourNow() ? R.colour(row.label) : HILITE);
         return;
       }
       const col = table.cols[c];
@@ -303,12 +381,14 @@
 
     function show() {
       active = true; focus = null;
+      if (boxed()) { BX.setColour(boxColour()); BX.show(paneG); }
       refresh();
       drawPanel();
     }
     function close() {
       if (!active) return false;
       active = false; focus = null;
+      if (BX) { BX.hide(); ctx.syncThreshold(); }
       refresh();
       ctx.showDefaultPanel();
       return true;
@@ -335,7 +415,7 @@
         const ranked = H.rankLabels(files.map((f) => g.labels[f]));
         if (!ranked.length) return '';
         const n = ranked.reduce((s, x) => s + x.files, 0);
-        const stack = g.id === colourBy ? `<span class="stack wide">${ranked.map((x) => `<i style="width:${(100 * x.files) / n}%;background:${g.colour(x.label)}" title="${esc(g.show(x.label))}: ${pct(x.files / n)}"></i>`).join('')}</span>` : '';
+        const stack = g.id === colourNow() ? `<span class="stack wide">${ranked.map((x) => `<i style="width:${(100 * x.files) / n}%;background:${g.colour(x.label)}" title="${esc(g.show(x.label))}: ${pct(x.files / n)}"></i>`).join('')}</span>` : '';
         return `<div class="clrow"><b>${esc(g.name)}</b>: ${ranked.length === 1 ? 'all in' : `${ranked.length} groups;`} ${ranked.slice(0, 3).map((x) => labelChip(g, x.label, pct(x.files / n))).join(' ')}${ranked.length > 3 ? ` +${ranked.length - 3} more` : ''}${stack}</div>`;
       }).join('');
       return `<h2>Groupings <span>${fmt(files.length)} files of this group are compared</span></h2>${rows}<div class="actions">${active ? '<button class="btn" data-act="cl-open">← Compare groupings</button>' : '<button class="btn" data-act="cl-open">Compare groupings on the graph</button>'}</div>`;
@@ -350,7 +430,18 @@
       const d = el.dataset;
       if (name === 'cl-open') { ctx.selectNone(); show(); return true; }
       if (name === 'cl-close') { close(); return true; }
+      if (name === 'cl-colour' && boxed()) { paneG = paneG.slice(); paneG[0] = d.g; boxesChanged(); return true; }
       if (name === 'cl-colour') { colourBy = d.g; if (!focus) { refresh(); drawPanel(); } else refresh(); return true; }
+      if (name === 'cl-box') { paneG = [d.g]; boxesChanged(); return true; }
+      if (name === 'cl-panes') {
+        const n = +d.n;
+        mode = 'boxes';
+        if (n === 1) paneG = [paneG.length > 1 ? paneG.find((id) => gr(id).kind === 'calculated') || paneG[0] : paneG[0]];
+        else if (paneG.length !== n) { const def = splitDefault(n); paneG = paneG.length > 1 ? [...new Set(paneG.slice(0, n).concat(def))].slice(0, n) : def; }
+        boxesChanged();
+        return true;
+      }
+      if (name === 'cl-pies') { mode = el.checked ? 'pies' : 'boxes'; boxesChanged(); return true; }
       if (name === 'cl-rows') { rowsBy = d.g; drawPanel(); return true; }
       if (name === 'cl-cols') { colsBy = d.g; drawPanel(); return true; }
       if (name === 'cl-pair') { rowsBy = d.a; colsBy = d.b; drawPanel(); const m = document.querySelector('.clmatrix'); if (m) m.scrollIntoView({ block: 'center' }); return true; }
@@ -359,7 +450,29 @@
       return false;
     }
 
-    return { show, close, toggle, on: () => active, paint, legendHTML, questionHTML, defaultPanel, summaryHTML, groupHTML, fileHTML, act };
+    // ------------------------------------------------------------ hooks app.js calls while the graph is regrouped
+    const boxHooks = {
+      boxed,
+      crumbsHTML,
+      place: () => { if (BX) BX.place(); },
+      fit: () => BX.fit(),
+      // Escape: back out of an opened box, then drop the lit files, then (app.js) close the view
+      escape: () => { if (BX.escape()) return true; if (focus) { focus = null; refresh(); drawPanel(); return true; } return false; },
+      threshold: (i) => BX.threshold(i),
+      filtersChanged: () => { if (boxed()) BX.filtersChanged(); },
+      /** A file picked in a panel or the search: open it in the first pane and light it up in the others. */
+      revealFile: (f) => {
+        active = true; focus = { files: new Set([f]), title: fBase[f], colour: HILITE }; focusPanel = null;
+        refresh();
+        if (!BX.revealFile(f)) ctx.toast('That file is hidden by the current filters');
+        ctx.showFilePanel(f);
+      },
+      showFeatureGroup: (gi) => { if (gi === UN) return; ctx.selectNone(); showFiles(`Feature group ${G[gi].name}`, Array.from(ctx.groupFiles(gi)), gr('features').colour(G[gi].id) === OTHER || colourNow() !== 'features' ? HILITE : gr('features').colour(G[gi].id)); },
+      boxesOf: (gid) => (BX ? BX.boxesOf(gid) : null),
+      panes: () => (BX ? BX.panes() : []),
+    };
+
+    return { show, close, toggle, on: () => active, paint, legendHTML, questionHTML, defaultPanel, summaryHTML, groupHTML, fileHTML, act, ...boxHooks };
   }
 
   window.DepgraphClusters = { create, STYLE, PALETTE };

@@ -412,6 +412,7 @@
   }
 
   function syncThreshold() {
+    if (CL && CL.boxed()) return;
     const box = $('threshold');
     box.hidden = S.view !== 'overview';
     if (S.view !== 'overview') return;
@@ -434,6 +435,7 @@
     $('wInfo').textContent = `${fmt(shown)} of ${fmt(total)} group dependencies shown. Selecting a group shows all of its dependencies.`;
   }
   $('w').addEventListener('input', (ev) => {
+    if (CL && CL.boxed()) { CL.threshold(+ev.target.value); return; }
     const w = AG.weightsAsc[+ev.target.value] || 1;
     S.minW = w;
     applyThreshold(w);
@@ -868,7 +870,9 @@
   const questionLine = () => (CL && CL.questionHTML()) || (L ? L.questionHTML() : '');
   function renderCrumbs() {
     const c = $('crumbs');
-    if (S.view === 'overview') {
+    const boxCrumbs = CL && CL.crumbsHTML();
+    if (boxCrumbs) c.innerHTML = boxCrumbs;
+    else if (S.view === 'overview') {
       const shown = G.filter((g) => AG.cnt[g.idx] > 0 && g.idx !== UN).length;
       c.innerHTML = `<div class="path"><b>Feature groups</b></div>${questionLine()}<div class="note">${shown} groups sized by lines of code; arrows point from the dependent group to its dependency. Click a group or arrow for details, double-click a group to open it.</div>`;
     } else {
@@ -881,6 +885,7 @@
     }
     const lg = $('legend');
     const lensLegend = (CL && CL.legendHTML()) || (L && L.legendHTML());
+    if (CL) CL.place();
     if (lensLegend) { lg.innerHTML = lensLegend; lg.classList.add('lens'); return; }
     lg.classList.remove('lens');
     const common = `<span class="li"><span class="ln-sw"></span>dependency</span><span class="li"><span class="ln-sw thick"></span>more file edges</span><span class="li"><span class="ln-sw cycle"></span>in a cycle</span>`;
@@ -890,14 +895,15 @@
   }
   $('crumbs').addEventListener('click', (ev) => { if (ev.target.closest('[data-act="overview"]')) goOverview(); });
   function goOverview() { renderOverview(); }
-  $('fit').addEventListener('click', () => fitView());
+  const fitAll = () => (CL && CL.boxed() ? CL.fit() : fitView());
+  $('fit').addEventListener('click', fitAll);
 
   // ------------------------------------------------------------------ panels
   const panel = $('panel');
   function setPanel(html) {
     panel.innerHTML = html; panel.scrollTop = 0;
     // clickable rows are divs: make them reachable and operable from the keyboard
-    panel.querySelectorAll('[data-act]:not(a):not(button):not(summary [data-act])').forEach((el) => { el.tabIndex = 0; el.setAttribute('role', 'button'); });
+    panel.querySelectorAll('[data-act]:not(a):not(button):not(input):not(summary [data-act])').forEach((el) => { el.tabIndex = 0; el.setAttribute('role', 'button'); });
   }
   panel.addEventListener('keydown', (ev) => {
     if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches('[data-act][role="button"]')) { ev.preventDefault(); ev.target.click(); }
@@ -1063,6 +1069,10 @@
     S.edgePanel = { info, tab: 'pairs', sort: 'count', limit: ROWS, rows: [] };
     drawEdgePanel();
   }
+  function showEdges(titleHTML, edges) {
+    S.edgePanel = { info: { title: titleHTML, edges, cycle: false, reverse: 0 }, tab: 'pairs', sort: 'count', limit: ROWS, rows: [] };
+    drawEdgePanel();
+  }
   function drawEdgePanel() {
     const P = S.edgePanel, { info } = P;
     S.redraw = drawEdgePanel;
@@ -1138,6 +1148,7 @@
 
   // ------------------------------------------------------------------ navigation
   function jumpToGroup(gi) {
+    if (CL && CL.boxed()) { CL.showFeatureGroup(gi); return; }
     if (S.view === 'group') {
       if (gi === GV.gi) { select(null); showGroupPanel(gi); return; }
       const n = cy.$id(G[gi].node);
@@ -1159,7 +1170,8 @@
     showEdgePanelFor('ge:' + a + ':' + b);
   }
   function jumpToFile(f) {
-    if (S.hideTests && fTest[f]) { S.hideTests = false; $('hideTests').checked = false; aggregate(); toast('Showing test files again to reach ' + fBase[f]); GV = null; }
+    if (S.hideTests && fTest[f]) { S.hideTests = false; $('hideTests').checked = false; aggregate(); toast('Showing test files again to reach ' + fBase[f]); GV = null; if (CL && CL.boxed()) { renderOverview(); CL.filtersChanged(); } }
+    if (CL && CL.boxed()) { CL.revealFile(f); return; }
     const gi = fGroup[f];
     if (S.view === 'group' && GV && GV.gi === gi) {
       const before = GV.units.length;
@@ -1187,6 +1199,7 @@
     if (L) L.structureChanged();
     aggregate();
     if (S.view === 'group' && GV) expandGroup(GV.gi); else renderOverview();
+    if (CL) CL.filtersChanged();
   }
 
   // ------------------------------------------------------------------ search
@@ -1235,10 +1248,11 @@
   document.addEventListener('keydown', (ev) => {
     if (ev.target === q || ev.target.tagName === 'SELECT') return;
     if (ev.key === '/') { ev.preventDefault(); q.focus(); q.select(); }
-    else if (ev.key === 'f' || ev.key === 'F') fitView();
+    else if (ev.key === 'f' || ev.key === 'F') fitAll();
     else if ((ev.key === 'c' || ev.key === 'C') && CL && !ev.metaKey && !ev.ctrlKey) CL.toggle();
     else if (ev.key === 'Escape') {
       if (L && L.escape()) return;
+      if (CL && CL.boxed()) { if (!CL.escape()) CL.close(); return; }
       if (CL && CL.on() && cy.$(':selected').empty()) { CL.close(); return; }
       if (cy.$(':selected').nonempty()) { select(null); showDefaultPanel(); }
       else if (S.view === 'group') goOverview();
@@ -1266,6 +1280,9 @@
     CL = window.DepgraphClusters.create({
       D, G, UN, esc, fmt, short, fBase, fDir, fCode, fGroup, S, setPanel, shortDir, cy, groupFiles, eachFile,
       get GV() { return GV; }, renderCrumbs, labels: scheduleLabels, showDefaultPanel, selectNone: () => select(null),
+      // for the regrouped panes (boxes.js)
+      fPath, eFrom, eTo, outEdges, inEdges, fileOK, edgeOK, filterKey: () => (S.hideTests ? 't' : '') + S.kinds.map((k) => (k ? 1 : 0)).join(''),
+      showEdges, showFilePanel, toast, syncThreshold,
     });
     $('clustersBtn').hidden = false;
     $('clustersBtn').addEventListener('click', () => CL.toggle());
