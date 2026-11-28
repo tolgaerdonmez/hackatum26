@@ -46,6 +46,8 @@ export function evalRun(a: Analysis, outDir: string, archRun: string | undefined
         recall: Object.fromEntries(Object.entries(results).map(([k, r]) => [k, { recall: r.recall, found: r.found, items: r.items, nonProblemHits: r.modules.reduce((s: number, m: any) => s + m.nonProblemHits.length, 0), findings: sets[k].length }])),
         referenceAdds: [...refSide].filter((id) => !arch.has(id)).sort(),
         archOnly: [...arch].filter((id) => !refSide.has(id)).sort(),
+        // Golden items the ranked list or the gaps hold only through the reference side: not among the arch-agent findings the compare agent was shown.
+        referenceAddsBeyondShown: [...refSide].filter((id) => !found('archAgentShown').has(id)).sort(),
         notesFoundButFilteredOut: [...found('notes')].filter((id) => !found('notesFiltered').has(id)).sort(),
     };
     return { summary, results };

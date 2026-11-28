@@ -196,7 +196,7 @@ if (joined) {
 if (arch.agent) {
     const c = arch.agent.counts;
     const extra = [c.commentOnly ? `${c.commentOnly} comment-only skipped` : '', c.ignored ? `${c.ignored} ignored` : '', c.unmatched ? `${c.unmatched} unmatched` : ''].filter(Boolean).join(', ');
-    console.log(`agent-findings: ${c.total} attached (${c.ruleCheck} rule-check, ${c.review} review${c.verdicts ? `, ${c.verdicts} of them verdicts on candidates` : ''}${c.discovered ? `, ${c.discovered} beyond the metrics` : ''}) across ${c.files} files${extra ? `; ${extra}` : ''}`);
+    console.log(`agent-findings: ${c.total} attached (${c.ruleCheck} rule-check, ${c.review} review${c.verdicts ? `, ${c.verdicts} of them verdicts on candidates` : ''}${c.discovered ? `, ${c.discovered} beyond the metrics` : ''}${c.reference ? `, ${c.reference} from the reference architecture only` : ''}) across ${c.files} files${extra ? `; ${extra}` : ''}`);
 }
 const rp = arch.repo;
 console.log(`architecture: propagation cost ${rp.propagationCost}, largest file cycle ${rp.largestCycle}, ${rp.mutualPairs} mutual group pairs (cut ${rp.cutImports} imports)`
