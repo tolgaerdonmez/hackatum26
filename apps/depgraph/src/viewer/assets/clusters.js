@@ -33,7 +33,7 @@
 
     const f2 = (x) => (x == null ? '-' : x.toFixed(2));
     const pct = (x) => Math.round(100 * x) + '%';
-    const range = (s) => (!s ? '-' : s.min === s.max ? f2(s.mean) : `${f2(s.mean)} <span class="rng">${f2(s.min)} to ${f2(s.max)}</span>`);
+    const range = (s) => (!s ? '-' : s.min === s.max ? f2(s.mean) : `${f2(s.mean)} <span class="rng" title="range over seeds">${f2(s.min)}–${f2(s.max)}</span>`);
     const groupName = (id) => esc(G[groupIdx(id)].name);
     const groupChip = (id, extra) => `<span class="chip" data-act="group" data-g="${groupIdx(id)}">${groupName(id)}${extra ? ' ' + extra : ''}</span>`;
     const clusterChip = (a, c, extra) => `<span class="chip cl" data-act="cl-cluster" data-a="${a}" data-c="${c}">#${c}${extra ? ' ' + extra : ''}</span>`;
@@ -58,11 +58,13 @@
       let body = '<div class="note">No algorithm produced a grouping.</div>';
       if (a) {
         const clusters = a.composition.slice(0, SHOWN).map((c) => `<div class="it" data-act="cl-cluster" data-a="${a.algorithm}" data-c="${c.cluster}">
-            <span class="n">#${c.cluster} <span class="chips inl">${c.groups.slice(0, 3).map(([g, n]) => `<span class="mini">${groupName(g)} ${fmt(n)}</span>`).join('')}${c.groups.length > 3 ? `<span class="mini more">+${c.groups.length - 3}</span>` : ''}</span></span>
-            <span class="c">${fmt(c.size)} files · ${pct(c.purity)} one group</span><span class="bar"><i style="width:${100 * c.purity}%"></i></span></div>`).join('');
+            <span class="n">#${c.cluster}</span><span class="c">${fmt(c.size)} files · ${pct(c.purity)} one group</span>
+            <span class="minis">${c.groups.slice(0, 4).map(([g, n]) => `<span class="mini">${groupName(g)} ${fmt(n)}</span>`).join('')}${c.groups.length > 4 ? `<span class="mini more">+${c.groups.length - 4} more</span>` : ''}</span>
+            <span class="bar"><i style="width:${100 * c.purity}%"></i></span></div>`).join('');
         const groups = a.groups.slice(0, SHOWN).map((g) => `<div class="it" data-act="group" data-g="${groupIdx(g.group)}">
-            <span class="n">${groupName(g.group)} <span class="chips inl">${g.clusters.slice(0, 4).map(([c, n]) => `<span class="mini">#${c} ${fmt(n)}</span>`).join('')}</span></span>
-            <span class="c">${fmt(g.size)} files · ${g.clusters.length} cluster${g.clusters.length === 1 ? '' : 's'} · ${pct(g.clusters[0][2])} in largest</span><span class="bar"><i style="width:${100 * g.clusters[0][2]}%"></i></span></div>`).join('');
+            <span class="n">${groupName(g.group)}</span><span class="c">${fmt(g.size)} files · ${g.clusters.length} cluster${g.clusters.length === 1 ? '' : 's'} · ${pct(g.clusters[0][2])} in largest</span>
+            <span class="minis">${g.clusters.slice(0, 5).map(([c, n]) => `<span class="mini">#${c} ${fmt(n)}</span>`).join('')}${g.clusters.length > 5 ? `<span class="mini more">+${g.clusters.length - 5} more</span>` : ''}</span>
+            <span class="bar"><i style="width:${100 * g.clusters[0][2]}%"></i></span></div>`).join('');
         body = `
           <h2>${NAMES[a.algorithm]} clusters <span>reference seed ${a.referenceSeed}, by size; bar = share of the largest group</span></h2>
           <div class="list">${clusters}${a.composition.length > SHOWN ? `<div class="more">+${fmt(a.composition.length - SHOWN)} smaller clusters</div>` : ''}</div>
