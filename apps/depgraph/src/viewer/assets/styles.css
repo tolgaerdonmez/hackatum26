@@ -768,7 +768,7 @@ table.t td .rng { display: block; color: var(--faint); font-size: 10.5px; white-
 table.cltab td .bycon { display: block; color: var(--muted); font-style: italic; font-size: 11px; cursor: help; }
 table.cltab td.m { color: var(--faint); }
 .note.bycon { margin-top: 4px; }
-.list .it .cname { color: var(--muted); font-weight: 400; margin-left: 4px; }
+.list .it .cname { grid-column: 1 / -1; color: var(--text); font-size: 12.5px; }
 /* ---------- generated code and non-feature buckets ---------- */
 .badge.gen { color: #b8c0c9; border-color: #5f6873; border-style: dashed; }
 .sw.gen { width: 9px; height: 9px; background: #202328; border-color: #8a929c; border-style: dashed; }
