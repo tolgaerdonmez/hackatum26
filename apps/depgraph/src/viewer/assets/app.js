@@ -934,6 +934,12 @@
 
   // ------------------------------------------------------------------ panels
   const panel = $('panel');
+  // findings and architecture sections of a file, group or folder panel; with the Churn colouring the architecture
+  // section (churn block first) leads, so a most-changed row lands on its evidence
+  function sections(t) {
+    const f = L ? L.findingsHTML(t) : '', a = AC ? AC.sectionHTML(t) : '';
+    return L && L.lens === 'arch' && AC && AC.metric === 'churn' ? a + f : f + a;
+  }
   function setPanel(html) {
     panel.innerHTML = html; panel.scrollTop = 0;
     // clickable rows are divs: make them reachable and operable from the keyboard
@@ -1053,7 +1059,7 @@
       <div class="note">Production code only, as in graph.json and architecture.json${m.tests && m.tests.files ? `; the group also has ${plural(m.tests.files, 'test file')} (${short(m.tests.loc)} LOC)` : ''}. Cohesion = internal / (internal + outgoing + incoming) file edges between production files. The lists below follow the active filters.</div>
       ${gi === UN ? `<h2>Buckets <span>files outside every feature group</span></h2>${bucketListHTML()}` : ''}
       ${CL && CL.on() ? CL.groupHTML(gi) : ''}
-      ${L ? L.findingsHTML({ group: gi }) : ''}${AC ? AC.sectionHTML({ group: gi }) : ''}
+      ${sections({ group: gi })}
       <h2>Languages</h2>${langsHTML(m.languages)}
       <h2>Depends on <span>file edges</span></h2>${depList(AG.out[gi], 'out', gi)}
       <h2>Depended on by <span>file edges</span></h2>${depList(AG.inc[gi], 'in', gi)}
@@ -1082,7 +1088,7 @@
         <div><div class="v">${short(u.loc)}</div><div class="k">lines of code</div></div>
         <div><div class="v">${fmt(GV.unitInternal[u.i] || 0)}</div><div class="k">edges inside</div></div>
       </div>
-      ${L ? L.findingsHTML({ files }) : ''}${AC ? AC.sectionHTML({ files }) : ''}
+      ${sections({ files })}
       <h2>Languages</h2>${langsHTML(langs)}
       <h2>Links to other groups <span>out / in</span></h2>
       <div class="list">${extRows.slice(0, 20).map((r) => `<div class="it" data-act="group" data-g="${r.o}"><span class="n">${esc(G[r.o].name)}</span><span class="c">${fmt(r.out)} → · ← ${fmt(r.inc)}</span></div>`).join('') || '<div class="note">None.</div>'}</div>
@@ -1108,7 +1114,7 @@
         <div><div class="v">${fmt(fBlank[f])}</div><div class="k">blank</div></div>
       </div>
       ${CL ? CL.fileHTML(f) : ''}
-      ${L ? L.findingsHTML({ file: f }) : ''}${AC ? AC.sectionHTML({ file: f }) : ''}
+      ${sections({ file: f })}
       <h2>Depends on <span>${fmt(outs.length)}</span></h2><div class="deps">${outHTML || '<div class="note">None.</div>'}${outs.length > LIM ? `<div class="more note">+${fmt(outs.length - LIM)} more</div>` : ''}</div>
       <h2>Used by <span>${fmt(ins.length)}</span></h2><div class="deps">${inHTML || '<div class="note">None.</div>'}${ins.length > LIM ? `<div class="more note">+${fmt(ins.length - LIM)} more</div>` : ''}</div>
       ${filterNote()}`);
@@ -1345,6 +1351,7 @@
     get GV() { return GV; }, shortDir, eachFile, unitTitle: (u) => unitLabel(u).split('\n')[0], fileTags,
     select, selectNone: () => select(null), refocus, centerOn, panIntoView, panelFor, setPanel, showDefaultPanel, showFilePanel, showGroupPanel,
     showEdgePanelFor, renderCrumbs, jumpToFile, jumpToGroup, selectGroupEdge, expandGroup, labels: scheduleLabels, touch: () => { if (L) L.touch(); },
+    filterKey: () => (S.hideTests ? 't' : '') + S.kinds.map((k) => (k ? 1 : 0)).join(''),
   };
   if (HAS_ARCH) { AC = window.DepgraphArch.create(lensCtx); lensCtx.arch = AC; }
   if (!Q && AC) L = window.DepgraphArch.standalone(lensCtx, AC);

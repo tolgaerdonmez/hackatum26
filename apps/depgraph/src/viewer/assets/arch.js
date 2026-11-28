@@ -31,16 +31,19 @@
   const METRICS = [
     { id: 'fix', name: 'Fix first', q: 'best Fix-first score of the items behind a node' },
     { id: 'hot', name: 'Hotspot', q: 'percentile of changes × percentile of complexity' },
+    { id: 'churn', name: 'Churn', q: 'churn score: changed lines (added + deleted) in the git history window; a moved file counts only its edited lines, the lines a new file is created with count at a reduced weight. Files and folders: score (folders sum their files); groups: score per 100 lines of code (a group under 2,000 lines is measured as 2,000). Generated code left out' },
     { id: 'viol', name: 'Rule violations', q: 'imports that break a repo-declared rule, counted at the importing file' },
     { id: 'dist', name: 'Distance D', q: 'groups: main-sequence distance |A + I − 1|; files: hub score min(fan-in, fan-out)' },
   ];
 
   function create(ctx) {
     const { D, cy, esc, fmt, short, plural, G, NG, fPath, fBase, fDir, fGroup, fTest, groupFiles, S } = ctx;
+    const fGen = ctx.fGen || [];
     const A = D.arch;
     const F = A.files;
+    const H = A.history;
     const NF = fPath.length;
-    const st = { metric: 'fix', fixLimit: 15, pairsAll: {}, groupsAll: false, open: null };
+    const st = { metric: 'fix', fixLimit: 15, churnLimit: 15, churnGroupsAll: false, pairsAll: {}, groupsAll: false, open: null };
     const r2 = (x) => (x == null ? '–' : (Math.round(x * 100) / 100).toFixed(2));
     const pct = (x) => Math.round(x * 100) + '%';
     const href = (f, line) => A.sourceBase ? A.sourceBase + fPath[f].split('/').map(encodeURIComponent).join('/') + (line ? '#L' + line : '')
@@ -50,7 +53,10 @@
     const gname = (g) => (g >= 0 && g < NG ? G[g].name : 'unassigned');
     const head = (kick, title, sub) => `<div class="lhead"><div class="kicker">${esc(kick)}</div><h1>${title}</h1>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`;
     const colHead = (val, aux, name) => `<div class="hhead" aria-hidden="true"><span class="nm">${name || ''}</span><span class="val">${val || ''}</span><span class="aux">${aux || ''}</span></div>`;
-    const seg = (name, value, options) => `<span class="mseg" role="group">${options.map(([v, l]) => `<button type="button" data-act="aset" data-k="${name}" data-v="${v}" class="${String(value) === String(v) ? 'on' : ''}" aria-pressed="${String(value) === String(v)}">${l}</button>`).join('')}</span>`;
+    // options: [value, label, reason it is unavailable (disables the button)]
+    const seg = (name, value, options) => `<span class="mseg" role="group">${options.map(([v, l, off]) => `<button type="button" data-act="aset" data-k="${name}" data-v="${v}" class="${String(value) === String(v) ? 'on' : ''}" aria-pressed="${String(value) === String(v)}"${off ? ` disabled title="${esc(off)}"` : ''}>${l}</button>`).join('')}</span>`;
+    const NO_HISTORY = 'No git history in this build (not a git checkout, or --history-months 0): churn and hotspots are off';
+    const metricSeg = () => seg('metric', st.metric, METRICS.map((m) => [m.id, m.name, (m.id === 'churn' || m.id === 'hot') && !H ? NO_HISTORY : null]));
 
     // ------------------------------------------------------------ indexes
     // best Fix-first score per file (as the item's file or one of its code locations) and per group
@@ -89,6 +95,41 @@
     const groupHot = new Float64Array(K), groupHub = new Float64Array(K);
     for (let f = 0; f < NF; f++) { const g = fGroup[f]; if (F.hotspot[f] > groupHot[g]) groupHot[g] = F.hotspot[f]; }
     A.groups.forEach((g, i) => (groupHub[i] = g.hub));
+    // churn: changed lines in the window per production code file (generated code left out), summed per group;
+    // the added / deleted split and the monthly series (A.history.buckets) exist only in newer viewer data
+    const CH = F.churn || [], REV = F.revisions || [];
+    // churn score (newer data): churn with the lines a file was created with in the window weighted by
+    // H.newFileWeight, so a new file does not outrank the files that keep changing; raw churn in older data
+    const CHS = F.churnScore || CH, NEW = F.created || [];
+    const WEIGHT = H && F.churnScore && H.newFileWeight != null ? H.newFileWeight : null;
+    const SPLIT = !!(H && F.added && F.deleted);
+    const NB = H && H.buckets ? H.buckets.length : 0;
+    const SER = NB && F.churnSeries ? F.churnSeries : null;
+    const churnOK = (f) => !!F.prod[f] && !fGen[f];
+    const groupChurn = new Float64Array(K), groupAdded = new Float64Array(K), groupDeleted = new Float64Array(K), groupChanged = new Float64Array(K);
+    const groupScore = new Float64Array(K), groupLoc = new Float64Array(K), groupRate = new Float64Array(K);
+    const groupSeries = SER ? Array.from({ length: K }, () => new Float64Array(NB)) : null;
+    const churnRank = [];
+    for (let f = 0; f < NF; f++) {
+      if (!churnOK(f)) continue;
+      const g = fGroup[f];
+      groupLoc[g] += ctx.fCode ? ctx.fCode[f] || 0 : 0;
+      if (!(CH[f] > 0)) continue;
+      churnRank.push(f);
+      groupChurn[g] += CH[f]; groupScore[g] += CHS[f] || 0; groupChanged[g]++;
+      if (SPLIT) { groupAdded[g] += F.added[f]; groupDeleted[g] += F.deleted[f]; }
+      const s = SER && SER[f];
+      if (s) for (let i = 0; i < NB; i++) groupSeries[g][i] += s[i] || 0;
+    }
+    // groups are compared by churn score per 100 lines of code: the plain sum mostly ranks them by size. A group
+    // under RATE_FLOOR lines is measured as RATE_FLOOR lines, so a tiny group does not lead by a handful of edits.
+    const RATE_FLOOR = 2000;
+    for (let g = 0; g < K; g++) groupRate[g] = groupLoc[g] > 0 ? Math.round((1000 * groupScore[g]) / Math.max(groupLoc[g], RATE_FLOOR)) / 10 : 0;
+    churnRank.sort((a, b) => CHS[b] - CHS[a] || CH[b] - CH[a] || REV[b] - REV[a] || a - b);
+    const churnGroups = [];
+    for (let g = 0; g < NG; g++) if (groupChurn[g] > 0) churnGroups.push(g);
+    churnGroups.sort((a, b) => groupRate[b] - groupRate[a] || groupScore[b] - groupScore[a] || a - b);
+    const rate = (x) => (x >= 100 ? fmt(Math.round(x)) : (Math.round(x * 10) / 10).toFixed(1));
 
     // ------------------------------------------------------------ colour steps (5 quantile steps over non-zero values)
     function steps(values) {
@@ -99,10 +140,12 @@
     const fileValue = (f) => {
       if (!F.prod[f]) return null;
       const m = st.metric;
+      if (m === 'churn') return fGen[f] ? null : CHS[f] || 0;
       return m === 'fix' ? fileFix[f] : m === 'hot' ? F.hotspot[f] : m === 'viol' ? F.violationsOut[f] : F.hub[f];
     };
     const groupValue = (g) => {
       const m = st.metric;
+      if (m === 'churn') return groupRate[g];
       if (g >= NG) return m === 'viol' ? groupViolOut[g] : null;
       return m === 'fix' ? groupFix[g] : m === 'hot' ? groupHot[g] : m === 'viol' ? groupViolOut[g] : (A.groups[g].distance || 0);
     };
@@ -116,9 +159,25 @@
       scale = { metric: st.metric, files: steps(fv), groups: steps(gv) };
       return scale;
     }
+    // Churn sums over folders, so inside a group its files and folders are stepped against each other, not against
+    // single files, which would put nearly every folder on the top step. The steps come from the group's units when it
+    // is first drawn (per filter setting) and stay while folders are opened, so a node keeps its colour.
+    const unitScales = new Map();
+    function unitSteps() {
+      const GV = ctx.GV;
+      if (st.metric !== 'churn' || S.view !== 'group' || !GV) return null;
+      const key = GV.gi + '|' + (ctx.filterKey ? ctx.filterKey() : '');
+      let sc = unitScales.get(key);
+      if (!sc) {
+        const vals = [];
+        for (const u of GV.units) { const v = unitValue(unitFiles(u)); if (v != null) vals.push(v); }
+        unitScales.set(key, (sc = steps(vals)));
+      }
+      return sc;
+    }
     function unitValue(files) {
       let v = 0, any = false;
-      for (const f of files) { const x = fileValue(f); if (x == null) continue; any = true; v = st.metric === 'viol' ? v + x : Math.max(v, x); }
+      for (const f of files) { const x = fileValue(f); if (x == null) continue; any = true; v = st.metric === 'viol' || st.metric === 'churn' ? v + x : Math.max(v, x); }
       return any ? v : null;
     }
     function unitFiles(u) {
@@ -139,7 +198,7 @@
         const u = ctx.GV.units[n.data('ui')];
         if (!u) return null;
         const v = unitValue(unitFiles(u));
-        return v == null ? 'quiet' : sc.files.step(v);
+        return v == null ? 'quiet' : (unitSteps() || sc.files).step(v);
       }
       return null;
     }
@@ -185,17 +244,91 @@
     }
 
     // ------------------------------------------------------------ legend
-    const fv = (x) => (st.metric === 'viol' || st.metric === 'dist' && S.view === 'group' ? fmt(x) : r2(x));
+    const fv = (x) => (st.metric === 'churn' ? (S.view !== 'group' ? rate(x) : short(x)) : st.metric === 'viol' || st.metric === 'dist' && S.view === 'group' ? fmt(x) : r2(x));
+    const windowText = () => (H ? `last ${H.months} months` : 'no history');
     function legendHTML() {
       const sc = scales(), groupScale = S.view !== 'group';
-      const s = groupScale ? sc.groups : sc.files;
+      const s = groupScale ? sc.groups : unitSteps() || sc.files;
       const m = METRICS.find((x) => x.id === st.metric);
       const ticks = [s.min].concat(s.cuts, [s.max]);
-      const unit = st.metric === 'dist' ? (groupScale ? 'distance D · groups' : 'hub score · files, folders') : m.name.toLowerCase() + (groupScale ? ' · groups' : ' · files, folders');
+      const unit = st.metric === 'dist' ? (groupScale ? 'distance D · groups' : 'hub score · files, folders')
+        : st.metric === 'churn' ? `churn score${groupScale ? ' per 100 lines of code' : ''} · ${windowText()}${groupScale ? ' · groups' : ' · files and folders of this group'}`
+          : m.name.toLowerCase() + (groupScale ? ' · groups' : ' · files, folders');
       const ramp = `<span class="ramp"><span class="rz"><i style="background:${RAMP[0]};border-color:${RAMP_LINE[0]}"></i><span>0</span></span><span class="rscale" style="width:${5 * 44}px"><span class="rsteps">${[1, 2, 3, 4, 5].map((k) => `<i style="background:${RAMP[k]};border-color:${RAMP_LINE[k]}" title="Step ${k} of 5"></i>`).join('')}</span><span class="ticks">${ticks.map((v, i) => `<span class="${i === 0 ? 'first' : i === ticks.length - 1 ? 'last' : ''}" style="left:${(100 * i) / 5}%">${fv(v)}</span>`).join('')}</span></span></span>`;
       const edges = (st.metric === 'fix' || st.metric === 'viol' ? `<span class="li"><span class="ln-sw" style="border-color:${VIOL};border-top-width:3px"></span>${st.metric === 'fix' ? 'Fix-first rule item' : 'breaks a repo rule'}</span>` : '')
-        + (st.metric === 'fix' || st.metric === 'dist' ? `<span class="li"><span class="ln-sw" style="border-color:${CUT};border-top-width:3px;border-top-style:dashed"></span>cheapest cut of a mutual dependency</span>` : '');
-      return `<span class="lg-t">${esc(unit)}</span>${ramp}<span class="li"><span class="sw" style="background:#1b1f25;border-color:#3a424c"></span>tests, non-code${S.view === 'group' ? ', other groups' : ''}</span>${edges}<span class="lg-t" style="opacity:.75">${esc(m.q)}</span>`;
+        + (st.metric === 'fix' || st.metric === 'dist' ? `<span class="li"><span class="ln-sw" style="border-color:${CUT};border-top-width:3px;border-top-style:dashed"></span>cheapest cut of a mutual dependency</span>` : '')
+        + (st.metric === 'churn' && H && H.truncated ? `<span class="li" style="color:${CUT}" title="The clone's history starts after the window: changed lines are undercounted">shallow history: undercounted</span>` : '');
+      return `<span class="lg-t">${esc(unit)}</span>${ramp}<span class="li"><span class="sw" style="background:#1b1f25;border-color:#3a424c"></span>tests, non-code${st.metric === 'churn' ? ', generated' : ''}${S.view === 'group' ? ', other groups' : ''}</span>${edges}<span class="lg-t" style="opacity:.75">${esc(m.q)}</span>`;
+    }
+
+    // ------------------------------------------------------------ churn (panels and sections)
+    const rampSw = (s) => (s > 0 ? `<span class="sw" style="background:${RAMP[s]};border-color:${RAMP_LINE[s]}"></span>` : `<span class="sw" style="background:#1b1f25;border-color:#3a424c"></span>`);
+    const plusMinus = (a, d) => `<span class="cadd">+${short(a)}</span> <span class="cdel">−${short(d)}</span>`;
+    const shallowNote = () => (H && H.truncated ? '<div class="na-box"><span class="sw na"></span><div><b>Shallow clone.</b> Its history starts after the window, so churn and coupling are undercounted.</div></div>' : '');
+    // sum of the series of the given files (production code, generated left out), or null without series
+    function seriesOf(files) {
+      if (!SER) return null;
+      const out = new Float64Array(NB);
+      for (const f of files) { const s = churnOK(f) && SER[f]; if (s) for (let i = 0; i < NB; i++) out[i] += s[i] || 0; }
+      return out;
+    }
+    // monthly changed lines as an inline SVG bar sparkline (one bar per bucket, oldest first)
+    function spark(s) {
+      if (!s || !NB) return '';
+      let max = 0, active = 0;
+      for (let i = 0; i < NB; i++) { max = Math.max(max, s[i] || 0); if (s[i] > 0) active++; }
+      if (!max) return '';
+      const W = 240, HT = 36, bw = W / NB;
+      const bars = Array.from({ length: NB }, (_, i) => {
+        const v = s[i] || 0, h = v ? Math.max(1.5, (v / max) * (HT - 2)) : 0;
+        const to = i + 1 < NB ? H.buckets[i + 1] : H.until;
+        return `<g data-m="${esc(H.buckets[i])} to ${esc(to)}: ${fmt(v)} changed lines"><title>${esc(H.buckets[i])} to ${esc(to)}: ${fmt(v)} changed lines</title><rect class="hit" x="${(i * bw).toFixed(2)}" y="0" width="${bw.toFixed(2)}" height="${HT}"></rect>${h ? `<rect class="bar" x="${(i * bw + 1).toFixed(2)}" y="${(HT - h).toFixed(2)}" width="${(bw - 2).toFixed(2)}" height="${h.toFixed(2)}"></rect>` : ''}</g>`;
+      }).join('');
+      return `<div class="spark"><svg viewBox="0 0 ${W} ${HT}" preserveAspectRatio="none" role="img" aria-label="Changed lines per month, ${fmt(active)} of ${fmt(NB)} months with changes"><line x1="0" x2="${W}" y1="${HT - 0.5}" y2="${HT - 0.5}"></line>${bars}</svg>
+        <div class="spark-k"><span>${esc(H.buckets[0])}</span><span class="spark-m">changed in <b>${fmt(active)}</b> of ${fmt(NB)} months · busiest ${short(max)} lines</span><span>${esc(H.until)}</span></div></div>`;
+    }
+    // hovering a bar shows its month and value in the caption (the native title is slow and easy to miss)
+    document.addEventListener('mouseover', (ev) => {
+      const g = ev.target.closest && ev.target.closest('.spark g[data-m]');
+      const cap = g && g.closest('.spark').querySelector('.spark-m');
+      if (!cap) return;
+      if (cap.dataset.rest == null) cap.dataset.rest = cap.innerHTML;
+      cap.textContent = g.dataset.m;
+      g.closest('svg').addEventListener('mouseleave', () => { cap.innerHTML = cap.dataset.rest; }, { once: true });
+    });
+    // stats and sparkline for one file, a group or a set of files
+    function churnBlock(lines, added, deleted, third, series, rank, bare) {
+      if (!H) return '';
+      const h3 = bare ? '' : `<h3 class="ah3">Churn <span>${windowText()}${H.truncated ? ' · undercounted: shallow history' : ''}</span></h3>`;
+      if (!lines) return `${h3}<div class="note">No changed lines in the window (${esc(H.since)} to ${esc(H.until)}).</div>`;
+      return `${h3}
+        <div class="stats">
+          <div><div class="v">${fmt(lines)}</div><div class="k">changed lines${rank || ''}</div></div>
+          <div><div class="v">${SPLIT ? plusMinus(added, deleted) : '–'}</div><div class="k">${SPLIT ? 'added / deleted' : 'added / deleted: not in this data'}</div></div>
+          <div><div class="v">${third[0]}</div><div class="k">${third[1]}</div></div>
+        </div>${spark(series)}`;
+    }
+    const scoreNote = () => (WEIGHT != null ? `<div class="note">Ranked by churn score: changed lines, with the lines a new file is created with counted at ${pct(WEIGHT)}. A moved file counts only its edited lines.</div>` : '');
+    function churnFileRows(files, max) {
+      const top = CHS[files[0]] || 1;
+      return `<div class="hlist">${colHead(WEIGHT != null ? 'score' : 'lines', 'changes', 'file')}${files.map((f) => `<div class="hrow" data-act="file" data-f="${f}"><span class="nm"><span class="fn">${esc(fBase[f])}</span><span class="fp">${NEW[f] > 0 ? '<span class="cnew" title="Created in the window: the lines it was created with count at ' + pct(WEIGHT) + '">new</span> · ' : ''}${SPLIT ? `+${short(F.added[f])} −${short(F.deleted[f])} · ` : ''}${esc(ctx.shortDir(fDir[f], SPLIT ? (NEW[f] > 0 ? 18 : 24) : max || 40))}</span></span><span class="val">${short(CHS[f])}</span><span class="aux">${fmt(REV[f])}</span><span class="sharebar warm"><i style="width:${(100 * CHS[f]) / top}%"></i></span></div>`).join('')}</div>`;
+    }
+    function churnHTML() {
+      if (!H) return `<h2>Where does the code change most?</h2><div class="note">${esc(NO_HISTORY)}.</div>`;
+      let lines = 0, added = 0, deleted = 0;
+      for (let g = 0; g < K; g++) { lines += groupChurn[g]; added += groupAdded[g]; deleted += groupDeleted[g]; }
+      const sc = scales().groups, top = groupRate[churnGroups[0]] || 1;
+      let series = null;
+      if (groupSeries) { series = new Float64Array(NB); for (const gs of groupSeries) for (let i = 0; i < NB; i++) series[i] += gs[i]; }
+      let h = `<h2>Where does the code change most? <span>${windowText()}</span></h2>${shallowNote()}`;
+      h += churnBlock(lines, added, deleted, [fmt(H.commits), `commits · ${fmt(churnRank.length)} of ${fmt(A.codeFiles)} production files changed`], series, '', true);
+      h += `<h3 class="ah3">Most-changed files <span>production code, generated left out</span></h3>${scoreNote()}`;
+      h += churnRank.length ? churnFileRows(churnRank.slice(0, st.churnLimit), 40) : '<div class="note">No production file changed in the window.</div>';
+      if (churnRank.length > 15) h += `<div class="listfoot"><span>${plural(churnRank.length, 'changed file')}</span><button type="button" class="linkbtn" data-act="aset" data-k="churnLimit" data-v="${st.churnLimit > 15 ? 15 : 50}">${st.churnLimit > 15 ? 'Show 15' : 'Show 50'}</button></div>`;
+      h += `<h3 class="ah3">Most-changed groups <span>churn score per 100 lines of code</span></h3><div class="note">Per 100 lines of production code, so large groups do not lead by size alone; a group under ${fmt(RATE_FLOOR)} lines is measured as ${fmt(RATE_FLOOR)}.</div><div class="hlist">${colHead('per 100', 'lines', 'feature group')}${churnGroups.slice(0, st.churnGroupsAll ? NG : 12).map((g) => `<div class="hrow" data-act="expand" data-g="${g}" title="Open ${esc(G[g].name)} and its most-changed files">${rampSw(sc.step(groupRate[g]))}<span class="nm"><span class="fn">${esc(G[g].name)}</span><span class="fp">${SPLIT ? `+${short(groupAdded[g])} −${short(groupDeleted[g])} · ` : ''}${fmt(groupChanged[g])} of ${fmt(A.groups[g].files)} files changed</span></span><span class="val">${rate(groupRate[g])}</span><span class="aux">${short(groupChurn[g])}</span><span class="sharebar warm"><i style="width:${(100 * groupRate[g]) / top}%"></i></span></div>`).join('') || '<div class="note">No group changed in the window.</div>'}</div>`;
+      if (churnGroups.length > 12) h += `<div class="listfoot"><span>${plural(churnGroups.length, 'changed group')}</span><button type="button" class="linkbtn" data-act="aset" data-k="churnGroupsAll" data-v="${st.churnGroupsAll ? 0 : 1}">${st.churnGroupsAll ? 'Show 12' : 'Show all'}</button></div>`;
+      if (groupChurn[NG] > 0) h += `<div class="note">Not a feature (files without a feature group, not ranked): ${fmt(groupChurn[NG])} changed lines in ${plural(groupChanged[NG], 'file')}.</div>`;
+      return h;
     }
 
     // ------------------------------------------------------------ panels
@@ -303,7 +436,9 @@
       if (S.view === 'group' && ctx.GV) { groupPanel(ctx.GV.gi); return true; }
       const H = A.history;
       let h = head('Architecture', 'Which architecture rules break, and what to fix first?', `${D.repo.commit ? '<code>' + esc(D.repo.commit.slice(0, 12)) + '</code> · ' : ''}${H ? esc(H.since) + ' to ' + esc(H.until) : 'no history'} · ${fmt(A.codeFiles)} production code files`);
-      h += `<div class="actions">${seg('metric', st.metric, METRICS.map((m) => [m.id, m.name]))}</div>`;
+      h += `<div class="actions">${metricSeg()}</div>`;
+      if (!H) h += '<div class="note">Churn is unavailable: no git history in this build (not a git checkout, or --history-months 0).</div>';
+      if (st.metric === 'churn') h += churnHTML();
       h += `<h2>Fix first <span>top root causes</span></h2>${howHTML()}`;
       h += fixList(A.fixFirst, st.fixLimit, (it) => A.fixFirst.indexOf(it));
       if (A.fixFirst.length > st.fixLimit) h += `<button class="btn showmore" data-act="aset" data-k="fixLimit" data-v="${st.fixLimit + 35}">Show more of ${fmt(A.fixFirst.length - st.fixLimit)}</button>`;
@@ -313,8 +448,12 @@
     }
     function groupPanel(gi) {
       let h = head('Architecture · group', esc(G[gi].name), '');
-      h += `<div class="actions"><button class="btn" data-act="overview">← All feature groups</button><button class="btn" data-act="lstruct" data-g="${gi}">Group details</button>${seg('metric', st.metric, METRICS.map((m) => [m.id, m.name]))}</div>`;
-      h += sectionHTML({ group: gi });
+      h += `<div class="actions"><button class="btn" data-act="overview">← All feature groups</button><button class="btn" data-act="lstruct" data-g="${gi}">Group details</button>${metricSeg()}</div>`;
+      if (st.metric === 'churn' && H) {
+        const top = churnRank.filter((f) => fGroup[f] === gi).slice(0, 12);
+        h += groupChurnHTML(gi) + `<h3 class="ah3">Most-changed files here <span>production code, generated left out</span></h3>${top.length ? churnFileRows(top, 40) : '<div class="note">No production file of this group changed in the window.</div>'}`;
+        h += groupSection(gi, true);
+      } else h += sectionHTML({ group: gi });
       const items = A.fixFirst.filter((it) => (it.file != null && fGroup[it.file] === gi) || (it.pair && it.pair.indexOf(gi) >= 0) || it.at.some((v) => fGroup[v.from] === gi));
       h += `<h2>Fix first in this group <span>${fmt(items.length)} of the top ${fmt(A.fixFirst.length)}</span></h2>${items.length ? fixList(items, 20, (it) => A.fixFirst.indexOf(it)) : '<div class="note">None of the top items is in this group.</div>'}`;
       const hot = hotRank.filter((f) => fGroup[f] === gi).slice(0, 10);
@@ -336,12 +475,13 @@
       A.rules.forEach((r) => r.pairs.forEach((p) => p.violations.forEach((v) => { if (v.from === f) outs.push({ r, p, v }); if (v.to === f) ins.push({ r, p, v }); })));
       const coupled = (coupledOf.get(f) || []).map((i) => A.coupling[i]);
       const fixI = A.fixFirst.findIndex((it) => it.file === f || it.at.some((v) => v.from === f));
-      let h = `<h2>Architecture <span>layer 1 and repo rules</span></h2>
+      // with the Churn colouring the churn block leads, so a click on a most-changed row lands on its evidence
+      let h = `${H && st.metric === 'churn' ? fileChurnHTML(f) : ''}<h2>Architecture <span>layer 1 and repo rules</span></h2>
         <div class="stats">
           <div><div class="v">${fmt(F.fanIn[f])}</div><div class="k">fan-in · files using it</div></div>
           <div><div class="v">${fmt(F.fanOut[f])}</div><div class="k">fan-out · files it uses</div></div>
           <div><div class="v">${fmt(F.hub[f])}</div><div class="k">hub score</div></div>
-          <div><div class="v">${A.history ? fmt(F.revisions[f]) : '–'}</div><div class="k">changes in ${A.history ? A.history.months + ' months' : 'the window'} · ${fmt(F.churn[f])} lines</div></div>
+          <div><div class="v">${A.history ? fmt(F.revisions[f]) : '–'}</div><div class="k">changes in ${A.history ? A.history.months + ' months' : 'the window'}</div></div>
           <div><div class="v">${A.history ? fmt(F.authors[f]) : '–'}</div><div class="k">authors · main ${pct(F.mainShare[f])}</div></div>
           <div><div class="v">${r2(F.hotspot[f])}</div><div class="k">hotspot${hotRank.indexOf(f) >= 0 ? ' · #' + fmt(hotRank.indexOf(f) + 1) : ''}</div></div>
           <div><div class="v">${fmt(F.complexity[f])}</div><div class="k">${A.complexitySource === 'lizard' ? 'sum of CCN · max ' + fmt(F.maxCcn[f]) + ' in ' + plural(F.functions[f], 'function') : 'lines of code (complexity proxy)'}</div></div>
@@ -359,19 +499,21 @@
       if (g) badges.push(`<span class="badge" style="border-color:${VIOL};color:${VIOL}">god class ${ln(f, g.line)} WMC ${g.wmc ?? '?'} · ATFD ${g.atfd ?? '?'} · TCC ${g.tcc ?? '?'}%</span>`);
       if (fixI >= 0) badges.push(`<span class="badge chip" data-act="afix" data-i="${fixI}">Fix first #${fixI + 1}</span>`);
       if (badges.length) h += `<div class="chips">${badges.join(' ')}</div>`;
+      if (H && st.metric !== 'churn') h += fileChurnHTML(f);
       if (outs.length) h += `<h3 class="ah3">Imports that break a repo rule <span>${fmt(outs.length)}</span></h3><div class="deps">${outs.slice(0, 40).map((x) => `<div class="dep">${ln(f, x.v.line)}<div>${fileLink(x.v.to, 40)}<div class="meta"><span class="kind" style="color:${VIOL}">${esc(x.r.id)}</span> ${esc(x.p.from)} → ${esc(x.p.to)}</div></div></div>`).join('')}</div>`;
       if (ins.length) h += `<h3 class="ah3">Rule-breaking imports into it <span>${fmt(ins.length)}</span></h3><div class="deps">${ins.slice(0, 20).map((x) => `<div class="dep">${ln(x.v.from, x.v.line)}<div>${fileLink(x.v.from, 40)}<div class="meta">${esc(x.p.from)} → ${esc(x.p.to)}</div></div></div>`).join('')}${ins.length > 20 ? `<div class="note">+${fmt(ins.length - 20)} more</div>` : ''}</div>`;
       if (coupled.length) h += `<h3 class="ah3">Changes together with <span>no import between them</span></h3><div class="hlist">${colHead('shared', 'coupling')}${coupled.slice(0, 8).map((c) => { const o = c.a === f ? c.b : c.a; return `<div class="hrow" data-act="file" data-f="${o}"><span class="nm"><span class="fn">${esc(fBase[o])}</span><span class="fp">${esc(gname(fGroup[o]))}</span></span><span class="val">${fmt(c.shared)}</span><span class="aux">${pct(c.degree)}</span></div>`; }).join('')}</div>`;
       return h;
     }
-    function groupSection(gi) {
-      if (gi >= NG) return `<h2>Architecture</h2><div class="note">Unassigned files are not a group: no group metrics. ${fmt(groupViolOut[gi])} rule-breaking imports start here.</div>`;
+    function groupSection(gi, noChurn) {
+      if (gi >= NG) return `<h2>Architecture</h2><div class="note">Unassigned files are not a group: no group metrics. ${fmt(groupViolOut[gi])} rule-breaking imports start here.</div>${noChurn ? '' : groupChurnHTML(gi)}`;
       const g = A.groups[gi];
       const mutual = A.mutual.filter((m) => m.a === gi || m.b === gi);
       const outPairs = [];
       for (let b = 0; b < K; b++) { const x = gpViol.get(gi * K + b); if (x) outPairs.push({ b, n: x.length }); }
       outPairs.sort((x, y) => y.n - x.n || x.b - y.b);
-      return `<h2>Architecture <span>layer 1 and repo rules</span></h2>
+      const lead = !noChurn && st.metric === 'churn';
+      return `${lead ? groupChurnHTML(gi) : ''}<h2>Architecture <span>layer 1 and repo rules</span></h2>
         <div class="stats">
           <div><div class="v">${fmt(g.ca)}</div><div class="k">Ca · files outside using it</div></div>
           <div><div class="v">${fmt(g.ce)}</div><div class="k">Ce · files outside it uses</div></div>
@@ -381,15 +523,32 @@
           <div><div class="v" style="color:${groupViolOut[gi] ? VIOL : 'inherit'}">${fmt(groupViolOut[gi])}</div><div class="k">rule-breaking imports out · ${fmt(groupViolIn[gi])} in</div></div>
         </div>
         ${outPairs.length ? `<h3 class="ah3">Rule-breaking imports to <span>imports</span></h3><div class="list">${outPairs.slice(0, 8).map((x) => `<div class="it" data-act="gedge" data-a="${gi}" data-b="${x.b}"><span class="n">${esc(gname(x.b))}</span><span class="c">${fmt(x.n)}</span></div>`).join('')}</div>` : ''}
-        ${mutual.length ? `<h3 class="ah3">Mutual dependencies <span>cut · other way</span></h3><div class="list">${mutual.slice(0, 8).map((m) => { const o = m.a === gi ? m.b : m.a; return `<div class="it" data-act="gedge" data-a="${m.cutFrom}" data-b="${m.cutTo}"><span class="n">${esc(gname(o))} <span class="badge cycle">cut ${esc(gname(m.cutFrom))} → ${esc(gname(m.cutTo))}</span></span><span class="c">${fmt(m.cut.length)} · ${fmt(m.cutFrom === m.a ? m.ba : m.ab)}</span></div>`; }).join('')}</div>` : ''}`;
+        ${mutual.length ? `<h3 class="ah3">Mutual dependencies <span>cut · other way</span></h3><div class="list">${mutual.slice(0, 8).map((m) => { const o = m.a === gi ? m.b : m.a; return `<div class="it" data-act="gedge" data-a="${m.cutFrom}" data-b="${m.cutTo}"><span class="n">${esc(gname(o))} <span class="badge cycle">cut ${esc(gname(m.cutFrom))} → ${esc(gname(m.cutTo))}</span></span><span class="c">${fmt(m.cut.length)} · ${fmt(m.cutFrom === m.a ? m.ba : m.ab)}</span></div>`; }).join('')}</div>` : ''}
+        ${noChurn || lead ? '' : groupChurnHTML(gi)}`;
+    }
+    function fileChurnHTML(f) {
+      const ri = churnRank.indexOf(f);
+      const commits = A.sourceBase && A.sourceBase.includes('/blob/') ? `changes · <a href="${esc(A.sourceBase.replace('/blob/', '/commits/') + fPath[f].split('/').map(encodeURIComponent).join('/'))}" target="_blank" rel="noopener">commits touching it</a>` : 'changes (commits touching it)';
+      let h = churnBlock(CH[f] || 0, SPLIT ? F.added[f] : 0, SPLIT ? F.deleted[f] : 0, [fmt(REV[f] || 0), commits], SER ? SER[f] : null, ri >= 0 ? ` · #${fmt(ri + 1)} of ${fmt(churnRank.length)} changed files` : '');
+      if (WEIGHT != null && NEW[f] > 0) h += `<div class="note"><span class="cnew">New file:</span> created in the window with ${fmt(NEW[f])} lines, which count at ${pct(WEIGHT)}. Churn score <b>${fmt(CHS[f])}</b> instead of ${fmt(CH[f])}.</div>`;
+      if (fGen[f] && CH[f]) h += '<div class="note">Generated code: left out of the Churn colouring and rankings.</div>';
+      return h;
+    }
+    function groupChurnHTML(gi) {
+      const ri = churnGroups.indexOf(gi);
+      return churnBlock(groupChurn[gi], groupAdded[gi], groupDeleted[gi], [fmt(groupChanged[gi]), `of ${fmt(gi < NG ? A.groups[gi].files : groupChanged[gi])} production code files changed`], groupSeries ? groupSeries[gi] : null, (groupLoc[gi] > 0 ? ` · score ${rate(groupRate[gi])} per 100 lines of code` : '') + (ri >= 0 ? ` · #${fmt(ri + 1)} of ${fmt(churnGroups.length)} groups` : ''));
     }
     function filesSection(files) {
-      let viol = 0, hot = 0, best = -1, cyc = 0;
-      for (const f of files) { viol += F.violationsOut[f]; if (F.hotspot[f] > hot) { hot = F.hotspot[f]; best = f; } if (F.cycle[f] > 1) cyc++; }
+      let viol = 0, hot = 0, best = -1, cyc = 0, lines = 0, added = 0, deleted = 0, changed = 0, prod = 0;
+      for (const f of files) {
+        viol += F.violationsOut[f]; if (F.hotspot[f] > hot) { hot = F.hotspot[f]; best = f; } if (F.cycle[f] > 1) cyc++;
+        if (churnOK(f)) { prod++; if (CH[f] > 0) { changed++; lines += CH[f]; if (SPLIT) { added += F.added[f]; deleted += F.deleted[f]; } } }
+      }
       return `<h2>Architecture</h2><div class="stats">
         <div><div class="v" style="color:${viol ? VIOL : 'inherit'}">${fmt(viol)}</div><div class="k">rule-breaking imports</div></div>
         <div><div class="v">${r2(hot)}</div><div class="k">top hotspot${best >= 0 ? ' · ' + esc(fBase[best]) : ''}</div></div>
-        <div><div class="v">${fmt(cyc)}</div><div class="k">files in import cycles</div></div></div>`;
+        <div><div class="v">${fmt(cyc)}</div><div class="k">files in import cycles</div></div></div>
+        ${prod ? churnBlock(lines, added, deleted, [fmt(changed), `of ${fmt(prod)} production files changed`], seriesOf(files), '') : ''}`;
     }
 
     // ------------------------------------------------------------ selection, tooltips, actions
@@ -426,6 +585,7 @@
       }
       if (t.hasClass('grp')) {
         const gi = t.data('gi');
+        if (st.metric === 'churn' && H) return (groupLoc[gi] > 0 ? `score <b>${rate(groupRate[gi])}</b> per 100 lines of code · ` : '') + churnTip(groupChurn[gi], gi < NG ? `${fmt(groupChanged[gi])} of ${fmt(A.groups[gi].files)} code files changed` : plural(groupChanged[gi], 'file') + ' changed', groupAdded[gi], groupDeleted[gi]);
         if (gi >= NG) return '';
         const g = A.groups[gi];
         return `D <b>${r2(g.distance)}</b> · I ${r2(g.instability)} · A ${r2(g.abstractness)}${groupViolOut[gi] ? ` · <span style="color:${VIOL}">${fmt(groupViolOut[gi])} rule-breaking imports</span>` : ''}`;
@@ -436,14 +596,23 @@
         if (u.kind === 'file') {
           const f = u.f;
           if (!F.prod[f]) return '<span class="m">not production code</span>';
+          if (st.metric === 'churn') return fGen[f] ? '<span class="m">generated code: left out of churn</span>' : churnTip(CH[f] || 0, plural(REV[f] || 0, 'change') + (WEIGHT != null && NEW[f] > 0 ? ` · new file, score ${fmt(CHS[f])}` : ''), SPLIT ? F.added[f] : 0, SPLIT ? F.deleted[f] : 0);
           return `hotspot <b>${r2(F.hotspot[f])}</b> · ${fmt(F.revisions[f])} changes · fan-in ${fmt(F.fanIn[f])}${F.violationsOut[f] ? ` · <span style="color:${VIOL}">${fmt(F.violationsOut[f])} rule-breaking imports</span>` : ''}`;
         }
         const files = unitFiles(u);
+        if (st.metric === 'churn') {
+          let c = 0, n = 0, a = 0, d = 0;
+          for (const f of files) if (churnOK(f) && CH[f] > 0) { c += CH[f]; n++; if (SPLIT) { a += F.added[f]; d += F.deleted[f]; } }
+          return churnTip(c, plural(n, 'file') + ' changed', a, d);
+        }
         let v = 0;
         for (const f of files) v += F.violationsOut[f];
         return v ? `<span style="color:${VIOL}">${plural(v, 'rule-breaking import')}</span>` : '';
       }
       return '';
+    }
+    function churnTip(lines, rest, a, d) {
+      return `<b>${fmt(lines)}</b> changed lines${SPLIT && lines ? ` (${plusMinus(a, d)})` : ''} · ${rest} · ${windowText()}${H && H.truncated ? ' · <span style="color:' + CUT + '">undercounted</span>' : ''}`;
     }
     function goFix(i) {
       const it = A.fixFirst[i];
@@ -464,8 +633,10 @@
       if (name === 'afix') { goFix(+el.dataset.i); return true; }
       if (name === 'aset') {
         const k = el.dataset.k, v = el.dataset.v;
-        if (k === 'metric') { st.metric = v; scale = null; paint(); ctx.renderCrumbs(); }
+        if (k === 'metric') { if (v === 'churn' && !H) return true; st.metric = v; scale = null; paint(); ctx.renderCrumbs(); }
         else if (k === 'fixLimit') st.fixLimit = +v;
+        else if (k === 'churnLimit') st.churnLimit = +v;
+        else if (k === 'churnGroupsAll') st.churnGroupsAll = v === '1';
         else if (k === 'groupsAll') st.groupsAll = v === 'true';
         else if (k === 'pairsAll') st.pairsAll[v] = !st.pairsAll[v];
         const y = ctx.panel.scrollTop;
@@ -482,7 +653,7 @@
     return {
       paint, clear, legendHTML, defaultPanel, onSelect, customFocus, tooltipHTML, act, sectionHTML,
       get metric() { return st.metric; },
-      setMetric(m) { if (METRICS.some((x) => x.id === m)) { st.metric = m; scale = null; } },
+      setMetric(m) { if (METRICS.some((x) => x.id === m) && (m !== 'churn' || H)) { st.metric = m; scale = null; } },
       question: 'Which architecture rules break, and what to fix first?',
     };
   }

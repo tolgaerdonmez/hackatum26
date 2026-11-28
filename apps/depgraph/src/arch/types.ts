@@ -143,6 +143,8 @@ export interface HistoryMeta {
     /** Window, ISO dates, anchored at the HEAD commit (not the wall clock). */
     since: string;
     until: string;
+    /** Start dates (UTC) of the window's monthly buckets, oldest first: bucket 0 starts at `since`, the last ends at `until`. */
+    buckets: string[];
     commits: number;
     authors: number;
     /** True when the clone is shallow and its history starts after `since`. */
@@ -151,6 +153,8 @@ export interface HistoryMeta {
     maxCommitFiles: number;
     minShared: number;
     minDegree: number;
+    /** Weight of a file's creation lines in `files.churnScore` (0..1). */
+    newFileWeight: number;
 }
 
 export interface GodClass {
@@ -198,7 +202,15 @@ export interface ArchResult {
         /** Size of the file's import cycle (1 = none). */
         cycle: number[];
         revisions: number[];
+        /** Changed lines in the window: added + deleted. */
         churn: number[];
+        /** Lines the file was created with in the window (0 when older), and churn with those lines down-weighted. */
+        created: number[];
+        churnScore: number[];
+        added: number[];
+        deleted: number[];
+        /** Changed lines per bucket of `history.buckets` (sums to churn), null for files without changed lines in the window. */
+        churnSeries: (number[] | null)[];
         authors: number[];
         /** Revisions by the main author / revisions; 0 without revisions. */
         mainShare: number[];
