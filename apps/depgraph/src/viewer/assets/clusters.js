@@ -138,6 +138,7 @@
     let focus = null; // { files: Set<number>, title, colour } highlighted on the graph, or null
     let table = null; // the cross table on screen
     let focusPanel = null; // redraws the panel of the highlighted files
+    let methodOpen = false; // "Method and agreement" stays open across redraws once opened
 
     const f2 = (x) => (x == null ? '-' : x.toFixed(2));
     const pct = (x) => Math.round(100 * x) + '%';
@@ -228,9 +229,10 @@
       const rest = g.ranked.length - Math.min(PALETTE.length, g.ranked.length);
       const focusNote = focus ? `<span class="li">${sw(focus.colour)}${esc(focus.title)}</span><span class="li">${sw(MUTED)}the rest</span>` : '';
       const by = paneG.map((id) => gr(id));
+      // one line: what a box is and what its pie shows; the cluster naming rule is in the panel's "Method and agreement"
       const note = boxed()
-        ? `Boxes are ${by.length > 1 ? 'each pane\'s groups' : esc(lc(by[0]))}, sized by files; ${by.some((x) => x.kind === 'calculated') ? `a cluster is named by its largest feature groups joined with "+" (each at least ${pct(NAME_SHARE)} of its files), or "mixed" when none holds ${pct(MIXED_BELOW)}, prefixed with the side (client, server, ...) that holds ${pct(SIDE_SHARE)} of it; clusters under ${window.DepgraphBoxes.SMALL} files share one box; ` : ''}each box and file is a pie of the ${esc(lc(g))} of its files.${by.length > 1 ? ' Hover or click a box or file to light up the same files in every pane.' : ''} Press C to return to the lens colours.`
-        : `Each node is a pie of the ${esc(lc(g))} its files belong to. Close the panel or press C to return to the lens colours.`;
+        ? `Boxes: ${by.length > 1 ? 'each pane\'s groups' : esc(lc(by[0]))}, sized by files; pies: their ${esc(lc(g))}. C returns to the lens view.`
+        : `Pies: the ${esc(lc(g))} of each node's files. C returns to the lens view.`;
       return `<span class="li"><b>${esc(g.name)}</b> (files)</span>${focus ? focusNote : named + (rest ? `<span class="li">${sw(OTHER)}${rest} smaller</span>` : '')}
         <span class="li"><span class="clsw none"></span>not in the comparison${g.kind === 'calculated' ? ' (no dependencies)' : ''}</span>
         <span class="li note">${note}</span>`;
@@ -252,18 +254,20 @@
 
     // ------------------------------------------------------------ panels
     const WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five'];
+    // the naming rule of the calculated clusters (was the legend caption)
+    const NAMING = `A calculated cluster is named by its largest feature groups joined with "+" (each at least ${pct(NAME_SHARE)} of its files), or "mixed" when none holds ${pct(MIXED_BELOW)}, prefixed with the side (client, server, ...) that holds ${pct(SIDE_SHARE)} of it${window.DepgraphBoxes ? `; clusters under ${window.DepgraphBoxes.SMALL} files share one box` : ''}.`;
     const EXPLAINER = `<b>${WORDS[GR.length] || GR.length} groupings</b> of the same files: `
       + [
         okAlgs.length ? `<b>${okAlgs.map((a) => (a.algorithm === 'louvain' ? 'Louvain' : 'Leiden')).join('</b> and <b>')} clusters</b> come only from the dependencies (no folder names)` : '',
         D.modules ? '<b>developer modules</b> are the split the developers declared' : '',
         '<b>feature groups</b> are depgraph\'s split by feature across server and client',
       ].filter(Boolean).join('; ') + '. '
-      + 'Pick one to regroup the graph, or show several side by side. The tables say how much each pair agrees; the matrix shows where one grouping\'s files land in another.'
+      + 'The tables say how much each pair agrees; the matrix shows where one grouping\'s files land in another. ' + esc(NAMING)
       + (D.modules ? '' : ' No developer modules are declared for this repository (add modules/&lt;repo&gt;.yml).');
 
     const pairName = (id) => (summary.get(id) ? summary.get(id).name : id);
     function pairsTable() {
-      const rows = C.pairs.map((p) => {
+      const rows = C.pairs.filter((p) => !p.byConstruction).map((p) => {
         // two groupings that agree by construction (for example both cut at the same folder level) are not evidence
         const bc = p.byConstruction ? `<span class="bycon" title="${esc(p.byConstruction)} (NMI ${f2(p.nmi)}, ARI ${f2(p.ari)})">same by construction</span>` : '';
         const nums = p.byConstruction ? '<td class="m">–</td><td class="m">–</td>' : `<td>${f2(p.nmi)}</td><td>${f2(p.ari)}</td>`;
@@ -271,7 +275,7 @@
       }).join('');
       const bc = C.pairs.filter((p) => p.byConstruction);
       return `<table class="t cltab"><thead><tr><th>Pair</th><th>NMI</th><th>ARI</th><th>Files</th></tr></thead><tbody>${rows}</tbody></table>`
-        + bc.map((p) => `<div class="note bycon">${esc(pairName(p.a))} and ${esc(pairName(p.b))} are the same by construction: ${esc(p.byConstruction)}. Their agreement says nothing about either.</div>`).join('');
+        + bc.map((p) => `<div class="note bycon">${esc(pairName(p.a))} and ${esc(pairName(p.b))} are not compared: they are the same by construction (${esc(p.byConstruction)}).</div>`).join('');
     }
     /** Seed-to-seed stability: mean and minimum pairwise ARI, and the cluster count over seeds. */
     function seedsText(a) {
@@ -327,12 +331,17 @@
       const g = gr(paneG[0]), c = gr(boxColour());
       return `Boxes are ${esc(lc(g))}; double-click one to see its files coloured by ${esc(c.one.replace(/^(Developer|Feature)/, (m) => m.toLowerCase()))}.`;
     }
-    function controlsHTML() {
-      if (!BX) return seg('cl-colour', colourBy, 'Colour the graph by');
-      const panesSeg = `<div class="clpick"><span>View</span><div class="seg clseg">${[1, 2, 3, 4].filter((n) => n <= Math.min(BX.MAX_PANES, GR.length)).map((n) => `<button type="button" data-act="cl-panes" data-n="${n}" class="${boxed() && paneG.length === n ? 'on' : ''}">${n === 1 ? 'One graph' : n + ' side by side'}</button>`).join('')}</div></div>`;
+    /** The grouping picker, on the panel's first screen. */
+    function pickerHTML() {
+      if (!BX || mode === 'pies') return seg('cl-colour', colourBy, 'Colour the graph by');
+      return paneG.length === 1 ? seg('cl-box', paneG[0], 'Group the graph by') : '<div class="note">Each pane has its own grouping picker above it.</div>';
+    }
+    /** The view modes (one graph, side by side, pies), inside "Method and agreement". */
+    function modesHTML() {
+      if (!BX) return '';
+      const panesSeg = `<div class="clpick"><span>View</span><div class="seg clseg">${[1, 2, 3, 4].filter((n) => n <= Math.min(BX.MAX_PANES, GR.length)).map((n) => `<button type="button" data-act="cl-panes" data-n="${n}" class="${boxed() && paneG.length === n ? 'on' : ''}">${n === 1 ? 'One graph' : n + ' panes'}</button>`).join('')}</div></div>`;
       const pies = `<label class="switch clswitch" title="Keep the feature-group boxes and colour each as a pie of the chosen grouping (the earlier view)"><input type="checkbox" data-act="cl-pies"${mode === 'pies' ? ' checked' : ''}><span class="track"></span>Pies on feature groups instead</label>`;
-      if (mode === 'pies') return `${pies}${seg('cl-colour', colourBy, 'Colour the graph by')}`;
-      return `${paneG.length === 1 ? seg('cl-box', paneG[0], 'Group the graph by') : '<div class="note">Each pane has its own grouping picker above it.</div>'}${panesSeg}${pies}`;
+      return panesSeg + pies;
     }
 
     function drawPanel() {
@@ -343,11 +352,12 @@
         ? `<tr><td class="l">${a.algorithm === 'louvain' ? 'Louvain' : 'Leiden'}</td><td>${seedsText(a).clusters}</td><td>${range(a.vsGroups.nmi)}</td><td>${seedsText(a).ari}</td></tr>`
         : `<tr><td class="l">${a.algorithm}</td><td colspan="3" class="l">${esc(a.status)}: ${esc(a.reason)}</td></tr>`)).join('');
       setPanel(`
-        <div class="head"><div><h1>Compare groupings</h1><div class="sub">${GR.length} groupings of the same ${fmt(C.graph.nodes)} files</div></div></div>
+        <div class="head clhead"><div><h1>Compare groupings</h1><div class="sub">${GR.length} groupings of the same ${fmt(C.graph.nodes)} files</div></div><button class="btn" data-act="cl-close" title="Back to the lens view (C or Escape)">Close</button></div>
         <div class="clhint">${hintHTML()}</div>
-        <div class="actions"><button class="btn" data-act="cl-close" title="Back to the lens colours (C or Escape)">Close</button></div>
+        ${pickerHTML()}
+        <details class="clmethod"${methodOpen ? ' open' : ''}><summary>Method and agreement</summary>
         <p class="clexplain">${EXPLAINER}</p>
-        ${controlsHTML()}
+        ${modesHTML()}
         <h2>How much the groupings agree <span>click a pair to map it below</span></h2>
         ${pairsTable()}
         <div class="note">NMI and ARI: 1 = the same grouping, about 0 = unrelated; computed over the files in both groupings.</div>
@@ -358,10 +368,13 @@
         ${seg('cl-rows', rowsBy, 'Rows')}
         ${seg('cl-cols', colsBy, 'Columns')}
         ${matrixHTML()}
-        ${calc ? `<h2>${calc.algorithm === 'louvain' ? 'Louvain' : 'Leiden'} clusters <span>largest first; click one to highlight it</span></h2><div class="list">${clusterList(calc)}</div>` : ''}
         <h2>Seeds <span>the calculated clusters change between seeds</span></h2>
         <table class="t"><thead><tr><th>Algorithm</th><th>Clusters</th><th>NMI vs feature groups</th><th>Seed-to-seed ARI</th></tr></thead><tbody>${algRows}</tbody></table>
-        <div class="note">The reference run (highest modularity of ${C.scope.seeds.length} seeds) is drawn; Clusters is its count, then the range over the seeds. Seed-to-seed ARI is the mean over every pair of seeds, then the lowest pair; 1 = the clusters do not change between seeds.</div>`);
+        <div class="note">The reference run (highest modularity of ${C.scope.seeds.length} seeds) is drawn; Clusters is its count, then the range over the seeds. Seed-to-seed ARI is the mean over every pair of seeds, then the lowest pair; 1 = the clusters do not change between seeds.</div>
+        </details>
+        ${calc ? `<h2>${calc.algorithm === 'louvain' ? 'Louvain' : 'Leiden'} clusters <span>largest first; click one to highlight it</span></h2><div class="list">${clusterList(calc)}</div>` : ''}`);
+      const det = document.querySelector('details.clmethod');
+      if (det) det.addEventListener('toggle', () => { methodOpen = det.open; });
     }
 
     /** Panel for a set of highlighted files: where they sit in every grouping, and the largest files. */
@@ -417,6 +430,8 @@
     }
 
     function show() {
+      // every time the view opens it starts on one regrouped graph
+      if (!active && BX) { mode = 'boxes'; paneG = [GR[0].id]; }
       active = true; focus = null;
       if (boxed()) { BX.setColour(boxColour()); BX.show(paneG); }
       refresh();
@@ -438,11 +453,13 @@
     }
 
     function summaryHTML() {
-      const p = C.pairs.slice(0, 3).map((x) => `${pairName(x.a)} ↔ ${pairName(x.b)}: ${x.byConstruction ? 'same by construction' : 'NMI ' + f2(x.nmi)}`);
-      const seeds = okAlgs.map((a) => `${a.algorithm === 'louvain' ? 'Louvain' : 'Leiden'}: ${seedsText(a).plain}`);
-      return `<h2>Groupings <span>calculated, declared and feature groups</span></h2>
-        <div class="note">${esc(p.join(' · '))}</div>${seeds.length ? `<div class="note">${esc(seeds.join(' · '))}</div>` : ''}
-        <div class="actions"><button class="btn" data-act="cl-open">Compare groupings on the graph</button></div>`;
+      // plain words for the default views; the numbers (NMI, ARI, seeds) stay inside Compare groupings
+      const vs = C.pairs.filter((p) => !p.byConstruction && [p.a, p.b].some((id) => gr(id) && gr(id).kind === 'calculated') && [p.a, p.b].some((id) => gr(id) && gr(id).kind !== 'calculated'));
+      const best = vs.length ? Math.max(...vs.map((p) => p.nmi)) : null;
+      const how = best == null ? '' : best >= 0.7 ? 'mostly agree' : best >= 0.5 ? 'partly agree' : 'agree only weakly';
+      return `<h2>Groupings</h2>
+        <div class="note">${how ? `Clusters calculated from the dependencies alone ${how} with the modules.` : 'Clusters calculated from the dependencies alone, compared with the modules.'}</div>
+        <div class="actions"><button class="btn" data-act="cl-open">Compare groupings</button></div>`;
     }
 
     function groupHTML(gi) {
@@ -456,12 +473,13 @@
         const stack = g.id === colourNow() ? `<span class="stack wide">${ranked.map((x) => `<i style="width:${(100 * x.files) / n}%;background:${g.colour(x.label)}" title="${esc(g.show(x.label))}: ${pct(x.files / n)}"></i>`).join('')}</span>` : '';
         return `<div class="clrow"><b>${esc(g.name)}</b>: ${ranked.length === 1 ? 'all in' : `${ranked.length} groups;`} ${ranked.slice(0, 3).map((x) => labelChip(g, x.label, pct(x.files / n))).join(' ')}${ranked.length > 3 ? ` +${ranked.length - 3} more` : ''}${stack}</div>`;
       }).join('');
-      return `<h2>Groupings <span>${fmt(files.length)} files of this group are compared</span></h2>${rows}<div class="actions">${active ? '<button class="btn" data-act="cl-open">← Compare groupings</button>' : '<button class="btn" data-act="cl-open">Compare groupings on the graph</button>'}</div>`;
+      return `<details class="clmore"><summary>Groupings <span>where its ${fmt(files.length)} compared files sit in the calculated clusters</span></summary>${rows}<div class="actions">${active ? '<button class="btn" data-act="cl-open">← Compare groupings</button>' : '<button class="btn" data-act="cl-open">Compare groupings</button>'}</div></details>`;
     }
 
     function fileHTML(f) {
-      if (!inGraph[f]) return '<div class="clrow">Groupings: not compared (the file has no dependencies in the clustered graph)</div>';
-      return `<div class="clrow">${GR.map((g) => (g.labels[f] === null ? '' : `${esc(g.name.replace(/ (clusters|modules|groups)$/, ''))} ${labelChip(g, g.labels[f])}`)).filter(Boolean).join(' · ')}</div>`;
+      // Louvain and Leiden appear only while Compare groupings is open
+      if (!active || !inGraph[f]) return '';
+      return `<div class="clrow">Groupings: ${GR.map((g) => (g.labels[f] === null ? '' : `${esc(g.name.replace(/ (clusters|modules|groups)$/, ''))} ${labelChip(g, g.labels[f])}`)).filter(Boolean).join(' · ')}</div>`;
     }
 
     function act(name, el) {
