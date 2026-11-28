@@ -42,7 +42,9 @@ const louvain = ((louvainModule as unknown as { default?: unknown }).default ?? 
 
 export const ALGORITHMS = ['louvain', 'leiden'] as const;
 export type Algorithm = (typeof ALGORITHMS)[number];
-export const DEFAULT_SEEDS = 5;
+/** 5 seeds overstated Louvain's stability on Artemis (seed-to-seed ARI 0.86 over 5 seeds, 0.80 with a minimum of 0.64
+ *  over 10); 10 seeds keep the clustering stage at about a second there. */
+export const DEFAULT_SEEDS = 10;
 export const UNASSIGNED = '(unassigned)';
 
 const KINDS: Edge['kind'][] = ['import', 'template', 'http'];

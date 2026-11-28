@@ -183,12 +183,16 @@ console.log(`architecture: propagation cost ${rp.propagationCost}, largest file 
 if (arch.history?.truncated) console.error('warning: the clone is shallow and its history starts after the window; churn and coupling are undercounted');
 if (graph.clustering) {
     const c = graph.clustering;
-    const parts = c.algorithms.map((a) => a.status === 'ok'
-        ? `${a.algorithm} ${a.clusters} clusters, NMI ${a.vsGroups.nmi!.mean.toFixed(2)}, seed-to-seed ARI ${a.stability ? a.stability.ari.mean.toFixed(2) : '-'}`
-        : `${a.algorithm} ${a.status}: ${a.reason}`);
+    const parts = c.algorithms.map((a) => {
+        if (a.status !== 'ok') return `${a.algorithm} ${a.status}: ${a.reason}`;
+        const counts = a.runs.map((r) => r.clusters), lo = Math.min(...counts), hi = Math.max(...counts);
+        const range = lo === hi ? '' : ` (${lo} to ${hi} over seeds)`;
+        const st = a.stability ? `${a.stability.ari.mean.toFixed(2)} (min ${a.stability.ari.min.toFixed(2)})` : '-';
+        return `${a.algorithm} ${a.clusters} clusters${range}, modularity ${a.modularity.toFixed(2)}, NMI ${a.vsGroups.nmi!.mean.toFixed(2)}, seed-to-seed ARI ${st}`;
+    });
     console.log(`clustering: ${c.graph.nodes} files, ${c.groups.count} groups (modularity ${c.groups.modularity.toFixed(2)}); ${parts.join('; ')}`);
     console.log(`groupings: ${c.pairs.map((p) => (p.byConstruction
-        ? `${p.a}~${p.b} same by construction (${p.byConstruction})`
+        ? `${p.a}~${p.b} same by construction: ${p.byConstruction}`
         : `${p.a}~${p.b} NMI ${p.nmi.toFixed(2)} ARI ${p.ari.toFixed(2)}`)).join(', ')}`);
 }
 if (arch.drift) {
