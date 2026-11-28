@@ -24,7 +24,7 @@ _HERE = os.path.dirname(os.path.abspath(sys.argv[0])) if sys.argv and sys.argv[0
 sys.path[:] = [p for p in sys.path if os.path.abspath(p or ".") != _HERE]
 
 # Extensions lizard does not map to a reader itself, analysed with the reader of an equivalent one.
-READER_ALIAS = {".mts": ".ts", ".cts": ".ts"}
+READER_ALIAS = {".mts": ".ts", ".cts": ".ts", ".hh": ".hpp", ".hxx": ".hpp", ".inl": ".cpp"}
 
 _ROOT = ""
 _ANALYZER = None
