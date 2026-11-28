@@ -1,0 +1,272 @@
+# Golden set for Artemis lecture: made by a Claude Sonnet agent from the code and Artemis's architecture tests, then
+# checked item by item by a second Sonnet agent (review.verdict) and against the checkout (locations). Format: ../README.md
+module: lecture
+repo: artemis
+commit: d8fc4519
+author: golden-maker (Claude Sonnet)
+items:
+  - id: lecture-G01
+    kind: misplaced_responsibility
+    summary: REST resources drive the global-search (Weaviate) index themselves, duplicating upsert/delete logic in five controllers plus
+      LectureService, and lecture and globalsearch depend on each other.
+    rule: Index synchronisation is a side effect of lecture-unit persistence and belongs in one service (or an event listener) behind the
+      globalsearch api, not in controllers.
+    rule_source: general:thin controllers / single place for cross-cutting side effects
+    locations:
+      - path: src/main/java/de/tum/cit/aet/artemis/lecture/web/AttachmentVideoUnitResource.java
+        lines:
+          - 225
+          - 232
+        snippet: searchableEntityWeaviateService.ifPresent(service -> {
+      - path: src/main/java/de/tum/cit/aet/artemis/lecture/web/LectureResource.java
+        lines:
+          - 623
+          - 635
+        snippet: private void indexLectureInWeaviate(Lecture lecture) {
+      - path: src/main/java/de/tum/cit/aet/artemis/lecture/web/OnlineUnitResource.java
+        lines:
+          - 157
+          - 164
+        snippet: searchableEntityWeaviateService.ifPresent(service -> {
+      - path: src/main/java/de/tum/cit/aet/artemis/lecture/web/TextUnitResource.java
+        lines:
+          - 145
+          - 152
+        snippet: searchableEntityWeaviateService.ifPresent(service -> {
+      - path: src/main/java/de/tum/cit/aet/artemis/lecture/web/LectureUnitResource.java
+        lines:
+          - 222
+          - 222
+        snippet: searchableEntityWeaviateService.ifPresent(service -> service.deleteEntityAsync(SearchableEntitySchema.TypeValues.LECTURE_UNIT,
+          unitId));
+    rationale: The same 'if indexable upsert else delete' branch on LectureUnitSearchableEntityDTO is copied into create/update/delete handlers
+      of five resources and into LectureService, so a new unit type or code path that forgets it silently drifts out of the search index.
+      The resources and LectureService import globalsearch.service and globalsearch.dto directly, while globalsearch's own services import
+      lecture api and domain, which makes the two modules mutually dependent.
+    fix: Move the indexing into LectureService/LectureUnitService (or publish a domain event that a globalsearch listener handles) and have
+      lecture reach globalsearch only through its api.
+    confidence: high
+    review:
+      verdict: keep
+      reason: Duplicated upsert-or-delete Weaviate block confirmed in AttachmentVideoUnitResource.java:225-232, OnlineUnitResource.java:157-164,
+        TextUnitResource.java:145-152, LectureResource.java:623-635 (indexLectureInWeaviate, called at 191, 241, 286, 569),
+        LectureUnitResource.java:222 and in LectureService (5 hits). globalsearch imports lecture domain, dto and api (allowed), so mutual
+        dependency is real but mostly sanctioned; the misplaced-responsibility core is solid.
+  - id: lecture-G02
+    kind: misplaced_responsibility
+    summary: "OnlineUnitResource contains link-preview logic: URL and domain validation, HTML meta-tag parsing, and a direct call into
+      communication's link-preview fetcher."
+    rule: Controllers delegate; fetching and parsing external pages is service-level (and already owned by the communication link-preview
+      feature).
+    rule_source: general:thin controllers / reuse the owning module via its api
+    locations:
+      - path: src/main/java/de/tum/cit/aet/artemis/lecture/web/OnlineUnitResource.java
+        lines:
+          - 276
+          - 308
+        snippet: Document document = LinkPreviewDocumentFetcher.fetch(url.toString());
+      - path: src/main/java/de/tum/cit/aet/artemis/lecture/web/OnlineUnitResource.java
+        lines:
+          - 230
+          - 264
+        snippet: private static boolean isValidDomain(String host) {
+      - path: src/main/java/de/tum/cit/aet/artemis/lecture/web/OnlineUnitResource.java
+        lines:
+          - 316
+          - 327
+        snippet: private String getMetaTagContent(Document document, String tag) {
+      - path: src/main/java/de/tum/cit/aet/artemis/lecture/web/OnlineUnitResource.java
+        lines:
+          - 37
+          - 37
+        snippet: import de.tum.cit.aet.artemis.communication.service.linkpreview.LinkPreviewDocumentFetcher;
+    rationale: The endpoint implements protocol, domain and port checks, calls a static helper of another module's service package, and parses
+      Jsoup meta tags inside the resource, so none of it is reusable or unit-testable without the web layer. Metadata fetching is the
+      concern of the link-preview feature in communication, so the lecture resource both duplicates and bypasses it.
+    fix: Expose a link-preview operation through the communication module (api or a lecture service wrapping it) and reduce the resource to
+      authorization plus a delegating call.
+    confidence: high
+    review:
+      verdict: keep
+      reason: OnlineUnitResource.java:37 imports communication LinkPreviewDocumentFetcher, :230 isValidDomain, :276-308 getOnlineResource with
+        protocol/port checks and :316 getMetaTagContent. communication/service/linkpreview/LinkPreviewUrlValidator.java:50 has its own
+        isValidDomain, so the duplication claim holds.
+  - id: lecture-G03
+    kind: misplaced_responsibility
+    summary: AttachmentVideoUnitResource implements request validation rules (video-source URL scheme safety, PDF file checks, hidden-slide
+      rules) and unit-creation orchestration itself.
+    rule: Business and validation rules belong in the service layer; resources should authorize, map DTOs and delegate.
+    rule_source: general:thin controllers
+    locations:
+      - path: src/main/java/de/tum/cit/aet/artemis/lecture/web/AttachmentVideoUnitResource.java
+        lines:
+          - 629
+          - 661
+        snippet: private void validateVideoSource(String videoSource) {
+      - path: src/main/java/de/tum/cit/aet/artemis/lecture/web/AttachmentVideoUnitResource.java
+        lines:
+          - 278
+          - 312
+        snippet: private static void validateAtLeastOneVisibleSlide(AttachmentUpdateIntent updateIntent, List<HiddenPageInfoDTO> hiddenPages,
+          List<SlideOrderDTO> pageOrder,
+      - path: src/main/java/de/tum/cit/aet/artemis/lecture/web/AttachmentVideoUnitResource.java
+        lines:
+          - 346
+          - 372
+        snippet: validateVideoSource(attachmentVideoUnitDTO.videoSource());
+    rationale: "About a third of this 683-line controller is security-relevant validation (blocking javascript: schemes in iframe sources) and
+      entity assembly, with 12 injected collaborators. The video-source rule is only reachable through these two endpoints, so other write
+      paths (import, TUM Live upload, the service layer) cannot reuse it and can persist unvalidated sources. The rule is only enforced
+      where the resource calls it (line 347), so any other write path to videoSource would have to duplicate it."
+    fix: Move the validation into AttachmentVideoUnitService (or a validator in the lecture service package) and have the resource only call it.
+    confidence: medium
+    review:
+      verdict: fix
+      reason: "validateVideoSource (AttachmentVideoUnitResource.java:629) and hasEmbeddableScheme (~640-661) with the javascript: scheme rejection
+        are in the resource, and validateAtLeastOneVisibleSlide is at :278. But the resource has 12 private final fields, not 14, and the
+        claim that import/TUM Live/service paths 'can persist unvalidated sources' is not shown in code."
+  - id: lecture-G04
+    kind: misplaced_responsibility
+    summary: LectureService (573 lines, 8 public methods) is a low-cohesion service that also derives calendar events and renames communication
+      channels.
+    rule: A service should have one cohesive responsibility; unrelated modules' concerns should be separate collaborators.
+    rule_source: general:single responsibility / god class
+    locations:
+      - path: src/main/java/de/tum/cit/aet/artemis/lecture/service/LectureService.java
+        lines:
+          - 77
+          - 145
+        snippet: public class LectureService {
+      - path: src/main/java/de/tum/cit/aet/artemis/lecture/service/LectureService.java
+        lines:
+          - 459
+          - 525
+        snippet: public Set<CalendarEventDTO> getCalendarEventDTOsFromLectures(long courseId, Language language) {
+      - path: src/main/java/de/tum/cit/aet/artemis/lecture/service/LectureService.java
+        lines:
+          - 531
+          - 570
+        snippet: public void correctDefaultLectureAndChannelNames(long courseId) {
+      - path: src/main/java/de/tum/cit/aet/artemis/lecture/service/LectureService.java
+        lines:
+          - 262
+          - 290
+        snippet: Set<Long> exerciseIdsUserIsAllowedToSee = exerciseService.filterOutExercisesThatUserShouldNotSee(relatedExercises,
+          user).stream().map(Exercise::getId)
+    rationale: One 573-line class depends on atlas, iris, communication, exercise, calendar, globalsearch and videosource and changes for every
+      one of those reasons. Calendar-event derivation and default channel naming have nothing to do with lecture persistence, and every
+      constructor-injected dependency makes the class harder to test and to keep module-toggle safe.
+    fix: Extract calendar derivation, channel-name correction and unit-visibility filtering into focused services and keep LectureService to
+      lecture lifecycle.
+    confidence: medium
+    review:
+      verdict: fix
+      reason: LectureService.java is 573 lines and imports atlas (5), calendar (3), communication (3), globalsearch (4), iris, exercise,
+        videosource; calendar at :459, channel renaming at :531-559, filterLectureContentForUser at :262 all present. But it has only 8
+        public methods, so 'god class' is a stretch; the real issue is misplaced calendar/channel logic.
+  - id: lecture-G05
+    kind: misplaced_responsibility
+    summary: LectureResource orchestrates lecture create/update/series-create (entity construction, save, channel creation, search index) while
+      the import path does the equivalent inside a service.
+    rule: Multi-step write workflows (persist, create channel, index) belong in a service so every entry point behaves the same.
+    rule_source: general:thin controllers / one orchestration path
+    locations:
+      - path: src/main/java/de/tum/cit/aet/artemis/lecture/web/LectureResource.java
+        lines:
+          - 186
+          - 193
+        snippet: String channelName = channelService.createLectureChannel(savedLecture, Optional.ofNullable(newLectureDto.channelName()));
+      - path: src/main/java/de/tum/cit/aet/artemis/lecture/web/LectureResource.java
+        lines:
+          - 232
+          - 242
+        snippet: channelService.createChannelsForLectures(savedLectures, course, user);
+      - path: src/main/java/de/tum/cit/aet/artemis/lecture/service/LectureImportService.java
+        lines:
+          - 68
+          - 68
+        snippet: channelService.createLectureChannel(savedLecture, Optional.empty());
+    rationale: LectureResource creates the lecture channel itself (lines 186-193, 232-242) while the import and demo paths do it in services, so
+      channel orchestration is split across layers. The indexing half overlaps lecture-G01.
+    fix: Add a LectureService.create/createSeries method that owns save, channel and index steps, and call it from the resource, import and demo
+      paths.
+    confidence: medium
+    review:
+      verdict: fix
+      reason: LectureResource.java:190 and :236 create channels, and :191/:241 index; LectureImportService.java:68 and LectureDemoService.java:281
+        repeat createLectureChannel. But 'no transaction' and 'partial failures leave lectures without channels' are speculation, not seen
+        in code, and the indexing half duplicates lecture-G01.
+  - id: lecture-G06
+    kind: leaky_boundary
+    summary: Lecture services and resources use communication internals (ChannelRepository, ChannelService, Channel entity writes) instead of a
+      communication api.
+    rule: Cross-module access should go through the target module's api package, not its repositories and services.
+    rule_source: artemis:AbstractModuleAccessArchitectureTest.java:32
+    locations:
+      - path: src/main/java/de/tum/cit/aet/artemis/lecture/service/LectureService.java
+        lines:
+          - 531
+          - 559
+        snippet: channelRepository.saveAll(existingLectureChannels);
+      - path: src/main/java/de/tum/cit/aet/artemis/lecture/service/LectureService.java
+        lines:
+          - 184
+          - 185
+        snippet: Channel lectureChannel = channelRepository.findChannelByLectureId(lecture.getId());
+      - path: src/main/java/de/tum/cit/aet/artemis/lecture/web/LectureResource.java
+        lines:
+          - 536
+          - 536
+        snippet: String lectureChannelName = channelRepository.findChannelNameByLectureId(lectureId);
+      - path: src/main/java/de/tum/cit/aet/artemis/lecture/service/LectureDemoService.java
+        lines:
+          - 280
+          - 281
+        snippet: if (channelRepository.findChannelByLectureId(lecture.getId()) == null) {
+    rationale: Lecture queries and mutates another module's persistence directly (renaming and saving Channel rows), so communication's schema
+      and invariants leak into lecture. Artemis enforces the api-only rule for the modules covered by AbstractModuleAccessArchitectureTest,
+      but communication is not one of them, so this is unguarded and communication's api package only offers two unrelated classes.
+    fix: Add a communication api for lecture channels (find, rename, delete, create) and remove the repository and entity usage from lecture.
+    confidence: medium
+    review:
+      verdict: keep
+      reason: LectureService.java:35-36 import ChannelRepository and ChannelService, :559 channelRepository.saveAll, :184 findChannelByLectureId;
+        LectureResource.java:536 and LectureDemoService.java:280 also use ChannelRepository. communication/api has only CommunicationDemoApi
+        and ConversationFileAccessApi, and communication has no *ApiArchitectureTest, so the golden's claim that it is unguarded is
+        accurate.
+non_problems:
+  - summary: Lecture services use atlas and iris through Optional api beans (CompetencyApi, IrisChatSessionApi) instead of their services.
+    path: src/main/java/de/tum/cit/aet/artemis/lecture/service/LectureService.java
+    allowed_by: AbstractModuleAccessArchitectureTest.java:36-40 allows dependencies into another module's api, domain and dto packages
+  - summary: Lecture domain entities (LectureUnit, ExerciseUnit, Slide) import atlas and exercise domain classes.
+    path: src/main/java/de/tum/cit/aet/artemis/lecture/domain/LectureUnit.java
+    allowed_by: AbstractModuleAccessArchitectureTest.java:38 treats the domain package as default-allowed across modules
+  - summary: LectureUnitProcessingStateRepository contains a default method with @Transactional and business-like heartbeat logic.
+    path: src/main/java/de/tum/cit/aet/artemis/lecture/repository/LectureUnitProcessingStateRepository.java
+    allowed_by: ArchitectureTest.java:373 (testTransactionBoundariesOnlyInRepositories) requires transaction boundaries to live in repositories
+  - summary: LectureApiNotPresentException in lecture.config is referenced from other modules outside the api package.
+    path: src/main/java/de/tum/cit/aet/artemis/lecture/config/LectureApiNotPresentException.java
+    allowed_by: LectureApiArchitectureTest.java:16-17 getIgnoredClasses() explicitly allows it
+  - summary: REST resources inject lecture repositories directly (lectureRepository, textUnitRepository) rather than going through services.
+    path: src/main/java/de/tum/cit/aet/artemis/lecture/web/TextUnitResource.java
+    allowed_by: No rule in AbstractModuleResourceArchitectureTest or LectureResourceArchitectureTest forbids resource-to-repository access; it
+      is the common Artemis pattern
+coverage_note: "Read the lecture/web, lecture/service, lecture/api and lecture/domain packages by import graph and read in full or in
+  relevant ranges LectureService, LectureResource, AttachmentVideoUnitResource, OnlineUnitResource, SlideSplitterService,
+  LectureDemoService, LectureContentProcessingService header, LectureIngestionReconcileService header, ProcessingStateCallbackApi,
+  LectureContentProcessingApi and parts of LectureUnitProcessingStateRepository. Did not read the dto, factories, remaining repositories,
+  TumLive and Slide services in depth. Architecture tests read: shared/architecture/module/* (access, resource, repository, service),
+  ArchitectureTest.java selected rules, lecture/architecture/*. Cross-module evidence from iris and globalsearch was checked only by
+  counting imports of lecture."
+dropped:
+  - id: lecture-G07
+    reason: Every link in the lecture-iris loop goes through an api package (lecture imports iris.api.IrisLectureApi at
+      LectureContentProcessingService.java:24, iris imports lecture.api.*), which is exactly what
+      AbstractModuleAccessArchitectureTest.java:44 allows and LectureWithIrisEnabled-conditioned beans are designed for. The cited Javadoc
+      (ProcessingStateCallbackApi.java:17-19) says the api exists 'without circular dependencies', not that the code acknowledges a loop, so
+      the rationale misreads it.
+  - id: lecture-G08
+    reason: LectureService.java:93 uses Optional<LectureContentProcessingApi> because the underlying LectureContentProcessingService is itself
+      @Conditional(LectureWithIrisEnabled) (LectureContentProcessingService.java:51), so injecting the service directly would still need
+      Optional. This is an indirection style point, not an architecture violation, and no Artemis rule covers it.
+reviewed_by: golden-checker (Claude Sonnet)

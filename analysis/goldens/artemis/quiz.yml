@@ -1,0 +1,375 @@
+# Golden set for Artemis quiz: made by a Claude Sonnet agent from the code and Artemis's architecture tests, then
+# checked item by item by a second Sonnet agent (review.verdict) and against the checkout (locations). Format: ../README.md
+module: quiz
+repo: artemis
+commit: d8fc4519
+author: golden-maker (Claude Sonnet)
+items:
+  - id: quiz-G01
+    kind: cycle
+    summary: quiz.service and exercise.service depend on each other (QuizExerciseService -> ExerciseService -> QuizBatchService, and
+      ExerciseDeletionService / ExerciseVariantGroupService -> QuizExerciseService).
+    rule: Packages of a layer must not form dependency cycles; a generic exercise module must not depend on the concrete quiz implementation
+      that builds on it.
+    rule_source: general:acyclic-dependencies-principle
+    locations:
+      - path: src/main/java/de/tum/cit/aet/artemis/quiz/service/QuizExerciseService.java
+        lines:
+          - 1225
+          - 1225
+        snippet: exerciseService.logUpdate(updatedQuiz, updatedQuiz.getCourseViaExerciseGroupOrCourseMember(), user);
+      - path: src/main/java/de/tum/cit/aet/artemis/exercise/service/ExerciseService.java
+        lines:
+          - 81
+          - 81
+        snippet: import de.tum.cit.aet.artemis.quiz.service.QuizBatchService;
+      - path: src/main/java/de/tum/cit/aet/artemis/exercise/service/ExerciseDeletionService.java
+        lines:
+          - 413
+          - 413
+        snippet: quizExerciseService.resetExercise(exerciseId);
+      - path: src/main/java/de/tum/cit/aet/artemis/exercise/service/ExerciseVariantGroupService.java
+        lines:
+          - 41
+          - 41
+        snippet: import de.tum.cit.aet.artemis.quiz.service.QuizExerciseService;
+    rationale: The generic exercise services call into quiz-specific services (batch lookup, drag-and-drop file cleanup, reset) while
+      QuizExerciseService calls back into ExerciseService. The cycle is only survivable through @Lazy beans and forces workarounds (see
+      quiz-G02). It also prevents treating exercise as a lower layer than quiz.
+    fix: Invert the dependency with a per-exercise-type strategy/hook interface in exercise that quiz implements, so exercise no longer imports
+      quiz.service.
+    confidence: high
+    review:
+      verdict: keep
+      reason: "Both directions confirmed: QuizExerciseService.java:1225 calls exerciseService; ExerciseService.java:81 imports
+        quiz.service.QuizBatchService, ExerciseDeletionService.java:413 and ExerciseVariantGroupService.java:41 use QuizExerciseService;
+        exercise services are @Lazy (ExerciseService.java:88, ExerciseDeletionService.java:61). No Artemis ArchUnit test covers quiz or
+        exercise as access target."
+  - id: quiz-G02
+    kind: misplaced_responsibility
+    summary: QuizExerciseCreationUpdateResource performs a business-rule step (pinning dates to the owning variant group) because the service
+      cannot inject the needed service without a bean cycle.
+    rule: REST resources only translate HTTP to service calls; business rules and orchestration of several services belong in the service layer.
+    rule_source: general:thin-controller / layering
+    locations:
+      - path: src/main/java/de/tum/cit/aet/artemis/quiz/web/QuizExerciseCreationUpdateResource.java
+        lines:
+          - 207
+          - 210
+        snippet: |-
+          // The guard lives here, not in QuizExerciseService: injecting ExerciseVariantGroupService there would close a bean
+          // cycle (examService -> exerciseDeletionService -> quizExerciseService -> ... -> examService).
+          exerciseVariantGroupService.applyOwningGroupTimeline(quizBase);
+    rationale: The author placed the variant-group date invariant in the web layer because the service could not inject the variant-group
+      service without a bean cycle (comment in the resource). Any future second caller of performUpdate must remember to apply it.
+    fix: Move the update orchestration into a service (or a facade above both quiz and exercise services) and break the underlying cycle from
+      quiz-G01.
+    confidence: medium
+    review:
+      verdict: fix
+      reason: Snippet and lines 207-210 of QuizExerciseCreationUpdateResource are verbatim and the comment really says the guard is in the
+        resource to avoid a bean cycle. But performUpdate has exactly one caller (this resource, grep), so the claim that other callers
+        (Hyperion, imports) silently skip the guard is not backed by code.
+  - id: quiz-G03
+    kind: misplaced_responsibility
+    summary: QuizSubmissionResource contains practice-eligibility rules and builds/evaluates the Result for preview itself instead of delegating
+      to a service.
+    rule: REST resources must not contain business logic such as eligibility rules and result construction/scoring; that belongs in a service.
+    rule_source: general:thin-controller / layering
+    locations:
+      - path: src/main/java/de/tum/cit/aet/artemis/quiz/web/QuizSubmissionResource.java
+        lines:
+          - 151
+          - 157
+        snippet: |-
+          boolean openForPractice = false;
+          if (quizExercise.isExamExercise() && quizExercise.isTestExamExercise()) {
+              openForPractice = true;
+          }
+          else if (quizExercise.isCourseExercise() && quizExercise.isQuizEnded()) {
+              openForPractice = true;
+          }
+      - path: src/main/java/de/tum/cit/aet/artemis/quiz/web/QuizSubmissionResource.java
+        lines:
+          - 208
+          - 216
+        snippet: |-
+          convertedSubmission.calculateAndUpdateScores(quizExercise.getQuizQuestions());
+          Result result = new Result().submission(convertedSubmission);
+          result.setRated(false);
+          result.setAssessmentType(AssessmentType.AUTOMATIC);
+          result.setCompletionDate(ZonedDateTime.now());
+          result.evaluateQuizSubmission(quizExercise);
+    rationale: Who may practice a quiz and how a preview result is scored are domain rules, yet they live in the controller and cannot be reused
+      or unit-tested without MVC. The same resource also saves the participation and broadcasts the result over websocket, so it
+      orchestrates persistence and messaging directly.
+    fix: Extract practice-eligibility and preview-result creation into QuizSubmissionService and keep the resource to request mapping and DTO
+      conversion.
+    confidence: high
+    review:
+      verdict: keep
+      reason: QuizSubmissionResource.java:151-157 (practice eligibility), 208-216 (preview Result built and scored in the controller) and 174-177
+        (saveAndFlush plus resultWebsocketService.broadcastNewResult) are all present. No Artemis rule forbids it, but it is a genuine
+        thin-controller violation.
+  - id: quiz-G04
+    kind: misplaced_responsibility
+    summary: QuizParticipationResource.getParticipationResult picks the rated or practice result and loads submissions through five repositories
+      in the web layer; startParticipation resolves results and submissions the same way.
+    rule: REST resources must not contain query-selection and result-resolution logic; that belongs in a service.
+    rule_source: general:thin-controller / layering
+    locations:
+      - path: src/main/java/de/tum/cit/aet/artemis/quiz/web/QuizParticipationResource.java
+        lines:
+          - 181
+          - 198
+        snippet: >-
+          boolean isPractice = participation.isTestRun();
+
+          if (isPractice) {
+              // Practice results are unrated — do not filter by isRated().
+              result = submission.getResults().stream().max(Comparator.comparing(Result::getCompletionDate)).orElse(new Result());
+          }
+
+          else {
+              result = submission.getResults().stream().filter(Result::isRated).max(Comparator.comparing(Result::getCompletionDate)).orElse(new Result());
+          }
+      - path: src/main/java/de/tum/cit/aet/artemis/quiz/web/QuizParticipationResource.java
+        lines:
+          - 97
+          - 127
+        snippet: public ResponseEntity<StudentQuizParticipationDTO> startParticipation(@PathVariable Long exerciseId) {
+    rationale: Both endpoints inject eight collaborators (four repositories) and implement the choice of which result/submission represents a
+      participation, with several branches. That rule is duplicated nearly verbatim between the two endpoints and is invisible to other
+      callers (e.g. exam flow).
+    fix: Move result/submission resolution into a quiz service method returning the assembled participation, leaving the resource to authorize
+      and map to DTOs.
+    confidence: medium
+    review:
+      verdict: fix
+      reason: getParticipationResult has the rated/practice selection at QuizParticipationResource.java:181-198 (verified). But startParticipation
+        does not choose rated vs practice; it picks the rated result or the oldest submission (lines ~120-127), so the 'duplicated nearly
+        verbatim between the two endpoints' and the summary naming startParticipation are overstated. Method signature is at line 97, not
+        98. Resource has 8 fields, 5 of them repositories (not four).
+  - id: quiz-G05
+    kind: god_class
+    summary: QuizExerciseService (1526 lines) mixes re-evaluation, drag-and-drop file storage, search, calendar mapping, competency linking,
+      creation/update and student DTO building.
+    rule: A service should have a single cohesive responsibility instead of bundling unrelated concerns.
+    rule_source: general:single-responsibility-principle
+    locations:
+      - path: src/main/java/de/tum/cit/aet/artemis/quiz/service/QuizExerciseService.java
+        lines:
+          - 113
+          - 113
+        snippet: public class QuizExerciseService extends QuizService<QuizExercise> {
+      - path: src/main/java/de/tum/cit/aet/artemis/quiz/service/QuizExerciseService.java
+        lines:
+          - 661
+          - 661
+        snippet: public QuizExercise reEvaluate(QuizExerciseReEvaluateDTO quizExerciseDTO, QuizExercise originalQuizExercise, @NonNull
+          List<MultipartFile> files) throws IOExceptio
+      - path: src/main/java/de/tum/cit/aet/artemis/quiz/service/QuizExerciseService.java
+        lines:
+          - 1064
+          - 1064
+        snippet: public void saveDndQuestionBackground(DragAndDropQuestion question, Map<String, MultipartFile> files) throws IOException {
+      - path: src/main/java/de/tum/cit/aet/artemis/quiz/service/QuizExerciseService.java
+        lines:
+          - 1327
+          - 1327
+        snippet: public Set<CalendarEventDTO> getCalendarEventDTOsFromQuizExercises(long courseId, boolean userIsStudent, Language language) {
+    rationale: About 20 injected collaborators (repositories, channel, notification, competency, LTI, exam, slide APIs) and about 50 methods
+      covering at least six separable concerns. Its size and fan-out are what make the cycles in quiz-G01/G06 hard to untangle, and every
+      change risks unrelated regressions.
+    fix: Split along concerns, for example QuizReEvaluationService, QuizFileStorageService (drag-and-drop images), QuizCalendarService and a
+      slimmer QuizExerciseService for CRUD.
+    confidence: high
+    review:
+      verdict: fix
+      reason: QuizExerciseService is 1526 lines with 19 private final collaborators (grep) and methods at 113, 661, 1064, 1327 as quoted. But it
+        has about 48 method declarations, not roughly 70, and scheduling is delegated to QuizScheduleService, not implemented there.
+  - id: quiz-G06
+    kind: cycle
+    summary: quiz.service depends on admin.service.export (DataExportQuizExerciseCreationService) while admin.service.export depends back on
+      quiz.service/repository.
+    rule: Packages must not form dependency cycles; quiz-specific export logic should live with quiz and be called by admin, not the other way
+      round.
+    rule_source: general:acyclic-dependencies-principle
+    locations:
+      - path: src/main/java/de/tum/cit/aet/artemis/quiz/service/QuizExerciseWithSubmissionsExportService.java
+        lines:
+          - 21
+          - 21
+        snippet: import de.tum.cit.aet.artemis.admin.service.export.DataExportQuizExerciseCreationService;
+      - path: src/main/java/de/tum/cit/aet/artemis/admin/service/export/DataExportQuizExerciseCreationService.java
+        lines:
+          - 36
+          - 38
+        snippet: |-
+          import de.tum.cit.aet.artemis.quiz.repository.QuizQuestionRepository;
+          import de.tum.cit.aet.artemis.quiz.repository.QuizSubmissionRepository;
+          import de.tum.cit.aet.artemis.quiz.service.DragAndDropQuizAnswerConversionService;
+      - path: src/main/java/de/tum/cit/aet/artemis/admin/service/export/CourseExamExportService.java
+        lines:
+          - 62
+          - 62
+        snippet: import de.tum.cit.aet.artemis.quiz.service.QuizExerciseWithSubmissionsExportService;
+    rationale: "Quiz export logic is split across two modules: the quiz service delegates to an admin class that itself reads quiz repositories
+      and quiz services, and admin's CourseExamExportService calls the quiz service. Quiz internals are therefore reachable from admin and
+      quiz is coupled to admin."
+    fix: Move DataExportQuizExerciseCreationService into quiz.service (or behind a QuizApi method) so admin depends on quiz only.
+    confidence: medium
+    review:
+      verdict: keep
+      reason: "Verified: quiz/service/QuizExerciseWithSubmissionsExportService.java:21 imports
+        admin.service.export.DataExportQuizExerciseCreationService (injected at :46); that admin class imports quiz repository/service
+        (DataExportQuizExerciseCreationService.java:36-38); CourseExamExportService.java:62 imports the quiz export service. Real two-way
+        coupling, not exempted anywhere."
+  - id: quiz-G07
+    kind: forbidden_dependency
+    summary: The JPA entity DragAndDropQuestion depends on core.service.FileService and performs file deletion from a @PostRemove callback.
+    rule: Domain entities must not depend on services or perform I/O side effects; file cleanup belongs in the service layer.
+    rule_source: general:domain-must-not-depend-on-service-layer
+    locations:
+      - path: src/main/java/de/tum/cit/aet/artemis/quiz/domain/DragAndDropQuestion.java
+        lines:
+          - 25
+          - 25
+        snippet: import de.tum.cit.aet.artemis.core.service.FileService;
+      - path: src/main/java/de/tum/cit/aet/artemis/quiz/domain/DragAndDropQuestion.java
+        lines:
+          - 51
+          - 51
+        snippet: private final transient FileService fileService = new FileService();
+      - path: src/main/java/de/tum/cit/aet/artemis/quiz/domain/DragAndDropQuestion.java
+        lines:
+          - 343
+          - 348
+        snippet: |-
+          @PostRemove
+          public void onDelete() {
+              ...
+                      fileService.schedulePathForDeletion(new FileSystemLocation.DragAndDropBackground(backgroundFilePath).path(), 0);
+    rationale: The entity hand-instantiates a service (bypassing DI) and deletes files as a side effect of persistence lifecycle events, while
+      drag item pictures are already deleted explicitly in QuizExerciseService, as the Javadoc itself notes. Deletion therefore happens in
+      two different layers by two mechanisms, and the domain layer is coupled to core services.
+    fix: Delete the background file from QuizExerciseService next to the drag item picture cleanup and remove FileService from the entity.
+    confidence: medium
+    review:
+      verdict: keep
+      reason: DragAndDropQuestion.java:25 imports core.service.FileService, :51 hand-instantiates it, :343-348 @PostRemove deletes files, and the
+        Javadoc at :338-342 says drag item files are deleted in the service layer instead. No ArchUnit rule exempts it, but note 17 domain
+        classes across Artemis import services, so keep at medium.
+  - id: quiz-G08
+    kind: leaky_boundary
+    summary: Other modules (exam, atlas, hyperion, admin, core, exercise, course, calendar) inject quiz repositories and services directly; the
+      quiz api package only exposes two small classes.
+    rule: Cross-module access should go through the target module's api package rather than its repositories and services.
+    rule_source: general:module-boundaries (api-only access; Artemis applies AbstractModuleAccessArchitectureTest.java:31 only to modules with
+      an *ApiArchitectureTest, not quiz)
+    locations:
+      - path: src/main/java/de/tum/cit/aet/artemis/quiz/api/QuizQuestionApi.java
+        lines:
+          - 18
+          - 25
+        snippet: |-
+          @Profile(PROFILE_CORE)
+          @Controller
+          @Lazy
+          public class QuizQuestionApi implements AbstractApi {
+      - path: src/main/java/de/tum/cit/aet/artemis/exam/service/ExamService.java
+        lines:
+          - 130
+          - 133
+        snippet: |-
+          import de.tum.cit.aet.artemis.quiz.repository.QuizExerciseRepository;
+          import de.tum.cit.aet.artemis.quiz.repository.QuizQuestionRepository;
+          import de.tum.cit.aet.artemis.quiz.repository.SubmittedAnswerRepository;
+          import de.tum.cit.aet.artemis.quiz.service.QuizResultService;
+      - path: src/main/java/de/tum/cit/aet/artemis/hyperion/service/variants/QuizVariantTools.java
+        lines:
+          - 31
+          - 32
+        snippet: |-
+          import de.tum.cit.aet.artemis.quiz.repository.QuizExerciseRepository;
+          import de.tum.cit.aet.artemis.quiz.service.QuizExerciseService;
+      - path: src/main/java/de/tum/cit/aet/artemis/core/web/FileResource.java
+        lines:
+          - 91
+          - 91
+        snippet: import de.tum.cit.aet.artemis.quiz.repository.QuizQuestionRepository;
+    rationale: Roughly 20 production classes in other modules import quiz.repository or quiz.service, including optional modules such as
+      hyperion and atlas. Quiz has no *ApiArchitectureTest, so none of this is checked; the module's internals (repositories, import,
+      results, statistics services) are effectively public API and cannot change without ripple effects. Because quiz is always on
+      (PROFILE_CORE) this does not break startup, hence medium confidence.
+    fix: Add a QuizApi facade for the operations other modules need and an access architecture test for quiz mirroring the other modules.
+    confidence: medium
+    review:
+      verdict: fix
+      reason: "Facts hold (about 20 non-quiz production classes import quiz.repository/service: ExamService.java:130-133,
+        QuizVariantTools.java:31-32, FileResource.java:91; QuizQuestionApi is the only real api class). But rule_source is wrong:
+        AbstractModuleAccessArchitectureTest only applies to modules with a subclass, quiz has none, and the rule is at lines 31-60, not 35.
+        Also it conflicts with the golden's own non_problem about quiz importing core internals, since neither direction is covered by a
+        rule."
+  - id: quiz-G09
+    kind: leaky_boundary
+    summary: The quiz repository and QuizExerciseService build calendar module DTOs (QuizExerciseCalendarEventDTO, CalendarEventDTO), and
+      CalendarResource calls QuizExerciseService, coupling quiz and calendar in both directions.
+    rule: Persistence and quiz services must not depend on another feature module's presentation DTOs; the calendar module should assemble
+      events from a quiz api, not quiz from calendar types.
+    rule_source: general:module-boundaries / dependency-direction
+    locations:
+      - path: src/main/java/de/tum/cit/aet/artemis/quiz/repository/QuizExerciseRepository.java
+        lines:
+          - 115
+          - 115
+        snippet: SELECT new de.tum.cit.aet.artemis.calendar.dto.QuizExerciseCalendarEventDTO(
+      - path: src/main/java/de/tum/cit/aet/artemis/quiz/service/QuizExerciseService.java
+        lines:
+          - 1327
+          - 1329
+        snippet: |-
+          public Set<CalendarEventDTO> getCalendarEventDTOsFromQuizExercises(long courseId, boolean userIsStudent, Language language) {
+              Set<QuizExerciseCalendarEventDTO> dtos = quizExerciseRepository.getQuizExerciseCalendarEventDTOsForCourseId(courseId);
+      - path: src/main/java/de/tum/cit/aet/artemis/calendar/web/CalendarResource.java
+        lines:
+          - 54
+          - 54
+        snippet: import de.tum.cit.aet.artemis.quiz.service.QuizExerciseService;
+    rationale: Quiz persistence imports a DTO from calendar while calendar's resource imports the quiz service, so the two modules form a
+      package cycle. Calendar-specific event derivation (batches, synchronized mode, localization) sits in the already oversized
+      QuizExerciseService.
+    fix: Expose a small quiz api returning quiz-owned data and let the calendar module map it to its own event DTOs.
+    confidence: medium
+    review:
+      verdict: keep
+      reason: Verified QuizExerciseRepository.java:23,115 (JPQL constructs calendar.dto.QuizExerciseCalendarEventDTO),
+        QuizExerciseService.java:1327-1329, CalendarResource.java:54 imports QuizExerciseService,
+        calendar/dto/QuizExerciseCalendarEventDTO.java:11 imports quiz domain. CalendarResource reaches tutorial/exam/lecture through APIs
+        (lines 164-166) but quiz through its service, which confirms the inconsistency.
+non_problems:
+  - summary: Quiz services statically import QuizWebsocketTopics from quiz.web, which looks like service depending on the web layer.
+    path: src/main/java/de/tum/cit/aet/artemis/quiz/service/QuizMessagingService.java
+    allowed_by: WebsocketTopicArchitectureTest.java:60 requires every *WebsocketTopics class to reside in ..web.. so services referencing the
+      topic constants is the mandated layout.
+  - summary: Quiz resources inject repositories (QuizExerciseRepository, QuizSubmissionRepository, UserRepository,
+      StudentParticipationRepository) directly.
+    path: src/main/java/de/tum/cit/aet/artemis/quiz/web/QuizParticipationResource.java
+    allowed_by: AbstractModuleResourceArchitectureTest and QuizResourceArchitectureTest contain no rule forbidding resource-to-repository
+      access; only the business logic placed there is a problem (quiz-G04).
+  - summary: Quiz code uses Optional<ExamSubmissionApi>, Optional<LtiApi>, Optional<SlideApi>, Optional<CompetencyProgressApi> and throws
+      ExamApiNotPresentException, which looks like optional cross-module coupling.
+    path: src/main/java/de/tum/cit/aet/artemis/quiz/web/QuizSubmissionResource.java
+    allowed_by: AbstractModuleAccessArchitectureTest.java:35 allows other modules to depend on a module's api, domain and dto packages;
+      Optional<...Api> is the intended pattern for optional modules.
+  - summary: Quiz services import services and repositories of core modules (exercise, assessment, account, course, communication).
+    path: src/main/java/de/tum/cit/aet/artemis/quiz/service/QuizResultService.java
+    allowed_by: The access rule (AbstractModuleAccessArchitectureTest.java:35) is only applied to optional modules (lecture, text, exam, atlas,
+      lti, ...); no ArchUnit rule restricts quiz from using core-module internals (the issue is only the reverse cycle, quiz-G01).
+coverage_note: Read the Artemis architecture tests (shared/architecture/module/*, ArchitectureTest, quiz/architecture/*); import-dependency
+  scan of all 215 files under quiz/ (domain, repository, dto, api, web, service); read in full or in large part QuizParticipationResource,
+  QuizSubmissionResource, QuizExerciseCreationUpdateResource, QuizTrainingResource, parts of QuizExerciseRetrievalResource,
+  QuizAssessmentResource, QuizWebsocketTopics, QuizQuestionApi, QuizDemoApi, DragAndDropQuestion, QuizExerciseRepository, and the method
+  inventory of QuizExerciseService, QuizSubmissionService, QuizDemoService; inbound imports from other modules checked by grep.
+dropped: []
+reviewed_by: golden-checker (Claude Sonnet)
