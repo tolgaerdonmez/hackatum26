@@ -187,7 +187,9 @@ if (graph.clustering) {
         ? `${a.algorithm} ${a.clusters} clusters, NMI ${a.vsGroups.nmi!.mean.toFixed(2)}, seed-to-seed ARI ${a.stability ? a.stability.ari.mean.toFixed(2) : '-'}`
         : `${a.algorithm} ${a.status}: ${a.reason}`);
     console.log(`clustering: ${c.graph.nodes} files, ${c.groups.count} groups (modularity ${c.groups.modularity.toFixed(2)}); ${parts.join('; ')}`);
-    console.log(`groupings: ${c.pairs.map((p) => `${p.a}~${p.b} NMI ${p.nmi.toFixed(2)} ARI ${p.ari.toFixed(2)}`).join(', ')}`);
+    console.log(`groupings: ${c.pairs.map((p) => (p.byConstruction
+        ? `${p.a}~${p.b} same by construction (${p.byConstruction})`
+        : `${p.a}~${p.b} NMI ${p.nmi.toFixed(2)} ARI ${p.ari.toFixed(2)}`)).join(', ')}`);
 }
 if (arch.drift) {
     const d = arch.drift, g = d.groupings.find((x) => x.id === d.primary)!, s = g.summary;
