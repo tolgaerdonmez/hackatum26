@@ -6,7 +6,9 @@ import subprocess
 from dataclasses import dataclass
 from fnmatch import fnmatch
 from pathlib import Path
-from typing import Iterable, List, Optional, Sequence
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+
+from .ignore import IgnoreSpec
 
 LANGUAGE_BY_EXT = {
     ".java": "java",
@@ -34,13 +36,15 @@ LANGUAGE_BY_EXT = {
     ".scala": "scala",
 }
 
-# Directory names that never hold first-party source.
+# Directory names that never hold first-party source, tracked or not.
 EXCLUDED_DIRS = frozenset(
-    {
-        ".git", "node_modules", "bower_components", "vendor", "third_party", "third-party",
-        "dist", "build", "out", "target", "coverage", ".gradle", ".venv", "venv", "__pycache__",
-        "generated", "gen", ".next", ".angular",
-    }
+    {".git", "node_modules", "bower_components", "vendor", "third_party", "third-party", "generated", "gen"}
+)
+# Build output and tool caches. Skipped only when walking a tree that is not a git checkout: a tracked file in such a
+# directory is source (Artemis has a Java package named `build`), and tracked build output belongs in the
+# repository's ignore file (analysis/ignore/<repo>.yml).
+BUILD_OUTPUT_DIRS = frozenset(
+    {"dist", "build", "out", "target", "coverage", ".gradle", ".venv", "venv", "__pycache__", ".next", ".angular"}
 )
 EXCLUDED_GLOBS = ("*.min.js", "*.min.mjs", "*.d.ts", "*.bundle.js", "*_pb2.py", "*.generated.*")
 
@@ -63,9 +67,10 @@ def language_of(path: str) -> Optional[str]:
     return LANGUAGE_BY_EXT.get(os.path.splitext(path)[1].lower())
 
 
-def is_excluded(path: str, extra_globs: Sequence[str] = ()) -> bool:
+def is_excluded(path: str, extra_globs: Sequence[str] = (), tracked: bool = True) -> bool:
     parts = path.split("/")
-    if any(p in EXCLUDED_DIRS for p in parts[:-1]):
+    dirs = EXCLUDED_DIRS if tracked else EXCLUDED_DIRS | BUILD_OUTPUT_DIRS
+    if any(p in dirs for p in parts[:-1]):
         return True
     name = parts[-1]
     if any(fnmatch(name, g) for g in EXCLUDED_GLOBS):
@@ -86,22 +91,35 @@ def _tracked(root: Path) -> Optional[List[str]]:
 
 def _walk(root: Path) -> Iterable[str]:
     for base, dirs, names in os.walk(str(root)):
-        dirs[:] = sorted(d for d in dirs if d not in EXCLUDED_DIRS)
+        dirs[:] = sorted(d for d in dirs if d not in EXCLUDED_DIRS and d not in BUILD_OUTPUT_DIRS)
         for name in names:
             yield os.path.relpath(os.path.join(base, name), str(root)).replace(os.sep, "/")
 
 
 def discover(root: Path, exclude: Sequence[str] = ()) -> List[SourceFile]:
     """Tracked files (or all files outside a git checkout) that are first-party source, sorted by path."""
+    return discover_with_ignored(root, exclude)[0]
+
+
+def discover_with_ignored(
+    root: Path, exclude: Sequence[str] = (), ignore: "Optional[IgnoreSpec]" = None
+) -> Tuple[List[SourceFile], Dict[str, str]]:
+    """Like ``discover``, and leaves out the source files the ignore file matches: (files, ignored path -> category)."""
     paths = _tracked(root)
+    tracked = paths is not None
     if paths is None:
         paths = list(_walk(root))
     found = []
+    ignored: Dict[str, str] = {}
     for path in paths:
         language = language_of(path)
-        if language is None or is_excluded(path, exclude):
+        if language is None or is_excluded(path, exclude, tracked):
             continue
         if not (root / path).is_file():  # deleted in the working tree, or a submodule entry
             continue
+        entry = ignore.match(path) if ignore else None
+        if entry is not None:
+            ignored[path] = entry.category
+            continue
         found.append(SourceFile(path=path, language=language, is_test=is_test_path(path)))
-    return sorted(found, key=lambda f: f.path)
+    return sorted(found, key=lambda f: f.path), dict(sorted(ignored.items()))

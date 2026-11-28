@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { joinFindings, validateFindings } from '../src/findings.js';
+import { joinFindings, lintExcluded, validateFindings } from '../src/findings.js';
 import { toViewerData } from '../src/viewer/emit.js';
 import { makeFindings, makeGraph, run, type FindingSpec } from './fixtures/build.js';
 
@@ -30,7 +30,7 @@ test('joins findings by path and counts unmatched ones', () => {
     const j = joinFindings(g, makeFindings(discovered, runs(), findings));
     assert.equal(j.attached, 4);
     assert.equal(j.attachedFiles, 2);
-    assert.deepEqual(j.block.unmatched, { findings: 2, files: 1, top: [{ path: 'src/gone/Old.java', count: 2 }] });
+    assert.deepEqual(j.block.unmatched, { findings: 2, files: 1, top: [{ path: 'src/gone/Old.java', count: 2 }], ignored: 0 });
     const ids = g.files.map((f) => f.id);
     const items = j.block.items;
     // sorted by file, then line
@@ -76,7 +76,8 @@ test('coverage falls back to the discovery rules when file_metrics are incomplet
     assert.ok(j.warnings.some((w) => w.includes('file_metrics')));
     const cov = Object.fromEntries(g.files.map((f, i) => [f.id, j.block.coverage[i]]));
     assert.notEqual(cov['src/a/B.java'], 0);
-    assert.equal(cov['build/Gen.java'], 0, 'build/ is excluded by the lint aggregator');
+    assert.notEqual(cov['build/Gen.java'], 0, 'a tracked file in build/ is source: the lint aggregator skips build output only outside a git checkout');
+    assert.ok(lintExcluded('src/generated/Gen.java') && lintExcluded('node_modules/x/i.js') && !lintExcluded('src/domain/build/BuildPlan.java'));
     assert.equal(cov['src/b/page.html'], 0);
 });
 

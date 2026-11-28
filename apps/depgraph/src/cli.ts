@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parse as parseYaml, stringify as toYaml } from 'yaml';
-import { scan } from './scan.js';
+import { scan, trackedFiles } from './scan.js';
+import { defaultIgnorePath, IgnoreError, loadIgnore, matchIgnore, summariseIgnore, type IgnoreSpec } from './ignore.js';
 import { extractImports } from './imports/index.js';
 import { buildGroups, suggestFeatures } from './groups/index.js';
 import { emitViewer } from './viewer/emit.js';
@@ -30,21 +31,24 @@ Options:
   --modules <file>     The developers' declared modules, YAML (default: modules/<repo name>.yml if it exists)
   --findings <file>    findings.json of the lint aggregator; adds the findings layer to the viewer
   --rules <file>       Repo-declared architecture rules, YAML (default: rules/<repo name>.yml if it exists)
+  --ignore <file>      Files to leave out, YAML (default: analysis/ignore/<repo name>.yml of this repository if it exists)
+  --no-ignore          Use no ignore file
   --history-months <n> Git history window for churn, hotspots, ownership and change coupling (default 12; 0 = off)
   --seeds <n>          Louvain/Leiden runs per algorithm for the clustering cross-check (default ${DEFAULT_SEEDS})
   --no-clustering      Skip comparing the feature groups with Louvain/Leiden groupings
   -h, --help           Show this help
 `;
 
-interface Options { repo: string; out?: string; features?: string; modules?: string; findings?: string; rules?: string; 'history-months'?: string; seeds?: string; noClustering?: boolean }
+interface Options { repo: string; out?: string; features?: string; modules?: string; findings?: string; rules?: string; ignore?: string; 'history-months'?: string; seeds?: string; noClustering?: boolean; noIgnore?: boolean }
 
 function parseArgs(argv: string[]): Options {
     const opts: Partial<Options> = {};
-    const valued = new Set(['out', 'features', 'modules', 'findings', 'rules', 'history-months', 'seeds']);
+    const valued = new Set(['out', 'features', 'modules', 'findings', 'rules', 'ignore', 'history-months', 'seeds']);
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         if (a === '-h' || a === '--help') { process.stdout.write(USAGE); process.exit(0); }
         if (a === '--no-clustering') { opts.noClustering = true; continue; }
+        if (a === '--no-ignore') { opts.noIgnore = true; continue; }
         if (a.startsWith('--')) {
             const [name, inline] = a.slice(2).split(/=(.*)/s, 2);
             if (!valued.has(name)) fail(`unknown option --${name}`);
@@ -85,6 +89,14 @@ if (existsSync(modulesPath)) {
 }
 const seeds = opts.seeds === undefined ? DEFAULT_SEEDS : Number(opts.seeds);
 if (!Number.isInteger(seeds) || seeds < 1) fail(`--seeds needs a positive integer, got ${opts.seeds}`);
+let ignore: IgnoreSpec | undefined;
+if (!opts.noIgnore) {
+    const ignorePath = opts.ignore ? path.resolve(opts.ignore) : defaultIgnorePath(name);
+    if (opts.ignore && !existsSync(ignorePath)) fail(`ignore file not found: ${ignorePath}`);
+    if (existsSync(ignorePath)) {
+        try { ignore = loadIgnore(ignorePath); } catch (e) { fail(e instanceof IgnoreError ? e.message : String(e)); }
+    } else console.error(`ignore: no ignore file at ${ignorePath}; every tracked source file is analysed`);
+}
 let lint: ReturnType<typeof readFindings> | undefined;
 if (opts.findings) {
     try { lint = readFindings(path.resolve(opts.findings)); } catch (e) { fail((e as Error).message); }
@@ -96,8 +108,18 @@ const time = <T>(label: string, fn: () => T): T => {
     return r;
 };
 
-const files = time('scan', () => scan(repoRoot));
-const { edges, unresolved } = time('imports', () => extractImports(repoRoot, files));
+const tracked = trackedFiles(repoRoot);
+const scanned = time('scan', () => scan(repoRoot, tracked));
+// Imports are resolved over every scanned file, so an import of an ignored file is dropped with it instead of being
+// counted as unresolved; then the ignored files and every edge touching them leave the graph.
+const isIgnored = (id: string): boolean => ignore !== undefined && matchIgnore(ignore, id) !== undefined;
+const files = scanned.filter((f) => !isIgnored(f.id));
+const imported = time('imports', () => extractImports(repoRoot, scanned));
+const kept = new Set(files.map((f) => f.id));
+const edges = imported.edges.filter((e) => kept.has(e.from) && kept.has(e.to));
+const unresolved = imported.unresolved.filter((u) => kept.has(u.from));
+const ignoredSummary = ignore ? summariseIgnore(ignore, tracked, scanned.filter((f) => !kept.has(f.id)).map((f) => ({ id: f.id, loc: f.loc.code })),
+    imported.edges.filter((e) => kept.has(e.from) && !kept.has(e.to)).length) : undefined;
 const declared: FeaturesFile | undefined = existsSync(featuresPath) ? parseYaml(readFileSync(featuresPath, 'utf8')) : undefined;
 const grouped = time('groups', () => buildGroups(files, edges, declared));
 
@@ -110,7 +132,7 @@ for (const f of files) {
 let commit: string | null = null;
 try { commit = execFileSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD']).toString().trim(); } catch { /* not a git repo */ }
 
-const graph: Graph = { repo: { name, root: repoRoot, commit }, files, edges, unresolved, ...grouped, totals };
+const graph: Graph = { repo: { name, root: repoRoot, commit }, files, edges, unresolved, ...grouped, totals, ...(ignoredSummary ? { ignored: ignoredSummary } : {}) };
 if (modulesSpec) graph.modules = assignModules(files, modulesSpec, modulesPath);
 if (!opts.noClustering) graph.clustering = time('clustering', () => compareClusterings(graph, { seeds }));
 mkdirSync(outDir, { recursive: true });
@@ -118,7 +140,7 @@ writeFileSync(path.join(outDir, 'graph.json'), JSON.stringify(graph));
 writeFileSync(path.join(outDir, 'features.suggested.yml'), toYaml(suggestFeatures(grouped.groups, grouped.unassigned)));
 let joined: JoinResult | undefined;
 if (lint) {
-    joined = time('findings', () => joinFindings(graph, lint!));
+    joined = time('findings', () => joinFindings(graph, lint!, isIgnored));
     for (const w of joined.warnings) console.error(`warning: ${w}`);
 }
 const history = months ? time('history', () => readHistory(repoRoot, months)) : null;
@@ -130,11 +152,15 @@ const arch = time('architecture', () => buildArch(graph, {
 writeFileSync(path.join(outDir, 'architecture.json'), JSON.stringify(arch));
 emitViewer(graph, outDir, joined?.block, arch);
 
+if (ignoredSummary) {
+    const s = ignoredSummary;
+    console.log(`ignore: ${s.source} matches ${s.tracked} tracked files; left out ${s.files} source files (${s.loc} LOC) and ${s.edges} dependencies into them: ${s.categories.filter((c) => c.files).map((c) => `${c.category} ${c.files}`).join(', ')}`);
+}
 console.log(`${name}: ${files.length} files, ${totals.loc.code} LOC, ${edges.length} edges (${unresolved.filter((u) => !u.external).length} unresolved internal), ${grouped.groups.length} groups, ${grouped.unassigned.length} unassigned files, ${grouped.cycles.length} group cycles`);
 if (joined) {
     const b = joined.block, u = b.unmatched;
     const notAnalysed = b.coverage.filter((c) => c === 0).length;
-    console.log(`findings: ${joined.attached} attached to ${joined.attachedFiles} files, ${u.findings} unmatched (${u.files} files)${u.top.length ? `, e.g. ${u.top.slice(0, 3).map((t) => `${t.path} (${t.count})`).join(', ')}` : ''}; ${notAnalysed} of ${files.length} files not analysed by any backend`);
+    console.log(`findings: ${joined.attached} attached to ${joined.attachedFiles} files, ${u.ignored ? `${u.ignored} on ignored files left out, ` : ''}${u.findings} unmatched (${u.files} files)${u.top.length ? `, e.g. ${u.top.slice(0, 3).map((t) => `${t.path} (${t.count})`).join(', ')}` : ''}; ${notAnalysed} of ${files.length} files not analysed by any backend`);
 }
 const rp = arch.repo;
 console.log(`architecture: propagation cost ${rp.propagationCost}, largest file cycle ${rp.largestCycle}, ${rp.mutualPairs} mutual group pairs (cut ${rp.cutImports} imports)`

@@ -915,6 +915,17 @@
   }
   const filterNote = () => (S.hideTests || S.kinds.some((k) => !k) ? `<div class="note">Filters active: ${[S.hideTests ? 'tests hidden' : '', ...KINDS.filter((k, i) => !S.kinds[i]).map((k) => k + ' edges hidden')].filter(Boolean).join(', ')}.</div>` : '');
 
+  /** What the repository's ignore file left out (D.ignored, from analysis/ignore/<repo>.yml): per category the files and why. */
+  function ignoredHTML() {
+    const I = D.ignored;
+    if (!I) return '<h2>Left out <span>no ignore file</span></h2><div class="note">Every tracked source file is analysed: there is no analysis/ignore file for this repository.</div>';
+    const rows = I.categories.map((c) => `<details class="row ign"><summary><span class="cnt">${fmt(c.files)}</span><div class="pp"><b>${esc(c.label)}</b><div class="to">${fmt(c.tracked)} tracked files${c.files ? ` · ${short(c.loc)} lines of code` : ''}</div></div></summary>
+        <div class="locs">${c.reasons.map((r) => `<div class="note">${esc(r)}</div>`).join('')}${c.examples.length ? `<div class="note mono">e.g. ${c.examples.map(esc).join(', ')}</div>` : ''}</div></details>`).join('');
+    return `<h2>Left out <span>${esc(I.source)}</span></h2>
+      <div class="note">${fmt(I.files)} source files (${short(I.loc)} lines of code) are not in the graph, the findings, the metrics, the history or the groupings, nor are the ${fmt(I.edges)} dependencies into them; ${fmt(I.tracked)} tracked files match the ignore file in all. Per category: source files left out, then all matching tracked files. Open a row for the reasons.</div>
+      <div class="ignlist">${rows}</div>`;
+  }
+
   function showSummary() {
     S.edgePanel = null; S.redraw = showSummary;
     const T = D.totals;
@@ -931,12 +942,14 @@
         <div><div class="v">${fmt(NG)}</div><div class="k">groups · ${declared} declared, ${inferred} inferred</div></div>
         <div><div class="v">${fmt(AG.sccs.length)}</div><div class="k">group cycles</div></div>
         <div><div class="v">${fmt(gStart[UN + 1] - gStart[UN])}</div><div class="k">unassigned files</div></div>
+        ${D.ignored ? `<div><div class="v">${fmt(D.ignored.files)}</div><div class="k">files left out · ${D.ignored.categories.filter((c) => c.files).length} kinds</div></div>` : ''}
       </div>
       <div class="note">${fmt(T.loc.comment)} comment and ${fmt(T.loc.blank)} blank lines. ${fmt(D.unresolved.internal)} imports did not resolve to a repo file (${fmt(D.unresolved.external)} more point outside the repo).</div>
       <h2>Languages <span>cloc-style totals</span></h2>
       <table class="t"><thead><tr><th>Language</th><th>Files</th><th>Code</th><th>Comment</th><th>Blank</th></tr></thead><tbody>
         ${langs.map(([l, v]) => `<tr><td><span class="lang"><i style="background:${langColor(l)}"></i>${esc(l)}</span></td><td>${fmt(v.files)}</td><td>${fmt(v.code)}</td><td>${fmt(v.comment)}</td><td>${fmt(v.blank)}</td></tr>`).join('')}
       </tbody><tfoot><tr><td>Total</td><td>${fmt(T.files)}</td><td>${fmt(T.loc.code)}</td><td>${fmt(T.loc.comment)}</td><td>${fmt(T.loc.blank)}</td></tr></tfoot></table>
+      ${ignoredHTML()}
       <h2>Feature groups <span>by lines of code</span></h2>
       <div class="list">${groupsByLoc.map((g) => `<div class="it" data-act="group" data-g="${g.idx}"><span class="n"><span class="sw ${g.source}" style="width:9px;height:9px;margin-right:7px;vertical-align:-1px"></span>${esc(g.name)}</span><span class="c">${fmt(AG.cnt[g.idx])} files · ${short(AG.loc[g.idx])} LOC · ${pct(g.metrics.cohesion)} cohesive</span><span class="bar"><i style="width:${(100 * AG.loc[g.idx]) / maxLoc}%"></i></span></div>`).join('')}</div>
       ${CL ? CL.summaryHTML() : ''}

@@ -16,6 +16,7 @@ const KINDS = ['import', 'template', 'http'] as const;
  * v3 added the optional `clustering` block (as in graph.json; absent with --no-clustering) and the optional `modules`
  * block (the developers' declared modules); `membership` and `file_module` arrays are aligned with `files`, which keep
  * graph.json's file order.
+ * The optional `ignored` block (graph.ignored) says how many files the repository's ignore file left out, per category with the reasons.
  * The optional `arch` block (architecture rules and layer 1 metrics, assets/arch.js) is the ArchResult with per-file
  * boolean columns as 0/1; viewers that do not know it ignore it.
  */
@@ -36,6 +37,7 @@ export interface ViewerData {
     clustering?: ClusteringResult;
     /** The developers' declared modules: names, and per file the index into names (-1 = none). Absent without a modules file. */
     modules?: { file: string; source: DeclaredModules['source']; note: string | null; names: string[]; file_module: number[] };
+    ignored?: Graph['ignored'];
 }
 
 export type ViewerArch = Omit<ArchResult, 'files'> & { files: Omit<ArchResult['files'], 'prod' | 'abstract'> & { prod: number[]; abstract: number[] } };
@@ -111,6 +113,7 @@ export function toViewerData(graph: Graph, findings?: ViewerFindings, arch?: Arc
         ...(arch ? { arch: toViewerArch(arch) } : {}),
         ...(graph.clustering ? { clustering: graph.clustering } : {}),
         ...(graph.modules ? { modules: viewerModules(graph.modules) } : {}),
+        ...(graph.ignored ? { ignored: graph.ignored } : {}),
     };
 }
 

@@ -13,7 +13,8 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from . import fingerprint
 from .backends.base import Backend, BackendOutput, ScanContext, SkipRun
-from .files import SourceFile, discover, is_test_path
+from .files import SourceFile, discover_with_ignored, is_test_path
+from .ignore import IgnoreSpec, summarise
 from .model import CATEGORIES, SEVERITIES, FileMetric, Finding, RunInfo, ScanResult, Target, finding_sort_key
 from .toolcache import cache_root
 
@@ -117,12 +118,19 @@ def scan(
     name: Optional[str] = None,
     cache: Optional[Path] = None,
     log: Callable[[str], None] = print,
+    ignore: Optional[IgnoreSpec] = None,
 ) -> Tuple[ScanResult, dict]:
-    """Scan ``root`` and return the result and a run log (timings; not part of the result)."""
+    """Scan ``root`` and return the result and a run log (timings; not part of the result).
+
+    With ``ignore`` the source files it matches are never given to a backend, and findings or metrics a backend
+    still reports for them (a repository configuration can scan whole directories) are dropped.
+    """
     root = Path(root).resolve()
     if not root.is_dir():
         raise NotADirectoryError(str(root))
-    files = discover(root, exclude)
+    files, ignored = discover_with_ignored(root, exclude, ignore)
+    if ignore is not None:
+        log("ignore: %s leaves out %d source files" % (ignore.source, len(ignored)))
     if not include_tests:
         files = [f for f in files if not f.is_test]
     known = {f.path: f for f in files}
@@ -147,12 +155,19 @@ def scan(
         run_log["runs"].append({"backend": info.backend, "ruleset": info.ruleset, "status": info.status, "seconds": round(elapsed, 2)})
         if output is None:
             continue
+        if ignore is not None:
+            kept = [f for f in output.findings if ignore.match(f.path) is None]
+            info.finding_count -= len(output.findings) - len(kept)
+            output.findings = kept
+            output.file_metrics = [m for m in output.file_metrics if ignore.match(m.path) is None]
         result.findings.extend(output.findings)
         for metric in output.file_metrics:
             metrics.setdefault(metric.path, metric)
     fingerprint.assign(result.findings, fingerprint.read_lines(root))
     result.findings.sort(key=finding_sort_key)
     result.file_metrics = [metrics[p] for p in sorted(metrics)]
+    if ignore is not None:
+        result.ignored = summarise(ignore, ignored)
     run_log["seconds"] = round(time.time() - started, 2)
     return result, run_log
 

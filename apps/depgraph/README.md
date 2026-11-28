@@ -25,6 +25,8 @@ npm run depgraph -- --help
 | `--modules <file>` | The developers' declared modules as YAML ([format](modules/README.md); default `modules/<repo name>.yml` when it exists); adds them to the [groupings comparison](#clustering-cross-check) |
 | `--findings <file>` | `findings.json` of the [lint aggregator](../lint-aggregator/README.md); adds the findings layer |
 | `--rules <file>` | Repo-declared architecture rules as YAML (default `rules/<repo name>.yml` when it exists); format in [rules/README.md](rules/README.md) |
+| `--ignore <file>` | Files to leave out as YAML (default `analysis/ignore/<repo name>.yml` of this repository when it exists); [format](../../analysis/ignore/README.md) |
+| `--no-ignore` | Use no ignore file |
 | `--history-months <n>` | Git history window for churn, hotspots, ownership and change coupling (default 12; `0` turns history off) |
 | `--seeds <n>` | Runs per algorithm for the [clustering cross-check](#clustering-cross-check) (default 5) |
 | `--no-clustering` | Skip the clustering cross-check |
@@ -43,7 +45,10 @@ checkout ──depgraph: scan, imports, groups ┴─> graph.json + graph-data.j
 ```
 
 1. `src/scan.ts` lists tracked source files with line counts, `src/imports/` resolves Java, TypeScript, Angular template and HTTP dependencies, `src/groups/` builds feature groups.
+   `src/ignore.ts` reads the repository's [ignore file](../../analysis/ignore/README.md): imports are resolved over every scanned file, then the ignored files and every edge touching them leave the graph, so nothing downstream (findings, metrics, history, clustering, groupings) sees them and an import of an ignored file is not counted as unresolved.
+   `graph.ignored` (and the viewer data's `ignored` block) holds per category the tracked files matched, the source files and lines left out, the reasons and a few examples; the repository summary in the viewer shows it under "Left out".
 2. `src/findings.ts` reads `findings.json` (`schema_version` 1), attaches each finding to the graph file with the same repository-relative path and records per file which lint aggregator runs analysed it.
+   Findings on ignored files (from a scan without the ignore file) are dropped and counted apart from unmatched ones.
    The build prints attached and unmatched counts and warns when `findings.target.commit` differs from the checkout's `HEAD`; the viewer data carries that flag.
 3. `src/clustering/` compares the feature groups with Louvain and Leiden groupings of the file graph and stores the result as `graph.clustering` (see below).
 4. `src/viewer/emit.ts` writes the viewer data (`v: 3`): column-oriented files and edges, plus the optional `clustering` block (as in `graph.json`) and the optional `findings` block (interned rule, backend, category and message tables, one column per finding field, a coverage bitmask per file, the runs and unmatched counts).
@@ -54,8 +59,9 @@ checkout ──depgraph: scan, imports, groups ┴─> graph.json + graph-data.j
 ### Feature groups
 
 Groups come from three sources, in this order of trust: a declared features file (`--features`, picomatch globs per group), directory names that recur across feature roots (for example `src/main/java/.../exam/` and `src/main/webapp/app/exam/`), and import-graph placement of leftovers.
+Leftover files are never grouped across feature roots, and the files of a separate package (a feature root no directory group reaches, such as a UI library) join only that package's group, so a library's component is not filed under the app feature that uses it most.
 Each run writes `features.suggested.yml` with the groups it found; copy it to `features/<repo>.yml` and edit it to fix the grouping.
-For Artemis there is no declared file yet, so all 47 groups are inferred.
+For Artemis there is no declared file yet, so all 41 groups are inferred (47 without the ignore file).
 
 ### Analysis coverage
 
@@ -95,7 +101,7 @@ In the viewer, the **Groupings** button (key `C`) opens the comparison and regro
 Group and file panels list the groups of each grouping they fall into, and the repository summary has the headline numbers.
 The test and edge-kind filters do not change these numbers.
 
-Artemis `d8fc451` (5 seeds):
+Artemis `d8fc451` (5 seeds), without the ignore file:
 
 | Graph | Grouping | Groups | Modularity | NMI vs groups | ARI vs groups | Seed-to-seed ARI |
 | --- | --- | ---: | ---: | --- | --- | --- |
@@ -116,7 +122,9 @@ The three groupings of the same 8,681 files (all languages):
 | Developer modules and feature groups | 1.00 | 1.00 |
 | Louvain and Leiden clusters | 0.61 | 0.27 |
 
-On Artemis the inferred feature groups reproduce the developer modules wherever both apply (8,282 files): both come from the folder names that recur in the server packages and the client folders. The feature groups add groups for code outside the declared modules (scripts, docs, unassigned files).
+On Artemis the inferred feature groups reproduce the developer modules wherever both apply (8,282 files): both come from the folder names that recur in the server packages and the client folders. Without the ignore file the feature groups add groups for code outside the declared modules (scripts, docs, unassigned files).
+
+With `analysis/ignore/artemis.yml` (the default) the same comparison covers 8,057 files: feature groups 39 (modularity 0.43); Louvain 47 clusters (0.63), NMI 0.37 and ARI 0.07 against the groups, seed-to-seed ARI 0.82; Leiden 28 clusters (0.56), NMI 0.38 and ARI 0.11, seed-to-seed ARI 0.27; Louvain and Leiden agree more (NMI 0.65, ARI 0.38). The files left out were easy matches (each script or template folder was both its own group and its own cluster), so agreement with the groups drops slightly.
 
 On the Java server the numbers match the research (about 20 Louvain communities, NMI about 0.5, seed-to-seed ARI well below 1); groups such as `exercise` and `assessment`, or `atlas` and `lecture`, land in one cluster.
 On the whole repository the clusters separate server and client code of a feature, which the feature groups join on purpose, so NMI is lower there.
@@ -201,7 +209,8 @@ When `findings.target.commit` differs from the checkout, a warning stays in the 
 - Java is covered by three backends and TypeScript by two, and several backends report complexity, so densities are not comparable across languages; use the backend filter. The lint aggregator README states the same limit.
 - Coverage is derived, not reported by the tools (see above); partial runs mark all files of their languages as covered.
 - Large import cycles flatten transitive dependents: on Artemis 1,051 Java files form one cycle, so every file in it has the same transitive count (about 6,400). Reach therefore also counts direct dependents, which still separate heavily used files inside the cycle, and the viewer marks files in a cycle ("in a cycle of N files").
-- Files the lint aggregator excludes (for example directories named `build`, `generated` or `dist`, and `*.generated.*` files) are not analysed even when they are first-party code; on Artemis that hides 6 Java files in a `build` package.
+- Files the lint aggregator excludes (directories named `generated`, `gen`, `vendor` or `node_modules`, and minified, declaration and `*.generated.*` files) are not analysed even when they are first-party code. Tracked files in build-output directories such as `build` are analysed (on Artemis the Java package `programming/domain/build`).
+- Ignoring a file drops its dependencies too: on Artemis the 621 imports of the generated OpenAPI client (and 9 HTTP calls it makes to Spring controllers) leave the graph with it, so client code that reaches the server only through the generated services shows no dependency on the server.
 - Dependencies come from static imports, Angular templates and matched HTTP calls only; reflection, dependency injection by type and dynamic imports are not seen.
 - Architecture metrics are file-level on the import graph; the research measured classes with jdeps on bytecode. On Artemis the module rule matches the research (2,107 file pairs in 248 module pairs against 2,106 in 247), but propagation cost is higher on the file graph (Java 0.23 against 0.109 on the class graph).
 - Repo rules do not apply a repository's own exemptions (for Artemis the per-module `getIgnoredClasses()`), so modules with a check can still show violations their check tolerates.
@@ -216,4 +225,4 @@ npm run typecheck
 npm test
 ```
 
-`tests/findings.test.ts` covers the join, coverage, commit check and validation; `tests/quality.test.ts` covers the analytics and `tests/arch.test.ts` the architecture layer (rules, graph metrics, history, class level, Fix first, determinism) on small hand-built fixtures in `tests/fixtures/`; `tests/clustering.test.ts` covers NMI, ARI, modularity, stability and composition on synthetic partitions and graphs, and both algorithms on two joined cliques; `tests/groupings.test.ts` covers the declared-module mapping, the pairwise comparison of groupings, the viewer's cross table and the regrouping transforms (`groupings.js`: boxes per grouping, cluster names, edges between boxes).
+`tests/findings.test.ts` covers the join, coverage, commit check and validation; `tests/quality.test.ts` covers the analytics and `tests/arch.test.ts` the architecture layer (rules, graph metrics, history, class level, Fix first, determinism) on small hand-built fixtures in `tests/fixtures/`; `tests/clustering.test.ts` covers NMI, ARI, modularity, stability and composition on synthetic partitions and graphs, and both algorithms on two joined cliques; `tests/ignore.test.ts` covers the ignore file (the shared glob cases, validation, the summary, findings on ignored files); `tests/groups.test.ts` the leftover grouping across feature roots; `tests/groupings.test.ts` covers the declared-module mapping, the pairwise comparison of groupings, the viewer's cross table and the regrouping transforms (`groupings.js`: boxes per grouping, cluster names, edges between boxes).
