@@ -13,7 +13,8 @@ import { readHistory } from './arch/history.js';
 import { productionCode, scanDeclarations } from './arch/metrics.js';
 import { validateRules } from './arch/rules.js';
 import type { RulesFile } from './arch/types.js';
-import { compareClusterings, DEFAULT_SEEDS } from './clustering/index.js';
+import { DEFAULT_SEEDS, runClusterings, type ClusterRuns } from './clustering/index.js';
+import { driftSnapshot, intendedGroupings, type DriftSnapshot } from './drift/index.js';
 import { assignModules, validateModules } from './modules.js';
 import type { FeaturesFile, Graph, Loc } from './types.js';
 
@@ -35,15 +36,16 @@ Options:
   --no-ignore          Use no ignore file
   --history-months <n> Git history window for churn, hotspots, ownership and change coupling (default 12; 0 = off)
   --seeds <n>          Louvain/Leiden runs per algorithm for the clustering cross-check (default ${DEFAULT_SEEDS})
-  --no-clustering      Skip comparing the feature groups with Louvain/Leiden groupings
+  --no-clustering      Skip comparing the feature groups with Louvain/Leiden groupings (and the grouping drift)
+  --drift-baseline <f> drift.json of an earlier build (e.g. an older commit) to compare the grouping drift with
   -h, --help           Show this help
 `;
 
-interface Options { repo: string; out?: string; features?: string; modules?: string; findings?: string; rules?: string; ignore?: string; 'history-months'?: string; seeds?: string; noClustering?: boolean; noIgnore?: boolean }
+interface Options { repo: string; out?: string; features?: string; modules?: string; findings?: string; rules?: string; ignore?: string; 'history-months'?: string; seeds?: string; 'drift-baseline'?: string; noClustering?: boolean; noIgnore?: boolean }
 
 function parseArgs(argv: string[]): Options {
     const opts: Partial<Options> = {};
-    const valued = new Set(['out', 'features', 'modules', 'findings', 'rules', 'ignore', 'history-months', 'seeds']);
+    const valued = new Set(['out', 'features', 'modules', 'findings', 'rules', 'ignore', 'history-months', 'seeds', 'drift-baseline']);
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         if (a === '-h' || a === '--help') { process.stdout.write(USAGE); process.exit(0); }
@@ -97,6 +99,11 @@ if (!opts.noIgnore) {
         try { ignore = loadIgnore(ignorePath); } catch (e) { fail(e instanceof IgnoreError ? e.message : String(e)); }
     } else console.error(`ignore: no ignore file at ${ignorePath}; every tracked source file is analysed`);
 }
+let baseline: DriftSnapshot | null = null;
+if (opts['drift-baseline']) {
+    try { baseline = JSON.parse(readFileSync(path.resolve(opts['drift-baseline']), 'utf8')) as DriftSnapshot; } catch (e) { fail(`--drift-baseline: ${(e as Error).message}`); }
+    if (!baseline || !Array.isArray(baseline.groups) || !Array.isArray(baseline.files)) fail('--drift-baseline: not a drift.json file');
+}
 let lint: ReturnType<typeof readFindings> | undefined;
 if (opts.findings) {
     try { lint = readFindings(path.resolve(opts.findings)); } catch (e) { fail((e as Error).message); }
@@ -134,7 +141,8 @@ try { commit = execFileSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD']).toStri
 
 const graph: Graph = { repo: { name, root: repoRoot, commit }, files, edges, unresolved, ...grouped, totals, ...(ignoredSummary ? { ignored: ignoredSummary } : {}) };
 if (modulesSpec) graph.modules = assignModules(files, modulesSpec, modulesPath);
-if (!opts.noClustering) graph.clustering = time('clustering', () => compareClusterings(graph, { seeds }));
+let runs: ClusterRuns | undefined;
+if (!opts.noClustering) { runs = time('clustering', () => runClusterings(graph, { seeds })); graph.clustering = runs.result; }
 mkdirSync(outDir, { recursive: true });
 writeFileSync(path.join(outDir, 'graph.json'), JSON.stringify(graph));
 writeFileSync(path.join(outDir, 'features.suggested.yml'), toYaml(suggestFeatures(grouped.groups, grouped.unassigned)));
@@ -148,8 +156,14 @@ const arch = time('architecture', () => buildArch(graph, {
     rules, lint, history,
     declarations: scanDeclarations(repoRoot, graph, productionCode(graph)),
     sourceBase: sourceBase(repoRoot, commit, lint?.target.remote_url ?? null),
+    drift: runs ? { cg: runs.cg, nodeFile: runs.nodeFile, runs: runs.runs, refs: runs.refs, groupings: intendedGroupings(graph, graph.modules?.shared ?? []), baseline } : null,
 }));
 writeFileSync(path.join(outDir, 'architecture.json'), JSON.stringify(arch));
+if (arch.drift) {
+    let date: string | null = null;
+    try { date = execFileSync('git', ['-C', repoRoot, 'log', '-1', '--format=%cI']).toString().trim() || null; } catch { /* not a git repo */ }
+    writeFileSync(path.join(outDir, 'drift.json'), JSON.stringify(driftSnapshot(graph, arch.drift, date)));
+}
 emitViewer(graph, outDir, joined?.block, arch);
 
 if (ignoredSummary) {
@@ -174,6 +188,11 @@ if (graph.clustering) {
         : `${a.algorithm} ${a.status}: ${a.reason}`);
     console.log(`clustering: ${c.graph.nodes} files, ${c.groups.count} groups (modularity ${c.groups.modularity.toFixed(2)}); ${parts.join('; ')}`);
     console.log(`groupings: ${c.pairs.map((p) => `${p.a}~${p.b} NMI ${p.nmi.toFixed(2)} ARI ${p.ari.toFixed(2)}`).join(', ')}`);
+}
+if (arch.drift) {
+    const d = arch.drift, g = d.groupings.find((x) => x.id === d.primary)!, s = g.summary;
+    console.log(`drift (${g.name.toLowerCase()}, ${d.runs} runs): ${s.misplaced} misplaced files, ${s.splitGroups} split groups, ${s.fusedClusters} fused clusters; agreement ${s.agreement.toFixed(2)}, ${Math.round(s.crossShare * 100)}% of dependencies cross groups`);
+    if (d.history) { const h = d.history; console.log(`drift since ${h.baseline.date ?? h.baseline.commit}: ${h.newMisplaced.length} newly misplaced existing files, ${h.misplacedNewFiles} misplaced new files, ${h.stillMisplaced} still misplaced, ${h.resolved} resolved`); }
 }
 if (graph.modules) console.log(`modules: ${graph.modules.modules.length} declared modules, ${graph.modules.assigned} of ${files.length} files assigned (${modulesPath})`);
 console.log(`viewer: ${path.join(outDir, 'index.html')}`);

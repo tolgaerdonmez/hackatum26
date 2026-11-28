@@ -189,10 +189,18 @@ export function graphMetrics(graph: Graph, prod: boolean[], decl: { typed: boole
         byLanguage[lang] = { files: pc.files, propagationCost: r3(pc.cost) };
     }
 
-    // groups
     const index = new Map<string, number>(graph.files.map((f, i) => [f.id, i]));
-    const fg = fileGroups(graph, index);
-    const G = graph.groups.length;
+    const { groups, mutual } = groupArch(graph, prod, decl, fileGroups(graph, index), graph.groups.length);
+    return { fanIn, fanOut, hub, cycle, groups, propagationCost: r3(all.cost), byLanguage, largestCycle, filesInCycles, mutual };
+}
+
+/**
+ * Ca, Ce, I, A, D, hub and mutual pairs for any grouping of the files: `fg` gives the group per file (-1 = none) and
+ * `G` the number of groups. Used for the feature groups and for the developer modules.
+ */
+export function groupArch(graph: Graph, prod: boolean[], decl: { typed: boolean[]; abstract: boolean[] }, fg: number[], G: number): { groups: GroupArch[]; mutual: MutualPair[] } {
+    const n = graph.files.length;
+    const index = new Map<string, number>(graph.files.map((f, i) => [f.id, i]));
     const ca = Array.from({ length: G }, () => new Set<number>());
     const ce = Array.from({ length: G }, () => new Set<number>());
     const dep = Array.from({ length: G }, () => new Set<number>());
@@ -211,7 +219,7 @@ export function graphMetrics(graph: Graph, prod: boolean[], decl: { typed: boole
             (pairEdges.get(k) ?? pairEdges.set(k, []).get(k)!).push({ from: a, to: b, line: e.line });
         }
     }
-    const groups: GroupArch[] = graph.groups.map((_, gi) => {
+    const groups: GroupArch[] = Array.from({ length: G }, (_, gi) => {
         let files = 0, typed = 0, abs = 0;
         for (let i = 0; i < n; i++) if (fg[i] === gi && prod[i]) { files++; if (decl.typed[i]) { typed++; if (decl.abstract[i]) abs++; } }
         const Ca = ca[gi].size, Ce = ce[gi].size;
@@ -234,6 +242,5 @@ export function graphMetrics(graph: Graph, prod: boolean[], decl: { typed: boole
     }
     // cheapest cut first; among equal cuts the most lopsided pair (clearest intended direction) first
     mutual.sort((x, y) => x.cut.length - y.cut.length || Math.max(y.ab, y.ba) - Math.max(x.ab, x.ba) || x.a - y.a || x.b - y.b);
-
-    return { fanIn, fanOut, hub, cycle, groups, propagationCost: r3(all.cost), byLanguage, largestCycle, filesInCycles, mutual };
+    return { groups, mutual };
 }

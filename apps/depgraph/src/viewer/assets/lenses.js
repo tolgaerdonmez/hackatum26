@@ -1055,6 +1055,7 @@
       if (st.rule && st.lens === 'rules') p.set('rule', ruleKeyName(st.rule));
       if (st.depth !== Infinity && st.lens === 'blast') p.set('depth', String(st.depth));
       if (st.lens === 'arch' && A.metric !== 'fix') p.set('metric', A.metric);
+      if (ctx.metricsPage) ctx.metricsPage.hashParams(p);
       const h = '#' + [...p.entries()].map(([k, x]) => k + '=' + encodeURIComponent(x).replace(/%2F/g, '/').replace(/%3A/g, ':').replace(/%2C/g, ',').replace(/%7E/g, '~')).join('&');
       if (location.hash === h) return;
       try { history.replaceState(null, '', h); } catch (e) { location.replace(h); }

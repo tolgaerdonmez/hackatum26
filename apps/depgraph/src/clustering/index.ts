@@ -201,6 +201,21 @@ export function compareGroupings(cg: ClusterGraph, groupings: NodeGrouping[]): {
 
 /** Clusters the graph's files and compares the result with its feature groups. Deterministic for a given graph. */
 export function compareClusterings(graph: Graph, opts: ClusterOptions = {}): ClusteringResult {
+    return runClusterings(graph, opts).result;
+}
+
+/** Every seed run behind a ClusteringResult: the clustered graph, its nodes' file indexes and the labelling of each run. */
+export interface ClusterRuns {
+    result: ClusteringResult;
+    cg: ClusterGraph;
+    nodeFile: number[];
+    runs: { algorithm: Algorithm; seed: number; labels: number[] }[];
+    /** Index into `runs` of each algorithm's reference run. */
+    refs: Map<string, number>;
+}
+
+/** compareClusterings, keeping the labelling of every run (for the drift metrics, src/drift/). */
+export function runClusterings(graph: Graph, opts: ClusterOptions = {}): ClusterRuns {
     const seedCount = opts.seeds ?? DEFAULT_SEEDS;
     if (!Number.isInteger(seedCount) || seedCount < 1) throw new Error(`seeds must be a positive integer, got ${seedCount}`);
     const seeds = Array.from({ length: seedCount }, (_, i) => i + 1);
@@ -211,12 +226,17 @@ export function compareClusterings(graph: Graph, opts: ClusterOptions = {}): Clu
     const run = opts.detect ?? detect;
     // Unassigned files are singletons for modularity: being in no group is not a group.
     const groupLabels = cg.groups.map((g, i) => g ?? `${UNASSIGNED}:${i}`);
+    const runs: ClusterRuns['runs'] = [];
+    const refs = new Map<string, number>();
     const algorithms = (opts.algorithms ?? ALGORITHMS).map((algorithm) => {
         if (!cg.edges.length) return notRun(algorithm, 'skipped', 'the graph has no edges', nFiles);
         try {
             const labellings = run(algorithm, cg, seeds);
             if (labellings.length !== seeds.length || labellings.some((l) => l.length !== cg.nodes.length)) throw new Error('one labelling per seed and node expected');
-            return evaluate(algorithm, cg, seeds, labellings, fileIndex, nFiles);
+            const evaluated = evaluate(algorithm, cg, seeds, labellings, fileIndex, nFiles);
+            refs.set(algorithm, runs.length + seeds.indexOf(evaluated.referenceSeed));
+            labellings.forEach((labels, k) => runs.push({ algorithm, seed: seeds[k], labels }));
+            return evaluated;
         } catch (e) {
             return notRun(algorithm, 'failed', (e as Error).message, nFiles);
         }
@@ -231,7 +251,7 @@ export function compareClusterings(graph: Graph, opts: ClusterOptions = {}): Clu
     if (graph.modules) groupings.push({ id: 'modules', kind: 'declared', name: 'Developer modules', labels: nodeFile.map((f) => graph.modules!.assignment[f]) });
     groupings.push({ id: 'features', kind: 'features', name: 'Feature groups', labels: cg.groups });
     const compared = compareGroupings(cg, groupings);
-    return {
+    const result: ClusteringResult = {
         scope: { tests, kinds: KINDS, seeds },
         graph: { nodes: cg.nodes.length, edges: cg.edges.length, totalWeight, unconnected: cg.unconnected, grouped: cg.groups.filter((g) => g !== null).length },
         groups: { count: new Set(cg.groups.filter((g) => g !== null)).size, modularity: round(modularity(cg.nodes.length, cg.edges, groupLabels)) },
@@ -239,4 +259,5 @@ export function compareClusterings(graph: Graph, opts: ClusterOptions = {}): Clu
         groupings: compared.groupings,
         pairs: compared.pairs,
     };
+    return { result, cg, nodeFile, runs, refs };
 }

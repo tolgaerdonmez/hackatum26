@@ -3,6 +3,7 @@
  * "Fix first" ranking. Files are referenced by their index in `Graph.files` (the same order as the viewer data).
  * Every list is sorted deterministically, so the same checkout, findings and rules give byte-identical output.
  */
+import type { DriftResult, DriftType } from '../drift/index.js';
 
 /** `rules/<repo>.yml`: the repository's own architecture rules, as stated by the repository. */
 export interface RulesFile {
@@ -160,7 +161,7 @@ export interface GodClass {
     tcc: number | null;
 }
 
-export type FixKind = 'hotspot' | 'boundary' | 'cycle' | 'coupling';
+export type FixKind = 'hotspot' | 'boundary' | 'cycle' | 'coupling' | 'drift';
 
 export interface FixItem {
     kind: FixKind;
@@ -178,6 +179,8 @@ export interface FixItem {
     pair?: [number, number];
     /** Code locations behind the item (first few), file index and line. */
     at: Violation[];
+    /** Drift items: the kind of drift and its index into the primary grouping's drift findings. */
+    drift?: { type: DriftType; index: number };
 }
 
 /** Everything the architecture layer computed; written to architecture.json and (column-oriented) to the viewer. */
@@ -230,4 +233,8 @@ export interface ArchResult {
     /** Findings that look like duplication (CPD and similar), per file; empty when no backend reports them. */
     duplication: { file: number; count: number }[];
     fixFirst: FixItem[];
+    /** Layer 1 group metrics over the developers' declared modules (names as in Graph.modules); null without a modules file. */
+    modules: { names: string[]; groups: GroupArch[]; mutual: MutualPair[]; cutImports: number } | null;
+    /** Grouping drift (src/drift/); null without clustering. */
+    drift: DriftResult | null;
 }

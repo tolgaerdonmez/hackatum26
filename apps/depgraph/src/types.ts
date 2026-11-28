@@ -118,6 +118,8 @@ export interface ModulesFile {
     note?: string;
     modules: { name: string; scope: string[]; module: string }[];
     aliases?: Record<string, string>;
+    /** Shared kernel modules everybody may use (e.g. core); depending on them says nothing about where a file belongs (drift). */
+    shared?: string[];
 }
 
 export interface DeclaredModules {
@@ -133,6 +135,10 @@ export interface DeclaredModules {
     entries: { name: string; files: number }[];
     /** Module per file, aligned with Graph.files; null = no module. */
     assignment: (string | null)[];
+    /** Name of the entry that assigned the file (its part, e.g. server or client), aligned with Graph.files; null = no module. */
+    part: (string | null)[];
+    /** Shared kernel modules (the file's `shared` list), sorted. */
+    shared: string[];
 }
 
 /** One way of grouping the clustered files, compared with the others in ClusteringResult.pairs. */

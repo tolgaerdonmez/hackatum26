@@ -9,6 +9,10 @@ note: >-
   mirrors them as folders below src/main/webapp/app, so a server package and a client folder with the same name are one
   module. Client-only folders (foundation, shared-ui, openapi, ...) are modules of their own. Files directly in the root
   package or the app folder belong to no module.
+# Shared kernels: everybody may use them, so depending on them says nothing about where a file belongs (grouping drift).
+# core is the module-access rule's shared kernel (rules/artemis.yml); shared, shared-ui and foundation are the client's
+# common components, UI library wrappers and app foundations.
+shared: [core, shared, shared-ui, foundation]
 modules:
   - name: server
     scope: ["src/main/java/de/tum/cit/aet/artemis/**", "src/test/java/de/tum/cit/aet/artemis/**"]
