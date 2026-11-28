@@ -144,8 +144,8 @@ test('dataset score: component recall, naming, edges and layer direction from a 
     assert.equal(s.componentRecall, 1);
     assert.equal(s.componentPrecision, 0.75);
     assert.equal(s.naming, 0.333);
-    assert.deepEqual([s.edges.hit, s.edges.reference, s.edges.truth], [2, 3, 2]);
-    assert.deepEqual(s.edges.extra, ['Logic>UI']);
+    assert.deepEqual([s.edges!.hit, s.edges!.reference, s.edges!.truth], [2, 3, 2]);
+    assert.deepEqual(s.edges!.extra, ['Logic>UI']);
     assert.deepEqual(s.layerDirection, { pairs: 3, correct: 2, score: 0.667, wrong: ['Logic>UI'] });
     assert.equal(score(truth, ref, m, false).components, 4);
 });
@@ -161,4 +161,13 @@ test('externals are matchable entities with edges from the modules that use them
     const fs = [f('a1', 1, 'a'), f('a2', 2, 'a'), f('a3', 3, 'a'), f('b1', 9, 'b')];
     assert.deepEqual(roundRobin(fs, 2).map((x) => x.id), ['a1', 'b1']);
     assert.deepEqual(selectArch(fs, 2, 0).map((x) => x.id), ['a1', 'a2']);
+});
+
+test('layer groups: pairs only across groups; a truth without edges scores no edges', () => {
+    const truth = { repo: 's', nodes: [{ id: 'Web', name: 'Web', description: '' }, { id: 'JDBC', name: 'JDBC', description: '' }, { id: 'Core', name: 'Core', description: '' }], edges: [], layers: [['Web', 'JDBC'], 'Core'] };
+    const ref = { modules: [{ name: 'web', may_depend_on: ['core'] }, { name: 'jdbc', may_depend_on: ['core'] }, { name: 'core', may_depend_on: [] }] };
+    const m = { nodes: [{ gt: 'Web', matches: ['web'], naming: 'exact' as const, reason: '' }, { gt: 'JDBC', matches: ['jdbc'], naming: 'exact' as const, reason: '' }, { gt: 'Core', matches: ['core'], naming: 'exact' as const, reason: '' }] };
+    const s = score(truth, ref, m);
+    assert.equal(s.edges, null);
+    assert.deepEqual(s.layerDirection, { pairs: 2, correct: 2, score: 1, wrong: [] });
 });

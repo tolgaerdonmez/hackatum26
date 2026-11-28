@@ -1,6 +1,6 @@
 # Reference architecture swarm (`arch-reference-agent`)
 
-A swarm of agents reads a repository's code module by module, without any static-analysis metric, and designs its **reference architecture**: the optimal structure the codebase should have. A final agent then compares the gaps between the code and that design with [arch-agent](../arch-agent/README.md)'s findings and curates one ranked list of fixes.
+A swarm of agents reads a repository's code module by module, without any static-analysis metric, and designs its **reference architecture**: the optimal structure the codebase should have. The reference is a static view (modules and packages, responsibilities, layering, allowed static dependencies, public interfaces); runtime behaviour (request or data flow, threads, deployment) is out of scope. A final agent then compares the gaps between the code and that design with [arch-agent](../arch-agent/README.md)'s findings and curates one ranked list of fixes.
 
 It runs [pi](https://github.com/earendil-works/pi) programmatically through its SDK, with arch-agent's providers (CHECK24 hackaTUM endpoint by default, OpenRouter selectable), session factory, code-reading tools and tracing: every model call, tool call and Jev call is a span in a local [Arize Phoenix](https://github.com/Arize-ai/phoenix), project `arch-reference-agent`.
 
@@ -68,9 +68,25 @@ Output per run directory: `groups.json`, `notes/`, `filtered/` (with `dropped.js
 ## Evaluation
 
 - **Golden set** (`eval`): the location match of arch-agent's eval (same file, lines within 10 of a golden item) for the ranked list (all, by source, top 15), the reference gaps, the notes before and after the filter, the arch-agent run and the part of it the compare agent was shown.
-- **Documented architectures** (`score`): a judge matches each ground-truth component to the target modules or external systems that implement it (at most one component per module, with a reason and a naming grade); `src/score.ts` then computes component recall, precision (over the non-peripheral modules) and F1, naming (exact 1, synonym 0.5), edge precision, recall and F1 over the matched components, and layer direction (pairs of documented layers whose lower layer the target never lets depend on the upper one). Documented architectures are what the developers intend, a proxy for "optimal", not the same thing.
+- **Documented architectures** (`score`): a judge matches each ground-truth component to the target modules or external systems that implement it (at most one component per module, with a reason and a naming grade); `src/score.ts` then computes component recall, precision (over the non-peripheral modules) and F1, naming (exact 1, synonym 0.5), edge precision, recall and F1 over the matched components, and layer direction (pairs of documented layers, or layer groups, whose lower layer the target never lets depend on the upper one). A ground truth without edges scores no edges. Documented architectures are what the developers intend, a proxy for "optimal", not the same thing.
 
-## Measured (2026-11-28)
+## Measured
+
+### Static rework (2026-11-29, current prompts)
+
+The prompts were narrowed to a static view (no runtime flow, threads or pipelines; see above), and the evaluation now uses static ground truths only. One run per repository:
+
+| Repository | Ground truth (static) | Component recall | Component F1 | Naming | Edge F1 | Layer direction | Target modules | Cost |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| TEAMMATES (ArDoCo) | 6 components, 7 usage edges, 4 layers | 1.00 | 0.95 | 0.17 | 0.75 | 1.00 | 79 | $0.26 |
+| ZooKeeper (ArchEval) | 3 components; the diagram's arrows are runtime flow and are not scored | 1.00 | 0.24 | 0.00 | – | – | 48 | $0.24 |
+| Spring Framework (ArchEval) | 14 in-repository components in 3 layer groups; no arrows | 1.00 | 0.71 | 0.57 | – | 0.92 | 46 | $0.27 |
+
+Kafka Streams was dropped: its ArchEval picture is a runtime view (threads, consumers, producers). Spring Framework (its Gradle subprojects as the declared modules) replaced it; boxes for projects outside the repository (Spring Data, Security, Integration, Batch, Cloud, Portlet, Struts) are out of scope. Three of Spring's four wrong layer pairs have spring-context depending on AOP, transactions and JDBC, and spring-context does depend on spring-aop in the code; the diagram puts AOP above the core container.
+
+Artemis (golden set) with the static prompts: 246 notes (Jev kept all), 53 target modules, 25 gaps, 33 ranked findings (16 both / 10 arch-agent only / 7 reference only); golden items in the ranked list 8 of 19, in its top 15 6, in the reference gaps alone 4 (the best of all runs), in reference-only findings 0. $0.37, 10 min.
+
+### Earlier runs (2026-11-28, prompts that also modelled runtime components)
 
 Artemis server (33 declared modules, 15 subagents, gpt-6-luna for every phase), compared with a full arch-agent dossier run (1,083 findings). One run per row; the golden set has 19 items (quiz, lecture, plagiarism), matched by location.
 
@@ -78,20 +94,16 @@ Artemis server (33 declared modules, 15 subagents, gpt-6-luna for every phase), 
 | --- | ---: | ---: | ---: | --- | --- | ---: | ---: |
 | Baseline | 228 / 228 | 41 | 27 | 55 (15 / 31 / 9) | 7 / 4 / 1 | $0.39 | 13 min |
 | Iteration 1 | 258 / 258 | 56 | 25 | 33 (16 / 13 / 4) | 9 / 8 / 3 | $0.41 | 11 min |
-| Iteration 2 (current code) | 267 / 267 | 59 | 29 | 40 (18 / 12 / 10) | 8 / 7 / 3 | $0.41 | 16 min |
+| Iteration 2 | 267 / 267 | 59 | 29 | 40 (18 / 12 / 10) | 8 / 7 / 3 | $0.41 | 16 min |
 
 The arch-agent run alone hits all 19 golden items, and the 100 findings the compare agent is shown hit 8. The reference side added no golden item arch-agent had not found; it adds design gaps across modules and the target each fix moves toward.
 
-Documented architectures (in-scope components; matches by a Claude Sonnet judge, scores by `src/score.ts`):
+| Repository | Component F1 (baseline / it1 / it2) | Edge F1 (baseline / it1 / it2) |
+| --- | --- | --- |
+| TEAMMATES | 0.91 / 0.91 / 0.93 | 0.50 / 0.67 / 0.67 |
+| ZooKeeper (components only, edges not scored now) | 0.29 / 0.51 / 0.42 | – |
 
-| Repository | Ground truth | Component F1 (baseline / it1 / it2) | Edge F1 (baseline / it1 / it2) |
-| --- | --- | --- | --- |
-| TEAMMATES (ArDoCo) | 6 components, 7 edges, 4 layers | 0.91 / 0.91 / 0.93 | 0.50 / 0.67 / 0.67 |
-| ZooKeeper (ArchEval) | 3 components, 2 edges | 0.29 / 0.51 / 0.42 | 0.40 / 0.33 / 0.33 |
-| Kafka Streams (ArchEval) | 8 components, 10 edges | 0.56 / 0.58 / 0.62 | 0.27 / 0.40 / 0.35 |
-
-Iteration 1 made mappers name the components inside large modules and the reducer decompose and name modules by responsibility; iteration 2 added external systems and the softer effort weight. A per-module quota for the arch-agent findings shown to the compare agent was measured (golden items shown 8 to 7) and not kept.
-
+Iteration 1 made mappers name the components inside large modules (including runtime parts, since removed) and the reducer decompose and name modules by responsibility; iteration 2 added external systems and the softer effort weight. A per-module quota for the arch-agent findings shown to the compare agent was measured (golden items shown 8 to 7) and not kept.
 
 ## Known limits
 
@@ -99,4 +111,4 @@ Iteration 1 made mappers name the components inside large modules and the reduce
 - Jev judged every note relevant in every run (13 runs, 101 to 267 items each, lowest p 0.53, Artemis p >= 0.89), so the filter removed nothing at the default threshold: the mapper prompt and the evidence validation already keep notes about structure. It stays as a cheap guard (about $0.01 per run) and logs its judgments.
 - The reference is one model's design from filtered notes; two runs differ in module names and splits. Gap locations come from note evidence, so every gap is traceable, but a gap is not checked against the code beyond that.
 - The compare agent sees 100 of arch-agent's findings (the best by rank); the golden recall of the ranked list is bounded by what it is shown.
-- Dataset ground truths are documented, conceptual architectures (ArchEval's are runtime pictures, transcribed by hand from images); matching them to code modules needs a judge, here Claude Sonnet, whose grades vary.
+- Dataset ground truths are documented, conceptual architectures transcribed by hand from images (ArchEval) and scored only on their static content; matching them to code modules needs a judge, here Claude Sonnet, whose grades vary. ZooKeeper's three boxes against 30 non-peripheral target modules keep its precision low.
