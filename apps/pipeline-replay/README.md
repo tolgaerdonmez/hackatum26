@@ -33,6 +33,29 @@ npm run pipeline -- validate --trace T.jsonl
 
 Each component also traces when it runs on its own: set `PIPELINE_TRACE_FILE` (and optionally `PIPELINE_RUN_ID`) for `lintagg scan`, `depgraph` or `arch-agent`.
 
+## Committed runs
+
+Two recorded runs on [Artemis](https://github.com/ls1intum/Artemis) (commit `d8fc451956`, 2026-11-28) are in [traces/](traces/), so the replay opens from a clone, without running the pipeline or an LLM. From the repository root (Node 22 or later):
+
+```sh
+(cd apps/pipeline-replay && npm ci && npm run replay) && open apps/pipeline-replay/traces/artemis-full/replay/index.html
+```
+
+| Run | What it is | Events |
+| --- | --- | --- |
+| [traces/artemis-full](traces/artemis-full/) | The demo run: the whole server, with arch-agent's reviewers and the reference architecture swarm | 51,329 |
+| [traces/golden-modules](traces/golden-modules/) | An earlier, shorter run: arch-agent reviews only the quiz, lecture and plagiarism modules (45 LLM calls, $0.085); no reference swarm | 43,458 |
+
+Each folder holds `trace.jsonl.gz` (the event log) and `graph.json.gz` (the compact graph the viewer draws, made from that run's `graph.json`); the packed page goes to `replay/` next to them, which git ignores. For the other run:
+
+```sh
+(cd apps/pipeline-replay && npm run pipeline -- pack --trace traces/golden-modules/trace.jsonl.gz --graph traces/golden-modules/graph.json.gz) && open apps/pipeline-replay/traces/golden-modules/replay/index.html
+```
+
+Without installing anything, open `viewer/index.html` in a browser and pick a run's two `.gz` files with "Load trace…" (or drop them on the page).
+
+In the artemis-full log, the start and end events of the reference swarm's `step.run` spans were added after the run from Phoenix (`args.recovered_from`). The logs keep the recording machine's absolute paths in a few `args` and `result` fields.
+
 ## Event log
 
 `trace.jsonl`: one JSON object per line, appended by every component while it runs, in the order things happen.
@@ -79,7 +102,7 @@ So Phoenix (project `hackatum26-pipeline`) shows the whole run as one trace, the
 
 ## Replay viewer
 
-[viewer/](viewer/) is a static page (Canvas 2D, no libraries, no network): `model.js` computes, `replay.js` draws. `pack` copies it next to `replay-data.js` (the log and a compact graph); without that file the page asks for a `trace.jsonl` and depgraph's `graph.json` (drag and drop or "Load trace…"; without `graph.json` files are grouped by folder).
+[viewer/](viewer/) is a static page (Canvas 2D, no libraries, no network): `model.js` computes, `replay.js` draws. `pack` copies it next to `replay-data.js` (the log and a compact graph); without that file the page asks for a `trace.jsonl` and depgraph's `graph.json`, each plain or gzipped (drag and drop or "Load trace…"; without `graph.json` files are grouped by folder). `pack` reads gzipped inputs too.
 
 - **Graph**: every file of depgraph's graph is a dot. Until the feature groups exist the files sit in one disc in path order; when `groups.build` ends they move into one disc per feature group (non-feature buckets included), during the clustering cross-check into one disc per Louvain cluster of the reference run and back. Group-to-group dependency bundles grow with each import resolver step, and sampled file edges flicker while a step runs.
 - **What lights up**: a lint backend's languages pulse while it runs, and files glow amber with their findings when it reports; depgraph's scan turns grey dots into language colours; rule violations flash as red lines from the importing file to the forbidden target; the strongest signal files get a violet ring; Fix-first items get numbered gold pins and the Fix-first panel.
@@ -111,5 +134,5 @@ npm run typecheck
 npm test
 ```
 
-`tests/events.test.ts` covers the schema check (errors, an unended span, a component root under an outside span) and the writer; `tests/replay.test.ts` the compact graph, the replay clock (monotonic, idle gaps compressed, short steps stretched), the replay state at the end and after seeking back, the merged action log, the OpenTelemetry spans (ids kept, arch-agent and arch-reference left out, points as events, an unended span as an error), the OTLP export to a local server and the packed page. Both use `tests/fixture.ts`, a run with every component, arch-reference's four phases included.
+`tests/events.test.ts` covers the schema check (errors, an unended span, a component root under an outside span) and the writer; `tests/replay.test.ts` the compact graph, the replay clock (monotonic, idle gaps compressed, short steps stretched), the replay state at the end and after seeking back, the merged action log, the OpenTelemetry spans (ids kept, arch-agent and arch-reference left out, points as events, an unended span as an error), the OTLP export to a local server, the packed page and packing from gzipped inputs. Both use `tests/fixture.ts`, a run with every component, arch-reference's four phases included.
 The components' own tests cover their writers: `apps/lint-aggregator/tests/test_trace.py` and `apps/depgraph/tests/trace.test.ts` (both check that outputs are byte-identical with tracing on), `apps/arch-agent/tests/pipeline-trace.test.ts`, and `apps/pipeline/tests/test_analyze.py` the run and stage spans.

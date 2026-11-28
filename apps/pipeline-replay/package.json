@@ -6,6 +6,7 @@
   "description": "One trace across lint-aggregator, depgraph and arch-agent: the pipeline runner, the OpenTelemetry export of the event log to Phoenix, and an animated replay viewer",
   "scripts": {
     "pipeline": "tsx src/cli.ts",
+    "replay": "tsx src/cli.ts pack --trace traces/artemis-full/trace.jsonl.gz --graph traces/artemis-full/graph.json.gz",
     "typecheck": "tsc -p .",
     "test": "tsx --test tests/*.test.ts"
   },

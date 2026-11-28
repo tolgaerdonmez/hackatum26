@@ -7,7 +7,7 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { readEvents, type TraceEvent } from './events.ts';
+import { readEvents, readText, type TraceEvent } from './events.ts';
 
 export const VIEWER = path.resolve(import.meta.dirname, '..', 'viewer');
 
@@ -28,7 +28,7 @@ function slim(e: TraceEvent): Record<string, unknown> {
 export function pack(o: { trace: string; graph: string; out: string }): string {
     const events = readEvents(o.trace);
     const graphFile = existsSync(path.join(o.graph, 'graph.json')) ? path.join(o.graph, 'graph.json') : o.graph;
-    const graph = graphFile.endsWith('.json') && existsSync(graphFile) ? replayModel().compactGraph(JSON.parse(readFileSync(graphFile, 'utf8'))) : null;
+    const graph = /\.json(\.gz)?$/.test(graphFile) && existsSync(graphFile) ? replayModel().compactGraph(JSON.parse(readText(graphFile))) : null;
     mkdirSync(o.out, { recursive: true });
     for (const f of readdirSync(VIEWER)) copyFileSync(path.join(VIEWER, f), path.join(o.out, f));
     const data = { runId: events[0]?.run_id ?? null, events: events.map(slim), graph };

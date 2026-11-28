@@ -42,9 +42,10 @@
         return 6;
     }
 
-    /** graph.json of depgraph -> the compact graph the replay draws. */
+    /** graph.json of depgraph -> the compact graph the replay draws; an already compact graph is returned as it is. */
     function compactGraph(g) {
         var files = g.files || [];
+        if (typeof files[0] === 'string') return g;
         var index = new Map(files.map(function (f, i) { return [f.id, i]; }));
         var langs = Array.from(new Set(files.map(function (f) { return f.lang; }))).sort();
         var groups = (g.groups || []).map(function (x) { return { id: x.id, name: x.name || x.id, bucket: false }; });
