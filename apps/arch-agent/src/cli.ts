@@ -21,6 +21,7 @@ import { setRun, type RunState } from './run-state.ts';
 import { APP, modelRuntime, newSession } from './session.ts';
 import { RULES_TOOLS } from './extension.ts';
 import { initTracing } from './tracing.ts';
+import { closeTrace, emit, phase, pipelineParent, rootContext, setTraceRunId, spanId } from './pipeline-trace.ts';
 import type { LintFinding } from './tools.ts';
 
 const [command, ...argv] = process.argv.slice(2);
@@ -117,8 +118,12 @@ setRun(run);
 const tracing = initTracing({ endpoint: args.phoenix });
 const rootSpan = trace.getTracer('arch-agent').startSpan(`arch-agent ${command} ${analysis.repoName} (${scopeText})`, {
     attributes: { 'openinference.span.kind': 'CHAIN', 'session.id': runId, 'input.value': `${command} ${analysis.repoName}@${analysis.commit.slice(0, 10)}, scope ${scopeText}`, 'arch.repo': analysis.repoName, 'arch.commit': analysis.commit },
-});
+}, rootContext());
 run.rootSpan = rootSpan;
+// Pipeline trace (pipeline-trace.ts): the run's events share the root span's id, under the pipeline's span when there is one.
+setTraceRunId(runId);
+const runT0 = performance.now();
+emit({ kind: 'start', phase: 'run', action: 'arch-agent.run', span_id: spanId(rootSpan), parent_id: pipelineParent(), trace_id: rootSpan.spanContext().traceId, target: analysis.repoName, target_kind: 'repo', args: { command, scope: scopeText, model: args.model, interface: run.interface, budget_usd: opts.budgetUsd, concurrency: opts.concurrency, run_id: runId } });
 console.log(`run ${runId}: ${command} ${analysis.repoName}@${analysis.commit.slice(0, 10)}, scope ${scopeText}; ${analysis.visibleFiles().length} files in the agent scope (tests ${analysis.testsVisible ? 'visible' : 'hidden'})`);
 console.log(`trace: ${tracing.endpoint} project ${tracing.project}, trace id ${rootSpan.spanContext().traceId}`);
 
@@ -133,10 +138,12 @@ try {
     if (run.budgetExceeded) status = `stopped: ${run.budgetExceeded}`;
     // A run that stopped early or left a unit unreviewed is not a clean result.
     if (status !== 'finished' || ((extra.review ?? []) as any[]).some((r) => r.status !== 'done')) process.exitCode = 1;
-    writeReport(run, { status, compaction: compaction.compactAt > 0 ? { ...compaction, events: run.compactions.length, byEngine: run.compactions.reduce((m: any, c: any) => ((m[c.engine] = (m[c.engine] ?? 0) + 1), m), {}) } : null, ...extra });
+    await phase('report', 'report.write', rootSpan, runId, (r) => { writeReport(run, { status, compaction: compaction.compactAt > 0 ? { ...compaction, events: run.compactions.length, byEngine: run.compactions.reduce((m: any, c: any) => ((m[c.engine] = (m[c.engine] ?? 0) + 1), m), {}) } : null, ...extra }); r.findings = run.findings.length; r.outDir = outDir; });
     const c = costSummary(run);
     rootSpan.setAttributes({ 'output.value': `${status}; ${run.findings.length} findings`, 'arch.tokens_total': c.total.totalTokens, 'arch.cost_total': c.total.cost, 'arch.llm_calls': c.total.calls, 'arch.status': status });
     rootSpan.end();
+    emit({ kind: 'end', phase: 'run', action: 'arch-agent.run', span_id: spanId(rootSpan), parent_id: pipelineParent(), target: analysis.repoName, target_kind: 'repo', status: status === 'finished' ? 'ok' : 'error', duration_ms: Math.round(performance.now() - runT0), result: { status, findings: run.findings.length, llm_calls: c.total.calls, tokens: c.total.totalTokens, cost_usd: c.total.cost, out: outDir } });
+    closeTrace();
     await tracing.shutdown();
     console.log(`${status}: ${run.findings.length} findings (${run.rejected.length} rejected writes)`);
     console.log(`cost: ${c.total.calls} LLM calls, ${c.total.totalTokens} tokens, $${c.total.cost.toFixed(4)}, ${c.wallSeconds}s`);
@@ -172,13 +179,26 @@ async function analyze() {
     if (!run.registry.reviewed) console.log(`note: ${path.relative(REPO_ROOT, regFile)} is not marked reviewed`);
     // 1. Deterministic checks of every stored rule, over the whole scope.
     const t0 = Date.now();
-    run.ruleResults = run.registry.rules.map((r) => checkRule(analysis, r));
-    run.findings.push(...ruleFindings(run, run.ruleResults));
+    await phase('rule-check', 'rules.check', run.rootSpan, runId, (res) => {
+        run.ruleResults = run.registry!.rules.map((r) => checkRule(analysis, r));
+        run.findings.push(...ruleFindings(run, run.ruleResults));
+        let shown = 0;
+        for (const r of run.ruleResults) {
+            emit({ kind: 'point', phase: 'rule-check', action: 'rule.check', target: r.rule.id, target_kind: 'rule', result: { kind: r.rule.kind, origin: r.rule.origin, checked: r.checked, files: r.checkedFiles, violations: r.violations.length, error: r.error } });
+            // The replay flashes violations on the graph; a few thousand are plenty.
+            for (const v of r.violations) if (shown++ < 3000) emit({ kind: 'point', phase: 'rule-check', action: 'rule.violation', target: v.path, target_kind: 'file', args: { rule: r.rule.id, to: v.target, line: v.line } });
+        }
+        for (const f of run.findings) emit({ kind: 'point', phase: 'rule-check', action: 'finding', target: f.locations?.[0]?.path, target_kind: 'file', result: { id: f.id, origin: f.origin, rule: f.rule_id, kind: f.kind, title: String(f.title ?? '').slice(0, 160) } });
+        res.rules = run.ruleResults.length;
+        res.violations = run.ruleResults.reduce((s, r) => s + r.violations.length, 0);
+        res.findings = run.findings.length;
+    }, { rules: run.registry.rules.length });
     console.log(`rule checks (${Date.now() - t0} ms): ${run.ruleResults.map((r) => `${r.rule.id} ${r.rule.kind === 'manual' ? 'manual' : r.violations.length}`).join(', ')}`);
     extra.ruleCheckMs = Date.now() - t0;
     extra.interface = run.interface;
     if (args.lint) run.lint = loadLint(args.lint);
     const units = planUnits(analysis, args.scope!, modules, opts.unitLines);
+    for (const u of units) emit({ kind: 'point', phase: 'plan', action: 'unit.plan', target: u.id, target_kind: 'unit', result: { module: u.module, layers: u.layers, files: u.files.length, lines: u.lines } });
     // 2. Dossiers (deterministic): per unit the candidates depgraph's signals name, with their evidence.
     // Without reviewers a graph built before signals.json existed still gets its rule checks.
     if (run.interface === 'dossier' && args['no-review'] && !existsSync(path.join(analysis.graphDir, 'signals.json'))) {
@@ -187,7 +207,14 @@ async function analyze() {
         run.signals = loadSignals(analysis.graphDir);
         if (run.signals.commit && run.signals.commit !== analysis.commit) console.log(`warning: signals.json is for commit ${run.signals.commit}, the graph for ${analysis.commit}`);
         const text: string[] = [];
-        for (const u of units) { const d = buildDossier(run, u, dossierOpts); run.dossiers!.set(u.id, d); text.push(dossierText(run, u, d).text(), '', '---', ''); }
+        await phase('dossier', 'dossier.build', run.rootSpan, runId, (res) => {
+            for (const u of units) {
+                const d = buildDossier(run, u, dossierOpts); run.dossiers!.set(u.id, d); text.push(dossierText(run, u, d).text(), '', '---', '');
+                emit({ kind: 'point', phase: 'dossier', action: 'dossier', target: u.id, target_kind: 'unit', result: { module: u.module, candidates: d.candidates.map((c) => ({ id: c.key, type: c.type, path: c.path, pair: c.pair, signals: c.signals.map((s) => s.name) })) } });
+            }
+            res.units = units.length;
+            res.candidates = [...run.dossiers!.values()].reduce((s, d) => s + d.candidates.length, 0);
+        }, dossierOpts);
         writeFileSync(path.join(outDir, 'dossiers.md'), text.join('\n'));
         const ds = [...run.dossiers!.values()];
         extra.dossier = { ...dossierOpts, candidates: ds.reduce((s, d) => s + d.candidates.length, 0) };

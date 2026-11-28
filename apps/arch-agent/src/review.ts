@@ -15,6 +15,7 @@ import type { RunState, Unit } from './run-state.ts';
 import { DOSSIER_TOOLS, REVIEW_TOOLS } from './extension.ts';
 import { dossierText, explorePrompt, openCandidates, statusLine } from './dossier.ts';
 import { APP, newSession, type CompactionOptions } from './session.ts';
+import { emit, spanId } from './pipeline-trace.ts';
 
 /** Units of at most `maxLines` code lines: whole modules, large modules split by layer (and a large layer by path). */
 export function planUnits(a: Analysis, part: string, modules: string[] | null, maxLines = 12000): Unit[] {
@@ -80,6 +81,8 @@ function unitPrompt(run: RunState, u: Unit): string {
 export async function runReview(run: RunState, units: Unit[], opts: { runtime: any; model: any; thinking: string; concurrency: number; systemPrompt: string; compaction?: CompactionOptions }) {
     const tracer = trace.getTracer('arch-agent');
     const phase = tracer.startSpan('phase:review', { attributes: { 'openinference.span.kind': 'CHAIN', 'session.id': run.runId, 'input.value': `${units.length} units, coverage target ${run.coverageTarget}` } }, trace.setSpan(context.active(), run.rootSpan));
+    const phaseT0 = performance.now();
+    emit({ kind: 'start', phase: 'review', action: 'review.run', span_id: spanId(phase), parent_id: spanId(run.rootSpan) ?? null, args: { units: units.length, concurrency: opts.concurrency, interface: run.interface } });
     const queue = [...units];
     const results: { unit: string; status: string; followUps: number }[] = [];
     const worker = async () => {
@@ -123,12 +126,14 @@ export async function runReview(run: RunState, units: Unit[], opts: { runtime: a
             const verdicts = dossier ? `, candidates ${dossier.candidates.filter((x) => x.verdict === 'confirmed').length} confirmed / ${dossier.candidates.filter((x) => x.verdict === 'rejected').length} rejected / ${openCandidates(dossier).length} open, ${dossier.other.size} other files read` : '';
             console.log(`  unit ${u.id}: ${status}${verdicts}, weighted ${(c.weighted * 100).toFixed(0)}%, lines ${(c.lineShare * 100).toFixed(0)}%, ${run.findings.filter((f) => f.unit === u!.id).length} findings`);
             results.push({ unit: u.id, status, followUps });
+            emit({ kind: 'point', phase: 'review', action: 'unit.done', parent_id: spanId(phase), target: u.id, target_kind: 'unit', status: status === 'done' ? 'ok' : 'error', result: { status, followUps, findings: run.findings.filter((f) => f.unit === u!.id).length, confirmed: dossier?.candidates.filter((x) => x.verdict === 'confirmed').length, rejected: dossier?.candidates.filter((x) => x.verdict === 'rejected').length, open: dossier ? openCandidates(dossier).length : undefined } });
             session.dispose();
         }
     };
     await Promise.all(Array.from({ length: Math.max(1, opts.concurrency) }, worker));
     phase.setAttribute('output.value', `${results.filter((r) => r.status === 'done').length}/${units.length} units done`);
     phase.end();
+    emit({ kind: 'end', phase: 'review', action: 'review.run', span_id: spanId(phase), parent_id: spanId(run.rootSpan) ?? null, duration_ms: Math.round(performance.now() - phaseT0), result: { done: results.filter((r) => r.status === 'done').length, units: units.length } });
     return results;
 }
 
