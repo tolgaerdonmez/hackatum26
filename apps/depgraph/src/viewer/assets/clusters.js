@@ -251,14 +251,15 @@
     }
 
     // ------------------------------------------------------------ panels
-    const EXPLAINER = [
-      'The same files can be grouped in three ways, and this view puts them side by side.',
-      '<b>Calculated clusters</b> (Louvain, Leiden) group files only by how they depend on each other; the algorithms never see folder names.',
-      D.modules ? '<b>Developer modules</b> are the split the developers declared themselves (for Artemis the module packages its architecture tests use, and the matching client folders).' : 'No developer modules are declared for this repository (add modules/&lt;repo&gt;.yml).',
-      '<b>Feature groups</b> are depgraph\'s grouping by feature across server and client.',
-      'Group the graph by one of them: its groups become the boxes, each file sits in its group and the arrows add up the file dependencies between boxes. Show two to four groupings side by side and hover a box to see where its files land in the others. Or keep the feature-group boxes and colour them as pies of another grouping.',
-      'The table below shows how well each pair agrees (1 = identical, about 0 = unrelated), and the matrix shows where the files of one grouping go in another; click a cell to light up those files.',
-    ].join(' ');
+    const WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five'];
+    const EXPLAINER = `<b>${WORDS[GR.length] || GR.length} groupings</b> of the same files: `
+      + [
+        okAlgs.length ? `<b>${okAlgs.map((a) => (a.algorithm === 'louvain' ? 'Louvain' : 'Leiden')).join('</b> and <b>')} clusters</b> come only from the dependencies (no folder names)` : '',
+        D.modules ? '<b>developer modules</b> are the split the developers declared' : '',
+        '<b>feature groups</b> are depgraph\'s split by feature across server and client',
+      ].filter(Boolean).join('; ') + '. '
+      + 'Pick one to regroup the graph, or show several side by side. The tables say how much each pair agrees; the matrix shows where one grouping\'s files land in another.'
+      + (D.modules ? '' : ' No developer modules are declared for this repository (add modules/&lt;repo&gt;.yml).');
 
     const pairName = (id) => (summary.get(id) ? summary.get(id).name : id);
     function pairsTable() {
