@@ -4,4 +4,6 @@ Findings on candidate repositories, analysis methods, tools and visualization. D
 
 ## Current pages
 
-None yet.
+- [Reference repository candidates](2026-11-27-reference-repository-candidates.md): Keycloak and Zulip proposed as the two repositories of our choice, with LOC measurements and alternatives (2026-11-27)
+- [Linters and static analysis for Artemis (2026-11-27)](2026-11-27-artemis-static-analysis/README.md): four-part study of the static analysis that ls1intum/Artemis runs today, cross-language tools, hands-on runs of 20 tools and single-language specialist linters, with a summary and recommended rollout.
+- [Architecture analyzers for the CHECK24 challenge (2026-11-27)](2026-11-27-architecture-analysis/README.md): multi-section research report on architecture recovery, parsing, smells and metrics, hotspots, drift, interactive visualization, candidate repositories, recommended design, Layer 1 and repository-specific rules, and hands-on runs of 11 Java tools on ls1intum/Artemis.
