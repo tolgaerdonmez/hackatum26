@@ -26,6 +26,7 @@ npm run depgraph -- --help
 | `--features <file>` | Declared feature groups as YAML (default `features/<repo name>.yml` when it exists) |
 | `--modules <file>` | The developers' declared modules as YAML ([format](modules/README.md); default `modules/<repo name>.yml` when it exists); adds them to the [groupings comparison](#clustering-cross-check) |
 | `--findings <file>` | `findings.json` of the [lint aggregator](../lint-aggregator/README.md); adds the findings layer |
+| `--agent-findings <file>` | `findings.json` of [arch-agent](../arch-agent/README.md); adds rule-check and LLM review findings to Fix first and node panels |
 | `--rules <file>` | Repo-declared architecture rules as YAML (default `rules/<repo name>.yml` when it exists); format in [rules/README.md](rules/README.md) |
 | `--ignore <file>` | Files to leave out as YAML (default `analysis/ignore/<repo name>.yml` of this repository when it exists); [format](../../analysis/ignore/README.md) |
 | `--no-ignore` | Use no ignore file |
