@@ -562,12 +562,14 @@
       fitOnce(pane, eles, maxZoom); updateLabels(pane);
       fitOnce(pane, eles, maxZoom); updateLabels(pane);
     }
-    /** Keep the pane area clear of the breadcrumbs above it. */
+    /** Keep the panes clear of the breadcrumbs above them. The stage itself stays covered from its top edge: the
+     *  breadcrumbs sit on the pane area's padding (they come later in the DOM, so they paint above it), and no node
+     *  of the main graph shows through between them and the pane toolbar. */
     function place() {
       if (!active) return;
       const st = stage.getBoundingClientRect(), cr = $('crumbs').getBoundingClientRect();
-      const top = Math.max(0, Math.round(cr.bottom - st.top + 8));
-      if (root.style.top !== top + 'px') root.style.top = top + 'px';
+      const pad = Math.max(0, Math.round(cr.bottom - st.top + 8)) + 'px';
+      if (root.style.paddingTop !== pad) root.style.paddingTop = pad;
     }
     let resizeTimer = 0;
     new ResizeObserver(() => {

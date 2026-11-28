@@ -258,6 +258,35 @@ test('fix first interleaves kinds and every item points at code', () => {
     assert.ok(items.some((it) => it.kind === 'boundary' && it.title.startsWith('quiz → exercise')));
 });
 
+test('fix first words: hotspots cite a line, couplings name both files, two runs give the same top titles', () => {
+    const g = makeGraph(gFiles, gEdges);
+    const prod = productionCode(g);
+    const n = g.files.length;
+    const A1 = idx(g, 'a/A1.java'), A2 = idx(g, 'a/A2.java'), B1 = idx(g, 'b/B1.java'), C2 = idx(g, 'c/C2.java');
+    const worst = new Array(n).fill(null);
+    worst[A1] = { line: 40, name: 'A1::run', ccn: 31 };
+    const inputs = {
+        prod, fileGroup: g.files.map((f) => ['a', 'b', 'c'].indexOf(f.group!)), fanIn: g.files.map((_, i) => i + 1), revisions: g.files.map((_, i) => i + 1),
+        complexity: g.files.map((_, i) => 10 * (i + 1)), complexityLabel: 'complexity', findingsScore: g.files.map((_, i) => i), worst,
+        godClasses: [{ file: B1, line: 30, wmc: 90 }, { file: B1, line: 12, wmc: 68 }],
+        groupCa: [1, 2, 3], rules: [], mutual: [], coupling: [{ a: A2, b: C2, shared: 5, degree: 0.667 }], months: 12,
+    };
+    const items = fixFirst(g, inputs);
+    const hot = (f: number) => items.find((it) => it.kind === 'hotspot' && it.file === f)!;
+    // the most complex function wins; without one, the first god class declaration; the line is named in the reason
+    assert.equal(hot(A1).at[0].line, 40);
+    assert.match(hot(A1).why, /; most complex: A1::run, line 40$/);
+    assert.equal(hot(B1).at[0].line, 12);
+    assert.match(hot(B1).why, /; god class \(weighted method count 68\), line 12$/);
+    for (const it of items) assert.doesNotMatch(it.why, /finding score|CCN/);
+    assert.match(hot(B1).why, /, lint score \d+,/);
+    const c = items.find((it) => it.kind === 'coupling')!;
+    assert.equal(c.title, 'A2.java ↔ C2.java change together');
+    assert.equal(c.why, '5 shared commits (67% of their changes) across modules a and c, no import between them');
+    const again = fixFirst(g, inputs);
+    assert.deepEqual(again.slice(0, 20).map((it) => it.title), items.slice(0, 20).map((it) => it.title));
+});
+
 test('buildArch is deterministic and the viewer data carries the arch block', () => {
     const g = makeGraph(modFiles, modEdges);
     const decl = { typed: g.files.map(() => true), abstract: g.files.map((f) => f.id.includes('/api/')) };

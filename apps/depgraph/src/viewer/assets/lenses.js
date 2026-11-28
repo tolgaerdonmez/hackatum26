@@ -16,10 +16,11 @@
 (function () {
   'use strict';
 
-  // 0 = analysed, no findings; 1..5 = quantile steps of density. Violet -> magenta -> coral -> pale gold:
-  // lightness rises monotonically (readable without hue), validated as an ordinal ramp on the dark stage.
-  const RAMP = ['#2a2f36', '#4b3f86', '#8a4aa0', '#c4569a', '#ee7a7e', '#f8cf96'];
-  const RAMP_LINE = ['#4c545e', '#7466c0', '#b170c8', '#e483bf', '#f9a4a6', '#fde6c4'];
+  // 0 = analysed, no findings; 1..5 = quantile steps of density. One red hue whose lightness rises monotonically
+  // (readable without hue), so a lint screenshot cannot be mistaken for Fix first and its violet-to-gold priority ramp
+  // (arch.js). The node classes are h0..h5, apart from the q0..q5 of arch.js, so each lens keeps its own ramp.
+  const RAMP = ['#2a2f36', '#4d2a2e', '#7a3337', '#a8403f', '#d65a4f', '#ff9b85'];
+  const RAMP_LINE = ['#4c545e', '#6e3a3f', '#9c4a4c', '#c95c58', '#f07f70', '#ffc6b8'];
   const NA_FILL = '#121519', NA_LINE = '#7c8592';
   const ACCENT = '#e8833a';           // flags and cycles only
   const AFFECT = '#7cc0ff';           // blast radius: share of a node that depends on the selection
@@ -38,7 +39,7 @@
   const SEV = ['error', 'warning', 'note'];
 
   const STYLE = [
-    ...RAMP.map((c, s) => ({ selector: 'node.q' + s, style: { 'background-color': c, 'border-color': RAMP_LINE[s], 'border-style': 'solid', 'border-width': 1.5 } })),
+    ...RAMP.map((c, s) => ({ selector: 'node.h' + s, style: { 'background-color': c, 'border-color': RAMP_LINE[s], 'border-style': 'solid', 'border-width': 1.5 } })),
     { selector: 'node.qna', style: {
       'background-color': NA_FILL, 'border-color': NA_LINE, 'border-style': 'dashed', 'border-width': 1.5,
       'background-image': HATCH, 'background-repeat': 'repeat', 'background-width': 10, 'background-height': 10, 'background-image-opacity': 0.9,
@@ -266,7 +267,7 @@
     });
 
     // ------------------------------------------------------------ painting
-    const LENS_CLASSES = 'q0 q1 q2 q3 q4 q5 qna qq bz bpie bseed bdim ldim hover';
+    const LENS_CLASSES = 'h0 h1 h2 h3 h4 h5 qna qq bz bpie bseed bdim ldim hover';
     function stepOfNode(n, L) {
       if (n.hasClass('frame') || n.hasClass('others')) return null;
       if (n.hasClass('grp')) {
@@ -327,7 +328,7 @@
           if (s == null || s === -2) return;
           if (s === 'quiet') n.addClass('qq');
           else if (s === -1) n.addClass('qna');
-          else n.addClass('q' + s);
+          else n.addClass('h' + s);
         });
         if (st.lens !== 'bounds') cy.edges().addClass('lq');
         if (st.lens === 'bounds') paintBounds();
@@ -372,7 +373,7 @@
       if (S.view !== 'group') {
         cy.nodes('.grp').forEach((n) => {
           const gi = n.data('gi');
-          n.removeClass('q0 q1 q2 q3 q4 q5 qna qq');
+          n.removeClass('h0 h1 h2 h3 h4 h5 qna qq');
           if (bs.sel.group === gi) { n.data('bsize', Math.max(n.data('size'), 44)); n.addClass('bseed'); return; }
           const x = share.get(gi);
           if (!x) { n.addClass('bz bdim'); return; }
@@ -390,7 +391,7 @@
       for (const f of res.files) { const ui = GV.unitOf.get(f); if (ui != null) per[ui]++; }
       cy.nodes('.unit').forEach((n) => {
         const ui = n.data('ui'), u = GV.units[ui];
-        n.removeClass('q0 q1 q2 q3 q4 q5 qna qq');
+        n.removeClass('h0 h1 h2 h3 h4 h5 qna qq');
         if (n.same(bs.node)) { n.data('bsize', Math.max(n.data('size'), 48)); n.addClass('bseed'); return; }
         if (!per[ui]) { n.addClass('bz bdim'); return; }
         const sh = per[ui] / Math.max(1, u.count);
@@ -445,7 +446,7 @@
     function legendHTML() {
       if (st.lens === 'structure') return null;
       if (st.lens === 'arch') return A.legendHTML();
-      const how = `<button type="button" class="howbtn" data-how="1" aria-expanded="false">How this is calculated</button>`;
+      const how = `<button type="button" class="howbtn" data-how="1" aria-expanded="false" aria-label="How this is calculated" title="How this is calculated">How?</button>`;
       if (st.lens === 'blast' && lastBlast) {
         return `<span class="lg-t">Blast radius of <b>${esc(lastBlast.bs.label)}</b></span>
           <span class="li"><span class="sw" style="background:#f2f4f7;border-color:#fff"></span>selection</span>
@@ -456,11 +457,11 @@
       const groupScale = S.view !== 'group';
       const steps = groupScale ? L.groupSteps : L.fileSteps;
       const ruleName = st.lens === 'rules' && st.rule && L.detail ? L.detail.spread.name : null;
-      const title = (ruleName ? L.detail.spread.kind + ' ' : 'lint ') + 'score per 1k lines' + (groupScale ? ' · modules' : ' · files, folders');
+      const title = (ruleName ? L.detail.spread.kind + ' ' : 'lint ') + 'score per 1k lines';
       const na = `<span class="li"><span class="sw na"></span>${st.lens === 'rules' && st.rule && L.detail && L.detail.spread.kind === 'rule' ? 'not checked by ' + esc(L.detail.spread.backend) : 'not analysed'}</span>`;
       const quiet = S.view === 'group' && st.lens !== 'bounds' ? '<span class="li"><span class="sw" style="background:#1b1f25;border-color:#3a424c"></span>other modules</span>' : '';
       const flag = st.lens === 'bounds' ? '<span class="li"><span class="ln-sw" style="border-color:' + ACCENT + ';border-top-width:3px"></span>flagged: into a finding-heavy module</span>' : '';
-      return `<span class="lg-t">${title}</span>${rampHTML(steps, groupScale ? 'group' : 'file')}${na}${quiet}${flag}${how}`;
+      return `<span class="lg-t" title="Colour scale of the ${groupScale ? 'modules' : 'files and folders'}">${title}</span>${rampHTML(steps, groupScale ? 'module' : 'file')}${na}${quiet}${flag}${how}`;
     }
     function howHTML() {
       const F = Q.FORMULAS;
@@ -639,19 +640,18 @@
     }
     const sevCounts = (L, f) => ({ error: L.fileSev[f * 3], warning: L.fileSev[f * 3 + 1], note: L.fileSev[f * 3 + 2] });
 
-    // "What depends on this" (file and module panels): direct and transitive dependents, and a switch that shows them
-    // on the graph (the blast radius lens, left again with the same switch)
+    // "Show on graph" beside the Used by heading of file and module panels: shows what depends on it on the graph (the
+    // blast radius lens, left again with the same switch)
     let blastFrom = null;
     const blastSwitch = (on) => `<button type="button" class="swbtn${on ? ' on' : ''}" data-act="lblast" aria-pressed="${on}" title="${on ? 'Back to the previous view' : 'Colour the graph by what depends on this'}"><span class="track" aria-hidden="true"></span>Show on graph</button>`;
-    function dependentsHTML(t) {
+    /** The "Show on graph" switch for the Used by heading of a file or module panel; '' when nothing depends on it. */
+    function blastSwitchHTML(t) {
       const v = V();
-      let direct, all;
-      if (t.file != null) { const d = v.dependents(); direct = d.direct[t.file]; all = d.transitive[t.file]; }
-      else if (t.group != null) { direct = v.dependentsOf({ group: t.group }, 1).total; all = v.dependentsOf({ group: t.group }, Infinity).total; }
+      let all;
+      if (t.file != null) all = v.dependents().transitive[t.file];
+      else if (t.group != null) all = v.dependentsOf({ group: t.group }, 1).total;
       else return '';
-      const what = t.file != null ? 'this file' : 'this module';
-      const txt = !all ? `Nothing depends on ${what}.` : `<b>${fmt(direct)}</b> ${direct === 1 ? 'file uses' : 'files use'} ${what} directly, <b>${fmt(all)}</b> in total through other files.`;
-      return `<h2>What depends on this</h2><div class="dependents"><span>${txt}</span>${all ? blastSwitch(st.lens === 'blast') : ''}</div>`;
+      return all ? blastSwitch(st.lens === 'blast') : '';
     }
     function notAnalysedLangs(files) {
       const L = V().heat, m = new Map();
@@ -774,9 +774,9 @@
       let maxCyc = 0;
       for (let f = 0; f < dep.cycleSize.length; f++) if (dep.cycleSize[f] > maxCyc) maxCyc = dep.cycleSize[f];
       let h = head('Blast radius', inGroup != null ? 'Riskiest files in ' + esc(G[inGroup].name) : 'Which problem files does the most code depend on?', esc(filterLine()));
-      h += `<div class="formula"><b>risk</b> = 100 × √(score percentile × reach percentile)<br><b>reach</b> = mean of the percentiles of direct and transitive dependents<div class="note">Over ${fmt(rows.length)} production files with findings${genOut ? `; ${plural(genOut, 'generated file')} with findings left out` : ''}. Select a file or group to see what depends on it.</div></div>`;
+      h += `<div class="formula"><b>risk</b> = 100 × √(score percentile × reach percentile)<br><b>reach</b> = mean of the percentiles of direct and transitive dependents<div class="note">Over ${fmt(rows.length)} production files with findings${genOut ? `; ${plural(genOut, 'generated file')} with findings left out` : ''}. Select a file or module to see what depends on it.</div></div>`;
       if (maxCyc > 50) h += `<div class="note">${fmt(maxCyc)} files form one import cycle and share the same transitive dependents, so direct dependents also count: they still separate heavily used files inside the cycle.</div>`;
-      if (!ranked.length) { setPanelH(h + empty(inGroup != null ? 'No production file in this group has findings under the filters.' : undefined)); return; }
+      if (!ranked.length) { setPanelH(h + empty(inGroup != null ? 'No production file in this module has findings under the filters.' : undefined)); return; }
       h += `<h2>Riskiest files <span>risk · <i class="k1"></i>score <i class="k2"></i>reach</span></h2><div class="rlist">${ranked.slice(0, st.riskLimit).map((x) => riskRowHTML(x.r, x.rank)).join('')}</div>
         <div class="listfoot"><span>production files, generated code left out</span></div>`;
       if (ranked.length > st.riskLimit) h += `<button class="btn showmore" data-act="lset" data-k="riskLimit" data-v="${st.riskLimit + 50}">Show 50 more of ${fmt(ranked.length - st.riskLimit)}</button>`;
@@ -804,7 +804,7 @@
         own = findingsHTML({ file: f });
       } else if (bs.sel.group != null) {
         const gi = bs.sel.group;
-        title = esc(G[gi].name); sub = 'feature group';
+        title = esc(G[gi].name); sub = 'module';
         own = findingsHTML({ group: gi });
       } else {
         title = esc(bs.label); sub = `${plural(bs.files.length, 'file')}`;
@@ -815,7 +815,7 @@
       h += `<div class="blasthead"><div class="big"><b>${fmt(res.total)}</b> ${res.total === 1 ? 'file' : 'files'} in <b>${fmt(res.groupsAffected)}</b> ${res.groupsAffected === 1 ? 'module depends' : 'modules depend'} on this</div><div class="depth"><span>Depth</span>${depthSeg}</div></div>`;
       if (res.groups.length) {
         const max = res.groups[0].affected;
-        h += `<h2>Affected modules</h2><div class="hlist">${colHead('share', 'files')}${res.groups.slice(0, 25).map((g) => `<div class="hrow" data-act="group" data-g="${g.group}"><span class="nm"><span class="fn">${esc(G[g.group].name)}</span><span class="fp">${fmt(g.affected)} of ${fmt(g.files)} files</span></span><span class="val">${pct(g.share)}</span><span class="aux">${fmt(g.affected)}</span><span class="sharebar"><i style="width:${(100 * g.affected) / max}%"></i></span></div>`).join('')}</div>${res.groups.length > 25 ? `<div class="note">+${res.groups.length - 25} more groups</div>` : ''}`;
+        h += `<h2>Affected modules</h2><div class="hlist">${colHead('share', 'files')}${res.groups.slice(0, 25).map((g) => `<div class="hrow" data-act="group" data-g="${g.group}"><span class="nm"><span class="fn">${esc(G[g.group].name)}</span><span class="fp">${fmt(g.affected)} of ${fmt(g.files)} files</span></span><span class="val">${pct(g.share)}</span><span class="aux">${fmt(g.affected)}</span><span class="sharebar"><i style="width:${(100 * g.affected) / max}%"></i></span></div>`).join('')}</div>${res.groups.length > 25 ? `<div class="note">+${res.groups.length - 25} more modules</div>` : ''}`;
       } else h += '<div class="emptyst">Nothing depends on this under the current edge filters.</div>';
       h += own;
       if (bs.file != null) h += `<div class="actions"><button class="btn" data-act="lfile" data-f="${bs.file}">Dependencies and usages</button></div>`;
@@ -827,7 +827,7 @@
     const LABEL_TXT = { local: 'Local', spread: 'Spread', systemic: 'Systemic' };
     function spreadGlyph(r) {
       const g = r.eligibleGroups ? r.groups / r.eligibleGroups : 0;
-      return `<span class="glyph" title="${fmt(r.groups)} of ${fmt(r.eligibleGroups)} groups it could hit · top group holds ${pct(r.topShare)}"><span class="g1"><i style="width:${100 * g}%"></i></span><span class="g2"><i style="width:${100 * r.topShare}%"></i></span></span><span class="gtxt">${r.groups}/${r.eligibleGroups}</span>`;
+      return `<span class="glyph" title="${fmt(r.groups)} of ${fmt(r.eligibleGroups)} modules it could hit · top module holds ${pct(r.topShare)}"><span class="g1"><i style="width:${100 * g}%"></i></span><span class="g2"><i style="width:${100 * r.topShare}%"></i></span></span><span class="gtxt">${r.groups}/${r.eligibleGroups}</span>`;
     }
     function ruleRow(r) {
       return `<div class="srow" data-act="rule" data-k="${r.key}">
@@ -847,14 +847,14 @@
       if (st.ruleTab === 'rules') {
         h += `<div class="rctl"><input type="search" id="ruleq" placeholder="Filter rules" value="${esc(st.ruleQuery)}" aria-label="Filter rules" autocomplete="off" spellcheck="false">
           <select id="rulecat" aria-label="Category"><option value="">All categories</option>${M.categories.map((c) => `<option value="${esc(c)}"${st.ruleCat === c ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>
-          <select id="rulesort" aria-label="Sort"><option value="count"${st.ruleSort === 'count' ? ' selected' : ''}>Most findings</option><option value="groups"${st.ruleSort === 'groups' ? ' selected' : ''}>Most groups</option><option value="score"${st.ruleSort === 'score' ? ' selected' : ''}>Highest score</option></select></div>`;
+          <select id="rulesort" aria-label="Sort"><option value="count"${st.ruleSort === 'count' ? ' selected' : ''}>Most findings</option><option value="groups"${st.ruleSort === 'groups' ? ' selected' : ''}>Most modules</option><option value="score"${st.ruleSort === 'score' ? ' selected' : ''}>Highest score</option></select></div>`;
       }
       h += `<details class="how"><summary>How the labels are set</summary><ul>
-        <li><span class="lbl l-local">Local</span> the top group holds at least ${pct(T.local.topShareAtLeast)} of the findings, or at most ${T.local.groupsAtMost} groups are affected.</li>
-        <li><span class="lbl l-systemic">Systemic</span> at least ${pct(T.systemic.groupShareAtLeast)} of the groups the rule could hit are affected and the top group holds under ${pct(T.systemic.topShareBelow)}.</li>
+        <li><span class="lbl l-local">Local</span> the top module holds at least ${pct(T.local.topShareAtLeast)} of the findings, or at most ${T.local.groupsAtMost} modules are affected.</li>
+        <li><span class="lbl l-systemic">Systemic</span> at least ${pct(T.systemic.groupShareAtLeast)} of the modules the rule could hit are affected and the top module holds under ${pct(T.systemic.topShareBelow)}.</li>
         <li><span class="lbl l-spread">Spread</span> everything in between.</li>
-        <li>"Could hit" = groups with code checked by the rule's backend (for a category: any analysed code). The glyph shows groups affected of those (top bar) and the top group's share (bottom bar).</li></ul></details>`;
-      h += `<div class="srow shead"><span class="fn">${st.ruleTab === 'rules' ? 'rule' : 'category'} <span class="ghd">· bars: groups hit of those it could hit, top group's share</span></span><span class="val">findings</span></div><div id="rulelist" class="slist"></div>`;
+        <li>"Could hit" = modules with code checked by the rule's backend (for a category: any analysed code). The glyph shows modules affected of those (top bar) and the top module's share (bottom bar).</li></ul></details>`;
+      h += `<div class="srow shead"><span class="fn">${st.ruleTab === 'rules' ? 'rule' : 'category'} <span class="ghd">· bars: modules hit of those it could hit, top module's share</span></span><span class="val">findings</span></div><div id="rulelist" class="slist"></div>`;
       setPanelH(h);
       drawRuleList();
       const q = $('ruleq');
@@ -887,17 +887,17 @@
       const v = V(), L = v.ruleLayer(st.rule), d = L.detail, r = d.spread;
       const T = Q.THRESHOLDS;
       const why = r.label === 'local'
-        ? (r.topShare >= T.local.topShareAtLeast ? `${pct(r.topShare)} of its findings sit in ${esc(r.topGroup >= 0 ? G[r.topGroup].name : '–')}` : `only ${plural(r.groups, 'group')} affected`)
-        : r.label === 'systemic' ? `${r.groups} of ${r.eligibleGroups} groups it could hit are affected and no group holds more than ${pct(r.topShare)}`
-          : `${r.groups} of ${r.eligibleGroups} groups affected; top group holds ${pct(r.topShare)}`;
+        ? (r.topShare >= T.local.topShareAtLeast ? `${pct(r.topShare)} of its findings sit in ${esc(r.topGroup >= 0 ? G[r.topGroup].name : '–')}` : `only ${plural(r.groups, 'module')} affected`)
+        : r.label === 'systemic' ? `${r.groups} of ${r.eligibleGroups} modules it could hit are affected and no module holds more than ${pct(r.topShare)}`
+          : `${r.groups} of ${r.eligibleGroups} modules affected; top module holds ${pct(r.topShare)}`;
       let h = `<div class="actions" style="margin-top:0"><button class="btn" data-act="lrules">← All ${st.ruleTab === 'rules' ? 'rules' : 'categories'}</button></div>`;
       h += head(r.kind === 'rule' ? 'Rule' : 'Category', esc(r.name), r.kind === 'rule' ? `${esc(r.backend)} · ${esc(r.category)}${r.url ? ` · <a class="docs" href="${esc(r.url)}" target="_blank" rel="noopener">documentation ↗</a>` : ''}` : `${fmt(r.rules)} rules`);
       h += `<div class="labelbox l-${r.label}"><span class="lbl l-${r.label}">${LABEL_TXT[r.label]}</span> ${why}.</div>`;
       if (!r.count) { setPanelH(h + empty('No findings of this ' + r.kind + ' match the filters.')); return; }
-      h += `<div class="stats"><div><div class="v">${fmt(r.count)}</div><div class="k">findings</div></div><div><div class="v">${fmt(r.files)}</div><div class="k">files</div></div><div><div class="v">${r.groups}<small> / ${r.eligibleGroups}</small></div><div class="k">groups affected</div></div></div>`;
-      if (r.unassigned) h += `<div class="note">${plural(r.unassigned, 'finding')} in files without a feature group (not a feature).</div>`;
+      h += `<div class="stats"><div><div class="v">${fmt(r.count)}</div><div class="k">findings</div></div><div><div class="v">${fmt(r.files)}</div><div class="k">files</div></div><div><div class="v">${r.groups}<small> / ${r.eligibleGroups}</small></div><div class="k">modules affected</div></div></div>`;
+      if (r.unassigned) h += `<div class="note">${plural(r.unassigned, 'finding')} in files without a module (not a feature).</div>`;
       const gmax = d.groups.length ? d.groups[0].count : 1;
-      h += `<h2>Affected groups</h2><div class="hlist">${colHead('findings', 'files')}${d.groups.slice(0, 20).map((g) => `<div class="hrow" data-act="group" data-g="${g.group}">${swatch(L.groupStep[g.group])}<span class="nm"><span class="fn">${esc(G[g.group].name)}</span><span class="fp">${fd(g.density)} per 1k lines</span></span><span class="val">${fmt(g.count)}</span><span class="aux">${fmt(g.files)}</span><span class="sharebar warm"><i style="width:${(100 * g.count) / gmax}%"></i></span></div>`).join('')}</div>${d.groups.length > 20 ? `<div class="note">+${d.groups.length - 20} more groups</div>` : ''}`;
+      h += `<h2>Affected modules</h2><div class="hlist">${colHead('findings', 'files')}${d.groups.slice(0, 20).map((g) => `<div class="hrow" data-act="group" data-g="${g.group}">${swatch(L.groupStep[g.group])}<span class="nm"><span class="fn">${esc(G[g.group].name)}</span><span class="fp">${fd(g.density)} per 1k lines</span></span><span class="val">${fmt(g.count)}</span><span class="aux">${fmt(g.files)}</span><span class="sharebar warm"><i style="width:${(100 * g.count) / gmax}%"></i></span></div>`).join('')}</div>${d.groups.length > 20 ? `<div class="note">+${d.groups.length - 20} more modules</div>` : ''}`;
       h += `<h2>Top files</h2><div class="hlist">${colHead('findings')}${d.files.slice(0, 15).map((x) => `<div class="hrow" data-act="file" data-f="${x.file}">${swatch(L.fileStep[x.file])}<span class="nm">${fileName(x.file, 46)}</span><span class="val">${fmt(x.count)}</span><span class="aux"></span></div>`).join('')}</div>`;
       setPanelH(h);
     }
@@ -916,8 +916,8 @@
       const v = V(), B = v.boundaries();
       const nAnalysed = v.heat.groups.slice(0, NG).filter((g) => g.density != null).length;
       let h = head('Boundaries', 'Where does clean code depend on problem code?', esc(filterLine()));
-      h += `<div class="formula">A group dependency is <b style="color:${ACCENT}">flagged</b> when the target group's density is in the top quarter of groups (≥ <b>${fd(B.threshold)}</b> per 1k lines, ${B.topGroups} of ${nAnalysed} groups) and at least <b>2×</b> the source group's.</div>`;
-      if (!B.flagged.length) h += empty('No group dependency is flagged under the current filters.');
+      h += `<div class="formula">A module dependency is <b style="color:${ACCENT}">flagged</b> when the target module's density is in the top quarter of modules (≥ <b>${fd(B.threshold)}</b> per 1k lines, ${B.topGroups} of ${nAnalysed} modules) and at least <b>2×</b> the source module's.</div>`;
+      if (!B.flagged.length) h += empty('No module dependency is flagged under the current filters.');
       else {
         const max = B.flagged[0].edges;
         h += `<h2>Flagged dependencies <span>${B.flagged.length}</span></h2><div class="hlist">${colHead('file edges')}${B.flagged.map((x) => `<div class="hrow flagrow" data-act="flag" data-a="${x.from}" data-b="${x.to}"><span class="nm"><span class="fn">${esc(G[x.from].name)} <span class="arr">→</span> ${esc(G[x.to].name)}</span><span class="fp">${swatch(v.heat.groupStep[x.from])}${fd(x.fromDensity)} → ${swatch(v.heat.groupStep[x.to])}${fd(x.toDensity)} · ${Number.isFinite(x.ratio) ? x.ratio.toFixed(1) + '×' : 'clean source'} · ${plural(x.hotTargets, 'hot file')}</span></span><span class="val">${fmt(x.edges)}</span><span class="aux"></span><span class="sharebar flag"><i style="width:${(100 * x.edges) / max}%"></i></span></div>`).join('')}</div>`;
@@ -925,8 +925,8 @@
       const big = B.cycles[0];
       const most = B.cycles.reduce((m, c) => Math.max(m, c.groups.length), 0);
       if (B.cycles.length > 1) {
-        h += `<h2>Group cycles <span>largest: ${most} of ${NG} groups · ${B.cycles.length} cycles by findings score</span></h2>${B.cycles.map((c) => `<div class="cyc"><span class="note">${c.groups.length} groups · ${fmt(c.findings)} findings · score ${short(c.score)} · ${fd(c.density)} per 1k lines</span><div class="chips">${c.groups.map((g) => `<span class="chip" data-act="group" data-g="${g}">${esc(G[g].name)}</span>`).join('')}</div></div>`).join('')}`;
-      } else if (big) h += `<h2>Group cycles <span>largest: ${big.groups.length} of ${NG} groups</span></h2><div class="note" style="margin-top:0">The largest group cycle spans <b>${big.groups.length} of ${NG}</b> groups (${short(big.findings)} findings)${big.groups.length > NG / 2 ? ': almost every group can reach almost every other one, so a cycle ranking would say little' : ''}. The mutual pairs below are the readable parts of it.</div>`;
+        h += `<h2>Module cycles <span>largest: ${most} of ${NG} modules · ${B.cycles.length} cycles by findings score</span></h2>${B.cycles.map((c) => `<div class="cyc"><span class="note">${c.groups.length} modules · ${fmt(c.findings)} findings · score ${short(c.score)} · ${fd(c.density)} per 1k lines</span><div class="chips">${c.groups.map((g) => `<span class="chip" data-act="group" data-g="${g}">${esc(G[g].name)}</span>`).join('')}</div></div>`).join('')}`;
+      } else if (big) h += `<h2>Module cycles <span>largest: ${big.groups.length} of ${NG} modules</span></h2><div class="note" style="margin-top:0">The largest module cycle spans <b>${big.groups.length} of ${NG}</b> modules (${short(big.findings)} findings)${big.groups.length > NG / 2 ? ': almost every module can reach almost every other one, so a cycle ranking would say little' : ''}. The mutual pairs below are the readable parts of it.</div>`;
       if (B.mutual.length) {
         h += `<h2>Mutual dependencies <span>${B.mutual.length} pairs</span></h2><div class="hlist">${colHead('score')}${B.mutual.slice(0, 20).map((m) => {
           const weakAB = m.edgesAB <= m.edgesBA;
@@ -1119,9 +1119,14 @@
       if (st.repo) p.set('repo', '1');
       if (!S.hideTests) p.set('tests', 'show');  // tests are hidden by default
       if (S.kinds.some((k) => !k)) p.set('kinds', KINDS.filter((k, i) => S.kinds[i]).join(',') || 'none');
-      if (S.view === 'group' && ctx.GV) p.set('open', G[ctx.GV.gi].id);
-      const s = selToken();
-      if (s) p.set('sel', s);
+      // a traced Fix-first item (arch.js, contract K3) is its own deep link: fix=<1-based index> instead of open / sel
+      const fix = st.lens === 'arch' && A && A.activeFix ? A.activeFix() : null;
+      if (fix) p.set('fix', String(fix));
+      else {
+        if (S.view === 'group' && ctx.GV) p.set('open', G[ctx.GV.gi].id);
+        const s = selToken();
+        if (s) p.set('sel', s);
+      }
       if (st.rule && st.lens === 'rules') p.set('rule', ruleKeyName(st.rule));
       if (st.depth !== Infinity && st.lens === 'blast') p.set('depth', String(st.depth));
       if (st.lens === 'arch' && A.metric !== 'fix') p.set('metric', A.metric);
@@ -1148,6 +1153,8 @@
     renderBar();
 
     function restore() {
+      const fix = parseInt(H.get('fix') || '', 10);
+      if (fix >= 1 && st.lens === 'arch' && A && A.openFix) { A.openFix(fix); touch(); return; }
       const gid = (id) => G.findIndex((g) => g.id === id);
       const open = H.get('open'), sel = H.get('sel') || '';
       if (sel.startsWith('f:')) {
@@ -1173,7 +1180,7 @@
       tooltipHTML, act, selectionChanged, escape, restore, touch,
       structureChanged() { renderBar(); touch(); },
       wideFit: () => st.lens !== 'structure',
-      dependentsHTML,
+      blastSwitchHTML,
     };
   }
 

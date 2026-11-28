@@ -70,6 +70,7 @@ test('drift: a file that depends mostly on another module, and is clustered ther
     const it = d.findings.find((x) => x.type === 'misplaced')!;
     assert.equal(it.file, m);
     assert.match(it.title, /m\.ts in A belongs more to B/);
+    assert.match(it.why, /^80% of its dependencies are with B, 20% with its own module A; stable in 4 of 4 runs\. Move it to B/);
     // evidence: m's imports into B with their lines, then B's imports of m
     assert.deepEqual(it.at.map((v) => [g.files[v.from].id, g.files[v.to].id]), [['m.ts', 'b1.ts'], ['m.ts', 'b2.ts'], ['m.ts', 'b3.ts'], ['b4.ts', 'm.ts']]);
     assert.ok(it.at.every((v) => v.line > 0));
@@ -123,7 +124,8 @@ test('drift: a module spread over clusters is split, unless the split follows it
     assert.equal(A.cohesion, 0.9); // two rings and c1 -> a1 inside, b1 -> a2 from outside
     const split = d.findings.find((x) => x.type === 'split')!;
     assert.equal(split.group, d.names.indexOf('A'));
-    assert.match(split.title, /A is split across 2\.0 effective clusters/);
+    assert.equal(split.title, 'A falls apart into 2 loosely tied parts');
+    assert.match(split.why, /^8 files; its largest part holds only 50% of them; stable in 3 of 3 runs/);
     assert.equal(split.files.length, 4);
     // the same files with parts srv / web: each part sits in one cluster, so the split is expected
     const parts = drift(g, byGroup(g, [], (id) => id.split('/')[0]), [halves, halves, halves]).groupings[0];
@@ -148,7 +150,9 @@ test('drift: a stable cluster that mixes two modules fuses them; an unstable one
     assert.equal(c1.crossWeight, 1); // srv/b1 -> srv/a2
     assert.equal(c1.fused, true);
     const it = d.findings.find((x) => x.type === 'fused')!;
-    assert.match(it.title, /fuses A \+ B/);
+    assert.match(it.title, /^(A and B|B and A) behave as one module$/);
+    assert.match(it.why, /^8 files from (A and B|B and A) depend on each other more than on their own modules \(1 dependency between them\); stable in 3 of 3 runs$/);
+    assert.doesNotMatch(it.title + it.why, /Louvain|Leiden|cluster|group/i);
     assert.deepEqual(it.at.map((v) => [g.files[v.from].id, g.files[v.to].id]), [['srv/b1.ts', 'srv/a2.ts']]);
     // the other seeds never form that cluster: no finding
     const apart = (id: string): number => (id.startsWith('web/') ? 2 : id.includes('/b') ? 3 : 1);

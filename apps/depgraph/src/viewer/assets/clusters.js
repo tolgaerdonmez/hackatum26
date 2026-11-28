@@ -216,6 +216,8 @@
       if (!focus) drawPanel();
     }
     function syncButton() {
+      // contract K6: body.compare marks the open view (the top bar styles its tabs against it)
+      document.body.classList.toggle('compare', active);
       const b = document.getElementById('clustersBtn');
       if (!b) return;
       b.classList.toggle('on', active);
@@ -228,23 +230,15 @@
       const named = g.ranked.slice(0, PALETTE.length).map((x) => `<span class="li">${sw(g.colour(x.label))}${esc(g.show(x.label))} <small>${fmt(x.files)}</small></span>`).join('');
       const rest = g.ranked.length - Math.min(PALETTE.length, g.ranked.length);
       const focusNote = focus ? `<span class="li">${sw(focus.colour)}${esc(focus.title)}</span><span class="li">${sw(MUTED)}the rest</span>` : '';
-      const by = paneG.map((id) => gr(id));
-      // one line: what a box is and what its pie shows; the cluster naming rule is in the panel's "Method and agreement"
-      const note = boxed()
-        ? `Boxes: ${by.length > 1 ? 'each pane\'s groups' : esc(lc(by[0]))}, sized by files; pies: their ${esc(lc(g))}. C returns to the lens view.`
-        : `Pies: the ${esc(lc(g))} of each node's files. C returns to the lens view.`;
+      // what a box and its pie are is said once, in the panel note (hintHTML); the legend only names the colours
       return `<span class="li"><b>${esc(g.name)}</b> (files)</span>${focus ? focusNote : named + (rest ? `<span class="li">${sw(OTHER)}${rest} smaller</span>` : '')}
         <span class="li"><span class="clsw none"></span>not in the comparison${g.kind === 'calculated' ? ' (no dependencies)' : ''}</span>
-        <span class="li note">${note}</span>`;
+        <span class="li esc">Esc closes</span>`;
     }
     function questionHTML() {
-      if (!active) return '';
-      const lit = focus ? ` · highlighting <b>${esc(focus.title)}</b>` : '';
-      if (boxed()) {
-        const by = paneG.map((id) => `<b>${esc(lc(gr(id)))}</b>`);
-        return `<div class="lensq"><span class="k">Groupings</span>${by.length > 1 ? `Side by side: ${by.join(' | ')}` : `Grouped by ${by[0]}`} · coloured by <b>${esc(lc(gr(boxColour())))}</b>${lit}</div>`;
-      }
-      return `<div class="lensq"><span class="k">Groupings</span>Feature groups coloured by <b>${esc(lc(gr(colourBy)))}</b>${lit}</div>`;
+      // the panel note says what the boxes and colours are; this line only names what is lit
+      if (!active || !focus) return '';
+      return `<div class="lensq"><span class="k">Highlighted</span><b>${esc(focus.title)}</b></div>`;
     }
     /** Breadcrumbs while the graph is regrouped (the panes have their own); null otherwise. */
     function crumbsHTML() {
@@ -331,10 +325,9 @@
       const g = gr(paneG[0]), c = gr(boxColour());
       return `Boxes are ${esc(lc(g))}; double-click one to see its files coloured by ${esc(c.one.replace(/^(Developer|Feature)/, (m) => m.toLowerCase()))}.`;
     }
-    /** The grouping picker, on the panel's first screen. */
+    /** The grouping picker on the panel: only in pies mode, where no pane toolbar carries one. */
     function pickerHTML() {
-      if (!BX || mode === 'pies') return seg('cl-colour', colourBy, 'Colour the graph by');
-      return paneG.length === 1 ? seg('cl-box', paneG[0], 'Group the graph by') : '<div class="note">Each pane has its own grouping picker above it.</div>';
+      return !BX || mode === 'pies' ? seg('cl-colour', colourBy, 'Colour the graph by') : '';
     }
     /** The view modes (one graph, side by side, pies), inside "Method and agreement". */
     function modesHTML() {
@@ -352,7 +345,7 @@
         ? `<tr><td class="l">${a.algorithm === 'louvain' ? 'Louvain' : 'Leiden'}</td><td>${seedsText(a).clusters}</td><td>${range(a.vsGroups.nmi)}</td><td>${seedsText(a).ari}</td></tr>`
         : `<tr><td class="l">${a.algorithm}</td><td colspan="3" class="l">${esc(a.status)}: ${esc(a.reason)}</td></tr>`)).join('');
       setPanel(`
-        <div class="head clhead"><div><h1>Compare groupings</h1><div class="sub">${GR.length} groupings of the same ${fmt(C.graph.nodes)} files</div></div><button class="btn" data-act="cl-close" title="Back to the lens view (C or Escape)">Close</button></div>
+        <div class="head clhead"><div><h1>Compare groupings</h1><div class="sub">${GR.length} groupings of the same ${fmt(C.graph.nodes)} files</div></div><button class="btn" data-act="cl-close" title="Close (Esc)">Close</button></div>
         <div class="clhint">${hintHTML()}</div>
         ${pickerHTML()}
         <details class="clmethod"${methodOpen ? ' open' : ''}><summary>Method and agreement</summary>
@@ -395,7 +388,7 @@
       setPanel(`
         <div class="head"><span class="clsw big" style="background:${colour}"></span><div><h1>${esc(title)}</h1><div class="sub">highlighted on the graph</div></div></div>
         <div class="actions"><button class="btn" data-act="cl-open">← Compare groupings</button><button class="btn" data-act="cl-close">Close</button></div>
-        <div class="stats">
+        <div class="stats s2">
           <div><div class="v">${fmt(files.length)}</div><div class="k">files</div></div>
           <div><div class="v">${short(loc)}</div><div class="k">lines of code</div></div>
         </div>
@@ -441,7 +434,7 @@
       if (!active) return false;
       active = false; focus = null;
       if (BX) { BX.hide(); ctx.syncThreshold(); }
-      refresh();
+      refresh(); // syncButton drops body.compare
       ctx.showDefaultPanel();
       return true;
     }

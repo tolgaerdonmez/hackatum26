@@ -58,8 +58,8 @@ export function buildArch(graph: Graph, inp: ArchInputs): ArchResult {
     const drift = inp.drift ? computeDrift(graph, inp.drift) : null;
 
     const fix = fixFirst(graph, {
-        prod, fileGroup: fg, fanIn: gm.fanIn, revisions, complexity, complexityLabel: lizard ? 'complexity (sum of CCN)' : 'lines of code',
-        findingsScore: inp.lint ? cl.score : null, worst: cl.worst, groupCa: gm.groups.map((g) => g.ca), rules, mutual: gm.mutual,
+        prod, fileGroup: fg, fanIn: gm.fanIn, revisions, complexity, complexityLabel: lizard ? 'complexity' : 'lines of code',
+        findingsScore: inp.lint ? cl.score : null, worst: cl.worst, godClasses: cl.godClasses, groupCa: gm.groups.map((g) => g.ca), rules, mutual: gm.mutual,
         coupling: hist ? hist.coupling : [], months: hist ? hist.meta.months : null,
         drift: drift ? drift.groupings.find((g) => g.id === drift.primary)! : null,
         driftCa: drift ? (drift.primary === 'modules' && modules ? modules.groups.map((g) => g.ca) : gm.groups.map((g) => g.ca)) : null,
