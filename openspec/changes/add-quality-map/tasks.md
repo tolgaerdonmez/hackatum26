@@ -17,11 +17,11 @@
 
 ## 4. Viewer lenses
 
-- [ ] 4.1 Add the lens switch, findings filters and legends; findings section in file, directory and group panels
-- [ ] 4.2 Heat lens with the "not analysed" state
-- [ ] 4.3 Blast radius lens with ranking and dependents highlight
-- [ ] 4.4 Rule spread lens with rule list and recolouring
-- [ ] 4.5 Boundaries lens with flagged dependencies, cycles and evidence list
+- [x] 4.1 Add the lens switch, findings filters and legends; findings section in file, directory and group panels
+- [x] 4.2 Heat lens with the "not analysed" state
+- [x] 4.3 Blast radius lens with ranking and dependents highlight
+- [x] 4.4 Rule spread lens with rule list and recolouring
+- [x] 4.5 Boundaries lens with flagged dependencies, cycles and evidence list
 
 ## 5. Review and docs
 

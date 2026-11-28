@@ -62,7 +62,8 @@
   - `src/types.ts` (modified) findings types
   - `src/viewer/emit.ts` (modified) viewer data v2 with optional `findings` block
   - `src/viewer/assets/quality.js` (new) pure analytics: filters, aggregates, dependents, risk, rule spread, boundary flags
-  - `src/viewer/assets/app.js`, `index.html`, `styles.css` (modified) lens switch, filters, legends, panels
+  - `src/viewer/assets/lenses.js` (new) lens switch, findings filters, legends, lens panels and findings sections, URL hash
+  - `src/viewer/assets/app.js`, `index.html`, `styles.css` (modified) hooks for the lenses, keyboard-reachable panel rows, lens styles
   - `tests/findings.test.ts`, `tests/quality.test.ts` (new), `tests/fixtures/` small graph and findings
 - `AGENTS.md`, `docs/` index (modified) list `apps/depgraph`
 - `.gitignore` (modified) `apps/depgraph/out/`

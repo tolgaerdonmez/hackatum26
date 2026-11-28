@@ -23,7 +23,7 @@ npm run depgraph -- --help
 | `--features <file>` | Declared feature groups as YAML (default `features/<repo name>.yml` when it exists) |
 | `--findings <file>` | `findings.json` of the [lint aggregator](../lint-aggregator/README.md); adds the findings layer |
 
-The output directory gets `graph.json`, `features.suggested.yml` and the viewer (`index.html`, `app.js`, `quality.js`, `styles.css`, `cytoscape.min.js`, `graph-data.js`).
+The output directory gets `graph.json`, `features.suggested.yml` and the viewer (`index.html`, `app.js`, `quality.js`, `lenses.js`, `styles.css`, `cytoscape.min.js`, `graph-data.js`).
 Open `index.html` directly from disk; it needs no server or network.
 The output is deterministic: the same checkout and findings file give byte-identical files.
 
@@ -40,7 +40,7 @@ checkout ──depgraph: scan, imports, groups ┴─> graph.json + graph-data.j
    The build prints attached and unmatched counts and warns when `findings.target.commit` differs from the checkout's `HEAD`; the viewer data carries that flag.
 3. `src/viewer/emit.ts` writes the viewer data (`v: 2`): column-oriented files and edges, plus the optional `findings` block (interned rule, backend, category and message tables, one column per finding field, a coverage bitmask per file, the runs and unmatched counts).
    `graph.json` does not contain findings.
-4. `src/viewer/assets/quality.js` computes every number the lenses show from the viewer data and the active filters (pure functions, no DOM; its header comment documents the API). `app.js` draws the graph.
+4. `src/viewer/assets/quality.js` computes every number the lenses show from the viewer data and the active filters (pure functions, no DOM; its header comment documents the API). `app.js` draws the graph and `lenses.js` the lens switch, filters, legends and lens panels.
 
 ### Feature groups
 
@@ -79,9 +79,31 @@ Unassigned files are not a group for labels, flags and cycles.
 
 ## Lenses
 
-<!-- Completed by the lens UI work (tasks.md section 4). -->
+With a findings layer the viewer gets a second toolbar row: the lens switch on the left (keys `1` to `5`) and the findings filters on the right.
+Without `--findings` none of this appears and the viewer is the plain structure viewer.
+`src/viewer/assets/lenses.js` draws the lenses; every number comes from `quality.js`.
 
-The viewer will offer Structure, Heat, Blast radius, Rule spread and Boundaries lenses on the same graph; see [design.md](../../openspec/changes/add-quality-map/design.md).
+| Lens | Question | Graph | Panel with nothing selected |
+| --- | --- | --- | --- |
+| Structure | | Group and file styling as without findings | Repository summary |
+| Heat | Where do findings sit? | Nodes coloured by density step | Headline numbers, share not analysed by language, hottest groups (sort by density or total score, with lines of code) and hottest files, bars split by severity |
+| Blast radius | Which problem files does the most code depend on? | Selecting a file, folder or group fills every node by the share of its files that depend on it (pie and percentage); unaffected nodes dim | Risk ranking with score and reach percentile bars, direct and transitive dependents and a cycle marker |
+| Rule spread | Is a rule a local problem or a systemic one? | Picking a rule or category recolours by that rule's density; code its backend does not check is hatched | Searchable rule and category list with a spread glyph and the local / spread / systemic label, filterable by label and category |
+| Boundaries | Where does clean code depend on problem code? | Flagged group dependencies in orange, the others dimmed | Flagged dependencies with file edges and both densities, the threshold, the group-cycle fact and mutual dependencies |
+
+Selecting a node in Blast radius shows "N files in M groups depend on this" with a depth control (direct, 2 steps, all) and the affected groups; selecting a flagged dependency in Boundaries lists the hot target files with their importers.
+In every lens the file, folder and group panels have a findings section: counts by severity, density with its colour step, which runs checked the file ("not analysed" stated plainly), and for a file its findings grouped by rule with line numbers, message, rule documentation and a link to the hosted source line.
+
+Encoding:
+
+- One sequential ramp in 5 quantile steps for density (violet to pale gold, lightness rising monotonically, validated as an ordinal ramp against the dark stage); analysed code without findings is a quiet neutral step; not analysed code is hatched with a dashed outline and is never shown as clean.
+- The overview colours groups on the group scale; inside an opened group, files and folders share the file scale and the surrounding groups stay neutral, so one view never mixes two scales. The legend shows the real value range of each step and a "How this is calculated" note with the formulas.
+- Orange is reserved for flagged dependencies and cycles; light blue marks blast-radius shares; node size stays lines of code. Severity is shown by lightness (error light, note dark) so it does not compete with the density ramp.
+
+Filters: severity chips (alt-click for only one), backend and category menus with counts, a "Repo rules" switch that shows the repository ruleset instead of the baseline (never both, as in the aggregator), and Reset when anything differs from the default.
+Every filter change recomputes colours, counts and rankings and keeps the selection, zoom and opened group; lens changes only recolour, nodes never move.
+Lens, filters, opened group, selection, picked rule and depth are kept in the URL hash, so a view can be linked and reloaded, for example `index.html#lens=blast&open=exam&sel=f:src/main/java/.../ExamService.java&depth=2`.
+When `findings.target.commit` differs from the checkout, a warning stays in the toolbar.
 
 ## Known limits
 
