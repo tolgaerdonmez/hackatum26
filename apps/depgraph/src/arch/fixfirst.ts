@@ -33,6 +33,8 @@ export interface FixInputs {
     findingsScore: number[] | null;
     /** Most complex function per file (lizard), named in the hotspot item. */
     worst: ({ line: number; name: string; ccn: number } | null)[];
+    /** God class findings (PMD), whose line is the hotspot's evidence when no function is reported. */
+    godClasses?: { file: number; line: number; wmc: number | null }[];
     groupCa: number[];
     rules: RuleResult[];
     mutual: MutualPair[];
@@ -54,6 +56,9 @@ export function fixFirst(graph: Graph, x: FixInputs): FixItem[] {
     const gname = (g: number): string => (g >= 0 ? graph.groups[g].name : 'unassigned');
     const window = x.months ? `${x.months} months` : 'the window';
     const items: FixItem[] = [];
+    // first god class finding per file (lowest line), the fallback evidence line of a hotspot
+    const godAt = new Map<number, { line: number; wmc: number | null }>();
+    for (const gc of x.godClasses ?? []) { const o = godAt.get(gc.file); if (!o || gc.line < o.line) godAt.set(gc.file, { line: gc.line, wmc: gc.wmc }); }
 
     // hotspots: active, complex (and finding-heavy) files many others depend on
     graph.files.forEach((_, f) => {
@@ -63,12 +68,14 @@ export function fixFirst(graph: Graph, x: FixInputs): FixItem[] {
         const reach = pFan[f];
         const score = activity * badness * reach;
         if (score <= 0) return;
-        const w = x.worst[f];
+        // the line to open: the most complex function when lizard reports one, else the god class declaration
+        const w = x.worst[f], gc = godAt.get(f);
+        const where = w ? `; most complex: ${w.name}, line ${w.line}` : gc ? `; god class${gc.wmc !== null ? ` (weighted method count ${gc.wmc})` : ''}, line ${gc.line}` : '';
         items.push({
             kind: 'hotspot', score: r4(score), activity: r4(activity), badness: r4(badness), reach: r4(reach), file: f,
             title: base(graph, f),
-            why: `${x.revisions[f]} changes in ${window}, ${x.complexityLabel} ${x.complexity[f]}${pScore && x.findingsScore![f] ? `, finding score ${x.findingsScore![f]}` : ''}, ${x.fanIn[f]} files depend on it${w ? `; most complex function ${w.name} (CCN ${w.ccn})` : ''}`,
-            at: [{ from: f, to: f, line: w ? w.line : 1 }],
+            why: `${x.revisions[f]} changes in ${window}, ${x.complexityLabel} ${x.complexity[f]}${pScore && x.findingsScore![f] ? `, lint score ${x.findingsScore![f]}` : ''}, ${x.fanIn[f]} files depend on it${where}`,
+            at: [{ from: f, to: f, line: w ? w.line : gc ? gc.line : 1 }],
         });
     });
 
@@ -121,8 +128,8 @@ export function fixFirst(graph: Graph, x: FixInputs): FixItem[] {
         items.push({
             kind: 'coupling', score: r4(score), activity: r4(activity), badness: r4(badness), reach: r4(reach), file: c.a,
             ...(x.fileGroup[c.a] >= 0 && x.fileGroup[c.b] >= 0 ? { pair: [x.fileGroup[c.a], x.fileGroup[c.b]] as [number, number] } : {}),
-            title: `${base(graph, c.a)} and ${base(graph, c.b)} change together`,
-            why: `${c.shared} shared commits (${Math.round(c.degree * 100)}% coupling) across ${gname(x.fileGroup[c.a])} and ${gname(x.fileGroup[c.b])}, no static dependency`,
+            title: `${base(graph, c.a)} ↔ ${base(graph, c.b)} change together`,
+            why: `${c.shared} shared commits (${Math.round(c.degree * 100)}% of their changes) across modules ${gname(x.fileGroup[c.a])} and ${gname(x.fileGroup[c.b])}, no import between them`,
             at: [{ from: c.a, to: c.b, line: 1 } as Violation, { from: c.b, to: c.a, line: 1 } as Violation],
         });
     });

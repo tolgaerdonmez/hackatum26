@@ -5,7 +5,9 @@
  * Architecture lens ("Fix first") is active (paint, legendHTML, defaultPanel, onSelect, customFocus, tooltipHTML, act),
  * sectionHTML(target), the architecture section of file, group and folder panels in every lens, and bannerHTML(target),
  * the "← Fix first · n of N" header of a panel reached from the Fix-first list (target {file}, {group} or {edge: [a, b]};
- * '' unless it belongs to the item being traced). goFix(i) shows item i on the graph; ctx.setLens('arch') when present.
+ * '' unless it belongs to the item being traced; when it returns a banner, sectionHTML leaves out what the banner says).
+ * goFix(i) shows item i on the graph; ctx.setLens('arch') when present. activeFix() is the traced item (1-based, null when
+ * no banner is on screen) and openFix(n) opens item n: the hash parameter fix=<n>.
  * Without a findings layer, standalone(ctx) wraps it in a two-lens switch (Structure, Architecture) with the same
  * hook interface app.js expects from lenses.js. */
 (function () {
@@ -28,15 +30,27 @@
     { selector: 'node:selected', style: { 'border-color': '#ffffff', 'border-width': 3, 'border-style': 'solid', 'z-index': 15 } },
     { selector: 'node.frame:selected', style: { 'border-width': 2, 'border-color': '#5b9cf0', 'z-index': 0 } },
     { selector: 'node.hover', style: { 'border-color': '#ffffff', 'border-width': 3, opacity: 1, 'text-opacity': 1, 'z-index': 20 } },
-    // the file a Fix-first item points at: a ring around it, so it stands out among its neighbours
-    { selector: 'node.afocus', style: { 'underlay-color': '#ffd479', 'underlay-opacity': 0.4, 'underlay-padding': 9, 'underlay-shape': 'ellipse', 'border-color': '#ffd479', 'border-width': 3, 'border-style': 'solid', opacity: 1, 'text-opacity': 1, 'font-weight': 'bold', 'z-index': 18 } },
+    // a file selected in this lens: its links inside the module, quietly; links that leave the module are not drawn
+    { selector: 'edge.aown', style: { 'line-color': '#8fb8ef', 'target-arrow-color': '#8fb8ef', opacity: 0.45, 'z-index': 4 } },
+    { selector: 'edge.aoff', style: { display: 'none' } },
+    // the trace (Fix first item on the graph). The file: a halo of at least HALO_PX on screen (data halo, kept up to
+    // date on zoom) and its label. The edge of a rule or cycle item: solid, at least EDGE_PX wide on screen (data aw),
+    // with an arrowhead, drawn even below the edge-weight threshold.
+    { selector: 'node.afocus', style: { 'underlay-color': '#ffd479', 'underlay-opacity': 0.42, 'underlay-padding': 'data(halo)', 'underlay-shape': 'ellipse', 'border-color': '#ffd479', 'border-width': 3, 'border-style': 'solid', opacity: 1, 'text-opacity': 1, 'font-weight': 'bold', 'z-index': 18 } },
+    { selector: 'edge.atrace', style: { display: 'element', width: 'data(aw)', 'line-style': 'solid', opacity: 1, 'arrow-scale': 1.5, 'target-arrow-shape': 'triangle', 'z-index': 12 } },
+    // modules a trace lights on the module map (coupling across modules, drift): halo and opacity by share (data aop);
+    // the rest of the map steps back
+    { selector: 'node.alit', style: { opacity: 'data(aop)', 'text-opacity': 1, 'underlay-color': '#ffd479', 'underlay-opacity': 0.3, 'underlay-padding': 'data(halo)', 'underlay-shape': 'ellipse', 'border-color': '#ffd479', 'border-width': 3, 'border-style': 'solid', 'z-index': 16 } },
+    { selector: 'node.adim', style: { opacity: 0.16, 'text-opacity': 0.3 } },
+    { selector: 'edge.adim', style: { opacity: 0.04 } },
+    { selector: 'edge.acouple', style: { 'curve-style': 'straight', width: 'data(aw)', 'line-color': '#7cc0ff', 'line-style': 'dashed', 'line-dash-pattern': [9, 6], 'target-arrow-shape': 'none', opacity: 1, 'z-index': 14,
+      label: 'changes together', 'font-size': 'data(fs)', color: '#cfe6ff', 'text-rotation': 'none', 'text-background-color': '#0f1318', 'text-background-opacity': 0.85, 'text-background-padding': 3, 'min-zoomed-font-size': 0 } },
   ];
 
   const METRICS = [
     { id: 'fix', name: 'Fix first priority', q: 'The highest priority of the Fix-first items behind a node, from 0 to 1' },
     { id: 'hot', name: 'Hotspot', q: 'How often a file changes and how complex it is: percentile of changes × percentile of complexity' },
     { id: 'viol', name: 'Rule breaks', q: 'Imports that break one of the repository’s own architecture rules, counted at the importing file' },
-    { id: 'dist', name: 'Distance D', q: 'Modules: distance from the main sequence |A + I − 1| (stable and concrete, or abstract and unused); files: the smaller of fan-in and fan-out' },
   ];
 
   function create(ctx) {
@@ -149,9 +163,11 @@
 
     // ------------------------------------------------------------ painting
     const CLASSES = 'q0 q1 q2 q3 q4 q5 qq';
-    function clear() {
+    // leaving the lens (lenses.js, standalone) also removes what a trace drew
+    function clear() { clearPaint(); clearTrace(); }
+    function clearPaint() {
       cy.nodes().removeClass(CLASSES);
-      cy.edges().removeClass('alq aviol acut afixe');
+      cy.edges().removeClass('alq aviol acut afixe aown aoff');
     }
     function edgePair(e) {
       const id = e.id();
@@ -161,47 +177,64 @@
     }
     function paint() {
       cy.batch(() => {
-        clear();
+        clearPaint();
         cy.nodes().forEach((n) => {
           const s = nodeStep(n);
           if (s == null) return;
           n.addClass(s === 'quiet' ? 'qq' : 'q' + s);
         });
-        // edges: Fix first marks the pairs behind its items, Rule violations every pair with a violation,
-        // Distance the cheapest cut of every mutual pair; Hotspot none
+        // edges: Fix first marks the pairs behind its items, Rule violations every pair with a violation; Hotspot none
         cy.edges().forEach((e) => {
           const p = edgePair(e), k = p ? p[0] * K + p[1] : -1;
           if (st.metric === 'fix' && fixPairs.has(k)) e.addClass((fixPairs.get(k) === 'cycle' ? 'acut' : 'aviol') + ' afixe');
           else if (st.metric === 'viol' && gpViol.has(k)) e.addClass('aviol');
-          else if (st.metric === 'dist' && cutOf.has(k)) e.addClass('acut');
           else e.addClass('alq');
         });
       });
       ctx.labels();
     }
     function customFocus(ele) {
+      cy.edges().removeClass('aown aoff');
       if (!ele || !ele.isNode()) return false;
       const own = ele.connectedEdges();
+      if (ele.hasClass('unit')) {
+        // a file or folder inside an opened module: its links inside the module, quietly; the links to the modules
+        // around (they leave the stage when the module fills it) are not drawn
+        const inside = own.filter('.internal');
+        inside.addClass('hl reveal aown');
+        cy.edges('.detail, .ext').addClass('aoff');
+        cy.edges().not(inside).addClass('faded');
+        cy.nodes('.ring, .others').addClass('faded');
+        return true;
+      }
       own.addClass('hl reveal');
       cy.edges().not(own).addClass('faded');
       return true;
     }
+    cy.on('unselect', () => cy.edges('.aown, .aoff').removeClass('aown aoff'));
 
     // ------------------------------------------------------------ legend
-    // "Colour by" picks what the ramp means (Fix first priority, hotspot, rule breaks, distance D); the explanation of the
-    // active colouring is the tooltip of the picker and the ramp, so the legend stays one line
-    const fv = (x) => (st.metric === 'viol' || st.metric === 'dist' && S.view === 'group' ? fmt(x) : r2(x));
+    // "Colour by" picks what the ramp means (Fix first priority, hotspot, rule breaks); the ramp reads "low … high" and
+    // its tooltip gives the exact bounds of the five steps, so the legend stays one short line
+    const fv = (x) => (st.metric === 'viol' ? fmt(x) : r2(x));
     function legendHTML() {
       const sc = scales(), groupScale = S.view !== 'group';
       const s = groupScale ? sc.groups : sc.files;
-      const m = METRICS.find((x) => x.id === st.metric);
+      const m = METRICS.find((x) => x.id === st.metric) || METRICS[0];
+      const unit = groupScale ? 'modules' : 'files and folders';
       const ticks = [s.min].concat(s.cuts, [s.max]);
-      const unit = st.metric === 'dist' ? (groupScale ? 'distance D · modules' : 'hub score · files') : groupScale ? 'modules' : 'files, folders';
+      const bounds = [1, 2, 3, 4, 5].map((k) => `step ${k}: ${fv(ticks[k - 1])}–${fv(ticks[k])}`).join(', ');
       const pick = `<label class="acolor" title="${esc(m.q)} (${esc(unit)})"><span>Colour by</span><select data-acolor aria-label="Colour the graph by">${METRICS.map((x) => `<option value="${x.id}"${x.id === st.metric ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>`;
-      const ramp = `<span class="ramp" title="${esc(m.q)}"><span class="rz"><i style="background:${RAMP[0]};border-color:${RAMP_LINE[0]}"></i><span>0</span></span><span class="rscale" style="width:${5 * 44}px"><span class="rsteps">${[1, 2, 3, 4, 5].map((k) => `<i style="background:${RAMP[k]};border-color:${RAMP_LINE[k]}" title="Step ${k} of 5"></i>`).join('')}</span><span class="ticks">${ticks.map((v, i) => `<span class="${i === 0 ? 'first' : i === ticks.length - 1 ? 'last' : ''}" style="left:${(100 * i) / 5}%">${fv(v)}</span>`).join('')}</span></span></span>`;
-      const edges = (st.metric === 'fix' || st.metric === 'viol' ? `<span class="li"><span class="ln-sw" style="border-color:${VIOL};border-top-width:3px"></span>${st.metric === 'fix' ? 'rule break in Fix first' : 'breaks a repo rule'}</span>` : '')
-        + (st.metric === 'fix' || st.metric === 'dist' ? `<span class="li"><span class="ln-sw" style="border-color:${CUT};border-top-width:3px;border-top-style:dashed"></span>cut that breaks a cycle</span>` : '');
-      return `${pick}${st.metric === 'dist' ? `<span class="lg-t">${esc(unit)}</span>` : ''}${ramp}<span class="li"><span class="sw" style="background:#1b1f25;border-color:#3a424c"></span>tests, non-code${S.view === 'group' ? ', other modules' : ''}</span>${edges}`;
+      const ramp = `<span class="ramp aramp" title="${esc(m.q)}. ${esc(unit)} from ${fv(s.min)} to ${fv(s.max)} in five steps of equal count (${esc(bounds)}); none = 0">`
+        + `<i class="az" style="background:${RAMP[0]};border-color:${RAMP_LINE[0]}" title="none: 0"></i>`
+        + `<span class="alh">low</span><span class="rsteps">${[1, 2, 3, 4, 5].map((k) => `<i style="background:${RAMP[k]};border-color:${RAMP_LINE[k]}"></i>`).join('')}</span><span class="alh">high</span></span>`;
+      // the two edge marks are drawn on the module map only
+      const edges = S.view === 'group' ? ''
+        : (st.metric === 'fix' || st.metric === 'viol' ? `<span class="li"><span class="ln-sw" style="width:16px;border-color:${VIOL};border-top-width:3px"></span>${st.metric === 'fix' ? 'rule break' : 'breaks a repo rule'}</span>` : '')
+        + (st.metric === 'fix' ? `<span class="li"><span class="ln-sw" style="width:16px;border-color:${CUT};border-top-width:3px;border-top-style:dashed"></span>cycle cut</span>` : '');
+      // grey: inside a module, tests, non-code and the modules around; on the map only "Not a feature", which says so itself
+      const quiet = S.view === 'group' ? '<span class="li"><span class="sw" style="background:#1b1f25;border-color:#3a424c"></span>tests, non-code, other modules</span>' : '';
+      return `${pick}${ramp}${quiet}${edges}`;
     }
     function setColour(v) {
       if (!METRICS.some((x) => x.id === v) || v === st.metric) return;
@@ -291,24 +324,34 @@
       listPanel();
       return true;
     }
+    // the module panel of this view (a click on a module, or the opened module): its Fix-first items first
     function groupPanel(gi) {
-      let h = head('Fix first · module', esc(G[gi].name), '');
-      h += `<div class="actions"><button class="btn" data-act="overview">← All modules</button><button class="btn" data-act="lstruct" data-g="${gi}">Module details</button></div>`;
-      h += sectionHTML({ group: gi });
+      S.edgePanel = null;
+      S.redraw = () => groupPanel(gi);
+      const opened = S.view === 'group' && ctx.GV && ctx.GV.gi === gi;
+      let h = bannerHTML({ group: gi });
+      h += head('Fix first · module', esc(G[gi].name), '');
+      h += `<div class="actions">${opened ? '<button class="btn" data-act="overview">← All modules</button>' : `<button class="btn primary" data-act="expand" data-g="${gi}">Open module</button>`}<button class="btn" data-act="lstruct" data-g="${gi}">Module details</button></div>`;
       const items = A.fixFirst.map((it, i) => ({ it, i })).filter(({ it }) => (it.file != null && fGroup[it.file] === gi) || (it.pair && it.pair.indexOf(gi) >= 0) || it.group === gi || it.at.some((v) => fGroup[v.from] === gi));
       h += `<h2>Fix first in this module <span>${fmt(items.length)} of the top ${fmt(A.fixFirst.length)}</span></h2>${items.length ? fixCards(items.slice(0, st.groupLimit)) : '<div class="note">None of the top items is in this module.</div>'}`;
       if (items.length > st.groupLimit) h += `<button class="btn showmore" data-act="aset" data-k="groupLimit" data-v="${st.groupLimit + 10}">Show ${fmt(Math.min(10, items.length - st.groupLimit))} more</button>`;
       const hot = hotRank.filter((f) => fGroup[f] === gi).slice(0, 5);
       if (hot.length) h += `<h2>Hotspots here <span>changes</span></h2><div class="hlist">${hot.map((f) => `<div class="hrow" data-act="file" data-f="${f}"><span class="nm"><span class="fn">${esc(fBase[f])}</span><span class="fp">complexity ${fmt(F.complexity[f])} · hotspot ${r2(F.hotspot[f])}</span></span><span class="val">${fmt(F.revisions[f])}</span><span class="aux"></span></div>`).join('')}</div>`;
+      h += sectionHTML({ group: gi });
       ctx.setPanel(h);
     }
 
     // ------------------------------------------------------------ the trace: "← Fix first · n of N" (contract C4)
+    const driftOf = () => (A.drift ? A.drift.groupings.find((g) => g.id === A.drift.primary) : null);
+    // the drift finding behind a drift item
+    function driftFinding(it) {
+      if (it.kind !== 'drift' || !it.drift) return null;
+      const d = driftOf();
+      return (d && d.findings[it.drift.index]) || null;
+    }
     // the file a drift item is about (a misplaced file), for matching panels to the active item
     function driftFile(it) {
-      if (it.kind !== 'drift' || !it.drift || !A.drift) return null;
-      const d = A.drift.groupings.find((g) => g.id === A.drift.primary);
-      const x = d && d.findings[it.drift.index];
+      const x = driftFinding(it);
       return x && x.type === 'misplaced' ? x.file : null;
     }
     function belongs(it, t) {
@@ -318,19 +361,31 @@
       if (t.edge) { const [a, b] = t.edge; return !!it.pair && ((it.pair[0] === a && it.pair[1] === b) || (it.kind === 'cycle' && it.pair[0] === b && it.pair[1] === a)); }
       return false;
     }
+    // the item being traced when its banner is on screen (contract K2: sections leave out what the banner says)
+    const tracedFor = (t) => (st.active != null && A.fixFirst[st.active] && belongs(A.fixFirst[st.active], t) ? A.fixFirst[st.active] : null);
+    // Evidence, for every kind: one row per file for hotspots and change coupling ("File.java:55", or "open file"
+    // without a line), the first imports for rules, cycles and drift ("File.java:55 → Target.java")
     function evidenceHTML(it) {
       if (!it.at.length) return '';
-      const rows = it.at.slice(0, 5).map((v) => {
-        if (it.kind === 'hotspot' || it.kind === 'coupling' || v.to === v.from) return `<div class="ftrow">${navFile(v.from)} ${evLink(v.from, v.line, v.line > 1 ? 'line ' + v.line : 'open file')}</div>`;
-        return `<div class="ftrow">${navFile(v.from)}${evLink(v.from, v.line, ':' + v.line)} <span class="tgt"><span class="arr">→</span> ${navFile(v.to)}</span></div>`;
-      }).filter((x, i, all) => all.indexOf(x) === i);
+      const fileRow = (f, line) => `<div class="ftrow">${navFile(f)}${line > 1 ? evLink(f, line, ':' + line) : ' ' + evLink(f, 0, 'open file')}</div>`;
+      let rows;
+      if (it.kind === 'hotspot' || it.kind === 'coupling') {
+        const lines = new Map();
+        for (const v of it.at) {
+          for (const [f, l] of it.kind === 'coupling' ? [[v.from, v.line], [v.to, 0]] : [[v.from, v.line]]) if (!lines.has(f) || l > lines.get(f)) lines.set(f, l);
+        }
+        rows = [...lines].slice(0, 5).map(([f, l]) => fileRow(f, l));
+      } else {
+        rows = it.at.slice(0, it.kind === 'drift' ? 4 : 3).map((v) => (v.to === v.from ? fileRow(v.from, v.line)
+          : `<div class="ftrow">${navFile(v.from)}${evLink(v.from, v.line, ':' + v.line)} <span class="tgt"><span class="arr">→</span> ${navFile(v.to)}</span></div>`))
+          .filter((x, i, all) => all.indexOf(x) === i);
+      }
       return `<div class="ftev"><div class="ftl">Evidence</div>${rows.join('')}</div>`;
     }
     /** The header of a detail panel reached from the Fix-first list: back link, position, previous and next, the item's
-     *  title, why, evidence and ranking. '' unless the target ({file}, {group} or {edge: [a, b]}) belongs to the active item. */
+     *  title, why, evidence and ranking. '' unless the target ({file}, {group} or {edge: [a, b]}) belongs to the active
+     *  item. Contract K1: a panel with this banner need not repeat the reason or the evidence. */
     function bannerHTML(t, force) {
-      // an edge panel of this lens lists the evidence itself (rule-breaking imports, the cut): no need to repeat it
-      const withEvidence = !(t && t.edge && (gpViol.has(t.edge[0] * K + t.edge[1]) || cutOf.has(t.edge[0] * K + t.edge[1])));
       const i = st.active;
       if (i == null || !A.fixFirst[i]) return '';
       const it = A.fixFirst[i];
@@ -338,53 +393,157 @@
       let ord = order(), pos = ord.indexOf(i);
       if (pos < 0) { ord = A.fixFirst.map((x, j) => j); pos = i; }
       const label = st.kind && ord.length < A.fixFirst.length ? `${esc(KIND[st.kind])} ${fmt(pos + 1)} of ${fmt(ord.length)}` : `${fmt(i + 1)} of ${fmt(A.fixFirst.length)}`;
+      const x = driftFinding(it), CL = clusters();
+      const clLink = x && x.type !== 'misplaced' && CL && !CL.on() ? '<div class="ftcl"><button type="button" class="linkbtn" data-act="aclopen" title="The clustering behind this finding, next to the modules">Open in Compare groupings</button></div>' : '';
       return `<div class="fixtrace" data-fix="${i}">
         <div class="ftnav"><button type="button" class="ftback" data-act="aback" title="Back to the list (Escape)">← Fix first</button><span class="ftpos">· ${label}</span>
-          <span class="ftpn"><button type="button" data-act="anav" data-d="-1"${pos > 0 ? '' : ' disabled'} aria-label="Previous item" title="Previous item">‹</button><button type="button" data-act="anav" data-d="1"${pos < ord.length - 1 ? '' : ' disabled'} aria-label="Next item" title="Next item">›</button></span></div>
+          <span class="ftpn"><button type="button" data-act="anav" data-d="-1"${pos > 0 ? '' : ' disabled'} aria-label="Previous item" title="Previous item (←)">‹</button><button type="button" data-act="anav" data-d="1"${pos < ord.length - 1 ? '' : ' disabled'} aria-label="Next item" title="Next item (→)">›</button></span></div>
         <div class="ftt"><span class="akind k-${it.kind}">${esc(KIND[it.kind] || it.kind)}</span>${esc(it.title)}</div>
         <div class="ftw">${esc(it.why)}</div>
-        ${withEvidence ? evidenceHTML(it) : ''}
+        ${evidenceHTML(it)}${clLink}
         <details class="ahow"><summary>Why this ranks</summary>
           <div class="ftf">priority <b>${r2(it.score)}</b> = activity ${r2(it.activity)} × badness ${r2(it.badness)} × reach ${r2(it.reach)}</div>
           <div class="note">${esc(RANK_WHY[it.kind] || '')} Each factor is a percentile within this repository, from 0 to 1. Kinds take turns in the list, so the priorities of neighbouring items are not in order.</div>
         </details>
       </div>`;
     }
-    // the trace target on the graph: a ring and a readable size for a file; the edge itself is selected
-    function clearRing() { cy.nodes('.afocus').removeClass('afocus'); }
-    cy.on('unselect', 'node.afocus', (ev) => ev.target.removeClass('afocus'));
-    function ringFile(f) {
-      const n = cy.$id('u:f:' + f);
-      if (n.empty()) return;
-      n.addClass('afocus');
-      // big enough to see among its neighbours, without losing them
-      const want = 18 / Math.max(1, n.width());
-      if (cy.zoom() < want) cy.zoom(Math.min(0.75, want));
-      cy.center(n);
-      ctx.labels();
+
+    // ------------------------------------------------------------ the trace on the graph
+    // A file item opens its module, fits the module box to the stage and haloes the file; a rule or cycle item selects
+    // the module edge and draws it thick; a coupling across modules and a fused or split drift item stay on the module
+    // map, light the modules involved and fade the rest. Everything drawn here goes when the trace moves on.
+    const HALO_PX = 40, EDGE_PX = 5, LINK_PX = 3;
+    const viewer = () => window.__DEPGRAPH_VIEWER__ || {};
+    function sizeTrace() {
+      const z = cy.zoom();
+      cy.batch(() => {
+        cy.nodes('.afocus').forEach((n) => n.data('halo', Math.max(5 / z, (HALO_PX / z - n.width()) / 2)));
+        cy.nodes('.alit').forEach((n) => n.data('halo', 7 / z));
+        cy.edges('.atrace').forEach((e) => e.data('aw', Math.max(e.data('w') || 1, EDGE_PX / z)));
+        cy.edges('.acouple').forEach((e) => e.data({ aw: LINK_PX / z, fs: 12 / z }));
+      });
     }
+    let sizeRaf = 0;
+    cy.on('viewport', () => {
+      if (sizeRaf || cy.$('.afocus, .alit, .atrace, .acouple').empty()) return;
+      sizeRaf = requestAnimationFrame(() => { sizeRaf = 0; sizeTrace(); });
+    });
+    // the module map decorations (lit modules, faded rest, the coupling link): gone at the next click on the graph
+    function clearMap() {
+      cy.batch(() => {
+        cy.elements('.alit, .adim').removeClass('alit adim');
+        cy.remove(cy.$id('acpl'));
+      });
+    }
+    function clearTrace() {
+      cy.batch(() => {
+        cy.nodes('.afocus').removeClass('afocus');
+        cy.edges('.atrace').removeClass('atrace');
+      });
+      clearMap();
+    }
+    cy.on('unselect', 'node.afocus', (ev) => ev.target.removeClass('afocus'));
+    cy.on('unselect', 'edge.atrace', (ev) => ev.target.removeClass('atrace'));
+    cy.on('tap', () => { if (cy.$('.alit, .adim').nonempty()) clearMap(); });
     function ensureArch() {
       if (ctx.setLens) { ctx.setLens('arch'); return; }
       // until the shell provides setLens (contract C1): the lens switch in the toolbar
       const b = document.querySelector('[data-lens="arch"]');
       if (b && !b.classList.contains('on')) b.click();
     }
-    function navigate(it) {
-      if (it.kind === 'drift' && it.drift && A.drift) {
-        const d = A.drift.groupings.find((g) => g.id === A.drift.primary);
-        const x = d && d.findings[it.drift.index];
-        const CL = clusters();
-        if (x && x.type === 'misplaced') { ctx.jumpToFile(x.file); return x.file; }
-        if (x && x.type === 'fused' && CL && CL.highlight(x.cluster.algorithm, '#' + x.cluster.cluster)) return null;
-        if (x && x.type === 'split' && CL && CL.highlight(d.id, d.names[x.group])) return null;
-        if (it.group != null) { ctx.jumpToGroup(it.group); return null; }
+    // files: open the module of the first, halo every file shown, fit the module box to the stage
+    function fileTrace(files) {
+      ctx.jumpToFile(files[0]);
+      for (const f of files) {
+        const n = cy.$id('u:f:' + f);
+        if (n.nonempty()) { n.data('halo', 9); n.addClass('afocus'); }
       }
-      if (it.kind === 'hotspot' || it.kind === 'coupling' || !it.pair) { if (it.file != null) { ctx.jumpToFile(it.file); return it.file; } return null; }
+      const frame = cy.$id('cmp'), V = viewer();
+      if (frame.nonempty() && V.fitView) V.fitView(frame);
+      sizeTrace();
+      ctx.labels();
+    }
+    // the module map with the modules of `shares` (module -> weight) lit by weight and the rest faded; `link` draws a
+    // dashed "changes together" line between two modules
+    function mapTrace(shares, link) {
+      const V = viewer();
+      if (S.view !== 'overview' && V.goOverview) V.goOverview();
+      if (cy.$(':selected').nonempty()) ctx.selectNone();
+      const max = Math.max(1e-9, ...shares.values());
+      cy.batch(() => {
+        cy.nodes().forEach((n) => {
+          if (n.hasClass('frame')) return;
+          const s = n.hasClass('grp') ? shares.get(n.data('gi')) : null;
+          if (s) n.data({ aop: 0.6 + (0.4 * s) / max, halo: 6 }).addClass('alit');
+          else n.addClass('adim');
+        });
+        cy.edges().forEach((e) => { if (!(e.source().hasClass('alit') && e.target().hasClass('alit'))) e.addClass('adim'); });
+        if (link) {
+          const a = cy.$id(G[link[0]].node), b = cy.$id(G[link[1]].node);
+          if (a.nonempty() && b.nonempty()) cy.add({ group: 'edges', data: { id: 'acpl', source: a.id(), target: b.id(), aw: 3, fs: 12 }, classes: 'acouple' });
+        }
+      });
+      if (V.fitView) V.fitView();
+      sizeTrace();
+      ctx.labels();
+    }
+    // the modules a fused or split drift item spans, from the clustering run it was found in: module -> share of files
+    function driftShares(x) {
+      const d = driftOf(), m = new Map();
+      const toGraph = (dg) => (d && d.viewGroup && dg >= 0 ? d.viewGroup[dg] : -1);
+      const table = x.cluster && d && d.clusters ? d.clusters.find((t) => t.algorithm === x.cluster.algorithm) : null;
+      const c = table && table.clusters.find((y) => y.cluster === x.cluster.cluster);
+      if (c) for (const [dg, , share] of c.top) { const g = toGraph(dg); if (g >= 0 && g < NG && share >= 0.04) m.set(g, Math.max(m.get(g) || 0, share)); }
+      if (x.type === 'split' && x.group != null) { const g = toGraph(x.group); if (g >= 0 && g < NG) m.set(g, Math.max(...m.values(), 0.01)); }
+      if (!m.size) {
+        let n = 0;
+        for (const f of x.files || []) { const g = fGroup[f]; if (g < NG) { m.set(g, (m.get(g) || 0) + 1); n++; } }
+        for (const [g, k] of m) if (k / n < 0.04) m.delete(g); else m.set(g, k / n);
+      }
+      return m;
+    }
+    // the panel of a trace that selects nothing: the banner, then the modules it lights
+    function mapPanel(rows, head2) {
+      S.edgePanel = null;
+      S.redraw = () => mapPanel(rows, head2);
+      let h = bannerHTML(null, true);
+      if (rows.length) h += `<h2>${head2}</h2><div class="list">${rows.map(([g, s]) => `<div class="it" data-act="group" data-g="${g}"><span class="n">${esc(gname(g))}</span><span class="c">${s == null ? '' : pct(s)}</span></div>`).join('')}</div>`;
+      ctx.setPanel(h);
+    }
+    function navigate(it) {
+      const x = driftFinding(it);
+      if (x && x.type === 'misplaced') { fileTrace([x.file]); return; }
+      if (x && (x.type === 'fused' || x.type === 'split')) {
+        const shares = driftShares(x);
+        mapTrace(shares, null);
+        mapPanel([...shares].sort((p, q) => q[1] - p[1] || p[0] - q[0]), 'Modules it spans <span>share of its files</span>');
+        return;
+      }
+      if (it.kind === 'drift' && it.group != null) { ctx.jumpToGroup(it.group); return; }
+      if (it.kind === 'coupling' && it.at.length) {
+        const a = it.at[0].from, b = it.at[0].to;
+        if (fGroup[a] === fGroup[b]) { fileTrace([a, b]); return; }
+        mapTrace(new Map([[fGroup[a], 1], [fGroup[b], 1]]), [fGroup[a], fGroup[b]]);
+        ctx.showFilePanel(it.file != null ? it.file : a);
+        return;
+      }
+      if (it.kind === 'hotspot' || it.kind === 'coupling' || !it.pair) { if (it.file != null) fileTrace([it.file]); return; }
       ctx.selectGroupEdge(it.pair[0], it.pair[1]);
-      return null;
+      const e = cy.edges(':selected');
+      if (e.nonempty()) { e.data('aw', e.data('w') || 1).addClass('atrace'); sizeTrace(); }
     }
     const clusters = () => ctx.clusters || (window.__DEPGRAPH_VIEWER__ && window.__DEPGRAPH_VIEWER__.clusters) || null;
-    // a drift item may open the groupings view; leave it again when the trace moves on or ends
+    // "Open in Compare groupings" on a drift banner opens the groupings view; leave it again when the trace moves on or ends
+    function openTraceClusters() {
+      const it = st.active != null && A.fixFirst[st.active], x = it && driftFinding(it), CL = clusters(), d = driftOf();
+      if (!x || !CL || !d) return;
+      const before = CL.on();
+      clearMap();
+      if (x.type === 'fused') CL.highlight(x.cluster.algorithm, '#' + x.cluster.cluster);
+      else if (x.type === 'split') CL.highlight(d.id, d.names[x.group]);
+      if (CL.on() && !before) st.clOpened = true;
+      if (!ctx.panel.querySelector('.fixtrace')) { ctx.panel.insertAdjacentHTML('afterbegin', bannerHTML(null, true)); ctx.panel.scrollTop = 0; }
+    }
     function closeTraceClusters() {
       const CL = clusters();
       if (st.clOpened && CL && CL.on()) CL.close();
@@ -398,15 +557,11 @@
       else if (st.active == null) st.listScroll = 0;
       if (st.active == null || S.redraw === listPanel) st.startView = S.view;
       ensureArch();
-      clearRing();
-      if (it.kind !== 'drift') closeTraceClusters();
+      clearTrace();
+      closeTraceClusters();
       st.active = i;
-      const CL = clusters(), clBefore = !!(CL && CL.on());
-      const f = navigate(it);
-      if (CL && CL.on() && !clBefore) st.clOpened = true;
-      if (f != null) ringFile(f);
-      // panels that do not ask for the banner themselves (clustering views; file and group panels before contract C4
-      // is wired in) get it on top, so the reason stays on screen
+      navigate(it);
+      // panels that do not ask for the banner themselves get it on top, so the reason stays on screen
       if (!ctx.panel.querySelector('.fixtrace')) {
         ctx.panel.insertAdjacentHTML('afterbegin', bannerHTML(null, true));
         ctx.panel.scrollTop = 0;
@@ -423,28 +578,43 @@
     function backToList() {
       const y = st.listScroll || 0;
       ensureArch();
-      clearRing();
+      clearTrace();
       closeTraceClusters();
       st.active = null;
       if (cy.$(':selected').nonempty()) ctx.selectNone();
       // the trace opened a module: go back to the overview the list was read on
-      const V = window.__DEPGRAPH_VIEWER__;
-      if (st.startView === 'overview' && S.view === 'group' && V && V.goOverview) V.goOverview();
+      const V = viewer();
+      if (st.startView === 'overview' && S.view === 'group' && V.goOverview) V.goOverview();
       listPanel();
       ctx.panel.scrollTop = y;
       if (ctx.touch) ctx.touch();
     }
-    // Escape on a traced panel returns to the list (before app.js clears the selection and shows the default panel)
+    // on a traced panel: Escape returns to the list (before app.js clears the selection and shows the default panel),
+    // the left and right arrow keys step to the previous and next item
     document.addEventListener('keydown', (ev) => {
-      if (ev.key !== 'Escape' || st.active == null || ev.defaultPrevented) return;
+      const k = ev.key;
+      if ((k !== 'Escape' && k !== 'ArrowLeft' && k !== 'ArrowRight') || st.active == null || ev.defaultPrevented) return;
+      if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey) return;
       const t = ev.target;
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) return;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
       if (document.body.classList.contains('mpage') || document.querySelector('[aria-expanded="true"]') || document.getElementById('howpop')) return;
       if (!ctx.panel.querySelector('.fixtrace')) return;
       ev.preventDefault();
       ev.stopImmediatePropagation();
-      backToList();
+      if (k === 'Escape') backToList(); else step(k === 'ArrowLeft' ? -1 : 1);
     }, true);
+    // contract K3: the traced item, 1-based, while its banner is on screen; open item n (the hash parameter fix=<n>)
+    function activeFix() { return st.active != null && ctx.panel.querySelector('.fixtrace') ? st.active + 1 : null; }
+    function openFix(n) {
+      n = Math.floor(+n);
+      if (!(n >= 1 && n <= A.fixFirst.length)) return false;
+      if (activeFix() === n) return true;
+      goFix(n - 1);
+      return true;
+    }
+    // a URL with fix=<n> reopens that trace once the viewer is up, unless the shell already did (K3)
+    const hashFix = new URLSearchParams(location.hash.replace(/^#/, '')).get('fix');
+    if (hashFix) setTimeout(() => { if (st.active == null) openFix(hashFix); }, 0);
 
     // ------------------------------------------------------------ detail sections (every lens)
     function sectionHTML(t) {
@@ -459,17 +629,22 @@
       const g = godOf.get(f);
       const outs = [], ins = [];
       A.rules.forEach((r) => r.pairs.forEach((p) => p.violations.forEach((v) => { if (v.from === f) outs.push({ r, p, v }); if (v.to === f) ins.push({ r, p, v }); })));
-      const coupled = (coupledOf.get(f) || []).map((i) => A.coupling[i]);
-      const fixI = A.fixFirst.findIndex((it) => it.file === f || it.at.some((v) => v.from === f));
+      // the Fix-first item traced to this file: its banner already gives the changes, the users and the position (K2)
+      const traced = tracedFor({ file: f });
+      const partner = traced && traced.kind === 'coupling' ? new Set(traced.at.flatMap((v) => [v.from, v.to])) : null;
+      const coupled = (coupledOf.get(f) || []).map((i) => A.coupling[i]).filter((c) => !partner || !partner.has(c.a === f ? c.b : c.a));
+      const fixI = traced ? -1 : A.fixFirst.findIndex((it) => it.file === f || it.at.some((v) => v.from === f));
       const hr = hotRank.indexOf(f);
       // one headline line; the full grid is collapsed below
       const facts = [];
-      if (A.history) facts.push(`${plural(F.revisions[f], 'change')} in ${A.history.months} months`);
-      facts.push(`${plural(F.fanIn[f], 'file')} ${F.fanIn[f] === 1 ? 'depends' : 'depend'} on it`);
+      if (!traced) {
+        if (A.history) facts.push(`${plural(F.revisions[f], 'change')} in ${A.history.months} months`);
+        facts.push(`${plural(F.fanIn[f], 'file')} ${F.fanIn[f] === 1 ? 'depends' : 'depend'} on it`);
+      }
       if (outs.length) facts.push(`<span class="viol">${plural(outs.length, 'import')} ${outs.length === 1 ? 'breaks' : 'break'} a repo rule</span>`);
       if (F.cycle[f] > 1) facts.push(`<span class="cyc">in an import cycle of ${fmt(F.cycle[f])} files</span>`);
-      const lead = hr >= 0 && F.hotspot[f] >= 0.8 ? `<b>Hotspot #${fmt(hr + 1)}</b>: ` : '';
-      let h = `<h2>Architecture</h2><div class="aline">${lead}${facts.join(', ')}${fixChip(fixI)}</div>`;
+      if (facts.length) facts[0] = facts[0].replace(/^(<span class="\w+">)?(\w)/, (m, sp, c) => (sp || '') + c.toUpperCase());
+      let h = `<h2>Architecture</h2>${facts.length || fixI >= 0 ? `<div class="aline">${facts.join(', ')}${fixChip(fixI)}</div>` : ''}`;
       let more = `<div class="stats">
           <div><div class="v">${fmt(F.fanIn[f])}</div><div class="k">files using it</div></div>
           <div><div class="v">${fmt(F.fanOut[f])}</div><div class="k">files it uses</div></div>
@@ -477,7 +652,7 @@
           <div><div class="v">${A.history ? fmt(F.revisions[f]) : '–'}</div><div class="k">changes in ${A.history ? A.history.months + ' months' : 'the window'} · ${fmt(F.churn[f])} lines</div></div>
           <div><div class="v">${A.history ? fmt(F.authors[f]) : '–'}</div><div class="k">authors · main ${pct(F.mainShare[f])}</div></div>
           <div><div class="v">${r2(F.hotspot[f])}</div><div class="k">hotspot${hr >= 0 ? ' · #' + fmt(hr + 1) : ''}</div></div>
-          <div><div class="v">${fmt(F.complexity[f])}</div><div class="k">${A.complexitySource === 'lizard' ? 'complexity (sum of CCN) · max ' + fmt(F.maxCcn[f]) + ' in ' + plural(F.functions[f], 'function') : 'lines of code (complexity proxy)'}</div></div>
+          <div><div class="v">${fmt(F.complexity[f])}</div><div class="k"${A.complexitySource === 'lizard' ? ' title="Sum of the cyclomatic complexity (CCN) of its functions, measured by lizard"' : ''}>${A.complexitySource === 'lizard' ? 'complexity · max ' + fmt(F.maxCcn[f]) + ' in ' + plural(F.functions[f], 'function') : 'lines of code (complexity proxy)'}</div></div>
           <div><div class="v" style="color:${outs.length ? VIOL : 'inherit'}">${fmt(outs.length)}</div><div class="k">rule-breaking imports · ${fmt(ins.length)} into it</div></div>
         </div>`;
       // grouping drift of the primary intended grouping: where its dependencies and its cluster say it belongs
@@ -505,14 +680,14 @@
       const outPairs = [];
       for (let b = 0; b < K; b++) { const x = gpViol.get(gi * K + b); if (x) outPairs.push({ b, n: x.length }); }
       outPairs.sort((x, y) => y.n - x.n || x.b - y.b);
-      const fixI = A.fixFirst.findIndex((it) => it.group === gi || (it.pair && it.pair.indexOf(gi) >= 0 && it.kind !== 'coupling'));
-      const facts = [`used by ${plural(g.ca, 'file')} in other modules, uses ${fmt(g.ce)}`];
+      // the panel frame already lists what the module uses and what uses it; a traced item's banner gives its position (K2)
+      const fixI = tracedFor({ group: gi }) ? -1 : A.fixFirst.findIndex((it) => it.group === gi || (it.pair && it.pair.indexOf(gi) >= 0 && it.kind !== 'coupling'));
+      const facts = [];
       if (groupViolOut[gi] || groupViolIn[gi]) facts.push(`<span class="viol">${plural(groupViolOut[gi], 'rule-breaking import')} out, ${fmt(groupViolIn[gi])} in</span>`);
       if (mutual.length) facts.push(`<span class="cyc">depends both ways with ${plural(mutual.length, 'module')}</span>`);
-      const f1 = facts[0];
-      facts[0] = f1.charAt(0).toUpperCase() + f1.slice(1);
-      let h = `<h2>Architecture</h2><div class="aline">${facts.join('; ')}${fixChip(fixI)}</div>`;
-      if (outPairs.length) h += `<h3 class="ah3">Rule-breaking imports to <span>imports</span></h3><div class="list">${outPairs.slice(0, 5).map((x) => `<div class="it" data-act="gedge" data-a="${gi}" data-b="${x.b}"><span class="n">${esc(gname(x.b))}</span><span class="c">${fmt(x.n)}</span></div>`).join('')}</div>`;
+      if (facts.length) facts[0] = facts[0].replace(/^(<span class="\w+">)(\w)/, (m, sp, c) => sp + c.toUpperCase());
+      let h = `<h2>Architecture</h2>${facts.length || fixI >= 0 ? `<div class="aline">${facts.join('; ')}${fixChip(fixI)}</div>` : ''}`;
+      if (outPairs.length) h += `<h3 class="ah3">Rule-breaking imports out <span>by target module · imports</span></h3><div class="list">${outPairs.slice(0, 5).map((x) => `<div class="it" data-act="gedge" data-a="${gi}" data-b="${x.b}"><span class="n">${esc(gname(x.b))}</span><span class="c">${fmt(x.n)}</span></div>`).join('')}</div>`;
       h += `<details class="aall"><summary>All architecture metrics</summary>
         <div class="stats">
           <div><div class="v">${fmt(g.ca)}</div><div class="k">Ca · files outside using it</div></div>
@@ -537,22 +712,38 @@
     }
 
     // ------------------------------------------------------------ selection, tooltips, actions
+    // import rows sorted by path, the folder printed once per run of rows that share it
+    function dirRows(vs, mk) {
+      let prev = null;
+      return vs.map((v) => {
+        const d = fDir[v.from], hd = d !== prev ? `<div class="avdir">${esc(ctx.shortDir(d, 60))}</div>` : '';
+        prev = d;
+        return hd + mk(v);
+      }).join('');
+    }
+    const byPath = (x, y) => (fPath[x.from] < fPath[y.from] ? -1 : fPath[x.from] > fPath[y.from] ? 1 : x.line - y.line || x.to - y.to);
+    const EV_ROWS = 10;
+    function cappedRows(vs, mk) {
+      const all = vs.slice().sort(byPath), rest = all.slice(EV_ROWS, 400);
+      return `<div class="avrows">${dirRows(all.slice(0, EV_ROWS), mk)}${rest.length ? `<details class="amore"><summary>Show all ${fmt(all.length)}</summary>${dirRows(rest, mk)}${all.length > 400 ? `<div class="note">+${fmt(all.length - 400)} more in the full report</div>` : ''}</details>` : ''}</div>`;
+    }
     function edgeEvidence(a, b) {
       const vs = gpViol.get(a * K + b) || [];
       const ci = cutOf.get(a * K + b);
       if (!vs.length && ci == null) return false;
       S.edgePanel = null;
       S.redraw = () => edgeEvidence(a, b);
-      let h = bannerHTML({ edge: [a, b] });
+      const banner = bannerHTML({ edge: [a, b] });
+      let h = banner;
       h += head('Dependency', `${esc(gname(a))} → ${esc(gname(b))}`, '');
       h += `<div class="actions"><button class="btn" data-act="ledges" data-a="${a}" data-b="${b}">All file edges</button></div>`;
-      if (vs.length) {
-        h += `<h2>Imports that break a repo rule <span>${fmt(vs.length)}</span></h2><div class="avrows">${vs.slice(0, 80).map((v) => vrow(v.from, v.line, v.to, ruleTag(v.rule))).join('')}${vs.length > 80 ? `<div class="note">+${fmt(vs.length - 80)} more</div>` : ''}</div>`;
-      }
+      if (vs.length) h += `<h2>Imports that break a repo rule <span>${fmt(vs.length)}</span></h2>${cappedRows(vs, (v) => vrow(v.from, v.line, v.to, ruleTag(v.rule), true))}`;
       if (ci != null) {
         const m = A.mutual[ci];
-        h += `<h2>Cut that breaks the cycle <span>${plural(m.cut.length, 'import')}</span></h2><div class="note">${esc(gname(m.a))} and ${esc(gname(m.b))} depend on each other (${fmt(m.cutFrom === m.a ? m.ab : m.ba)} imports this way, ${fmt(m.cutFrom === m.a ? m.ba : m.ab)} the other). Removing these imports breaks the mutual dependency.</div>
-          <div class="avrows">${m.cut.slice(0, 60).map((v) => vrow(v.from, v.line, v.to)).join('')}</div>`;
+        h += `<h2>Imports to cut <span>${plural(m.cut.length, 'import')}</span></h2>`;
+        // the banner of a traced cycle already says what the cut does
+        if (!banner) h += `<div class="note">${esc(gname(m.a))} and ${esc(gname(m.b))} depend on each other (${fmt(m.cutFrom === m.a ? m.ab : m.ba)} imports this way, ${fmt(m.cutFrom === m.a ? m.ba : m.ab)} the other). Removing these imports breaks the cycle.</div>`;
+        h += cappedRows(m.cut, (v) => vrow(v.from, v.line, v.to, '', true));
       }
       ctx.setPanel(h);
       return true;
@@ -560,6 +751,11 @@
     function onSelect(ele) {
       if (!ele || (ele.empty && ele.empty())) return false;
       if (ele.isEdge()) { const p = edgePair(ele); return p ? edgeEvidence(p[0], p[1]) : false; }
+      // a module: what to fix in it first; "Module details" leads to the Map panel
+      if (ele.isNode() && ele.hasClass('grp') && !ele.hasClass('others')) {
+        const gi = ele.data('gi');
+        if (gi != null && gi >= 0 && gi < NG) { groupPanel(gi); return true; }
+      }
       return false;
     }
     function tooltipHTML(t) {
@@ -573,7 +769,7 @@
         const gi = t.data('gi');
         if (gi >= NG) return '';
         const g = A.groups[gi];
-        return `used by <b>${fmt(g.ca)}</b> files outside${st.metric === 'dist' ? ` · distance D ${r2(g.distance)}` : ''}${groupFix[gi] ? ` · priority ${r2(groupFix[gi])}` : ''}${groupViolOut[gi] ? ` · <span style="color:${VIOL}">${fmt(groupViolOut[gi])} rule-breaking imports</span>` : ''}`;
+        return `used by <b>${fmt(g.ca)}</b> files outside${groupFix[gi] ? ` · priority ${r2(groupFix[gi])}` : ''}${groupViolOut[gi] ? ` · <span style="color:${VIOL}">${fmt(groupViolOut[gi])} rule-breaking imports</span>` : ''}`;
       }
       if (t.hasClass('unit') && ctx.GV) {
         const u = ctx.GV.units[t.data('ui')];
@@ -600,6 +796,7 @@
       if (name === 'aback') { backToList(); return true; }
       if (name === 'anav') { step(+el.dataset.d); return true; }
       if (name === 'aln') return true;  // a code link: the browser opens it
+      if (name === 'aclopen') { openTraceClusters(); return true; }
       if (name === 'akind' || name === 'ahead') {
         const k = el.dataset.k || null;
         const off = name === 'ahead' && st.kind === k;
@@ -625,7 +822,7 @@
     }
 
     return {
-      paint, clear, legendHTML, defaultPanel, onSelect, customFocus, tooltipHTML, act, sectionHTML, bannerHTML, goFix,
+      paint, clear, legendHTML, defaultPanel, onSelect, customFocus, tooltipHTML, act, sectionHTML, bannerHTML, goFix, activeFix, openFix,
       get metric() { return st.metric; },
       get active() { return st.active; },
       setMetric(m) { if (METRICS.some((x) => x.id === m)) { st.metric = m; scale = null; } },
@@ -665,6 +862,9 @@
         const p = new URLSearchParams(location.hash.replace(/^#/, ''));
         p.set('lens', st.lens);
         if (on()) p.set('metric', AC.metric); else p.delete('metric');
+        // a traced Fix-first item is its own deep link (contract K3): fix=<1-based index> instead of sel
+        const fix = on() && AC.activeFix ? AC.activeFix() : null;
+        if (fix) { p.set('fix', String(fix)); p.delete('sel'); } else p.delete('fix');
         if (S.hideTests) p.delete('tests'); else p.set('tests', 'show');  // tests are hidden by default
         const h = '#' + p.toString();
         if (location.hash !== h) { try { history.replaceState(null, '', h); } catch (e) { location.replace(h); } }
@@ -686,6 +886,8 @@
       selectionChanged: touch,
       escape: () => false,
       restore() {
+        const fix = parseInt(H.get('fix') || '', 10);
+        if (fix >= 1 && on() && AC.openFix) { AC.openFix(fix); touch(); return; }
         const sel = H.get('sel') || '';
         if (sel.startsWith('f:')) { const f = ctx.fPath.indexOf(sel.slice(2)); if (f >= 0) ctx.jumpToFile(f); }
         touch();

@@ -442,7 +442,7 @@ function groupingDrift(graph: Graph, cg: ClusterGraph, nodeFile: number[], runs:
             type: 'misplaced', file: f, group: own, target: best,
             badness: r3((files.bestShare[f] - Math.max(0, files.ownShare[f]))), stability: files.toward[f],
             title: `${base(f)} in ${name(own)} belongs more to ${name(best)}`,
-            why: `${pct(files.bestShare[f])} of its dependencies are with ${name(best)}, ${pct(Math.max(0, files.ownShare[f]))} with its own ${g.id === 'modules' ? 'module' : 'group'} ${name(own)}; its cluster is mostly ${name(best)} in ${Math.round(files.toward[f] * R)} of ${R} runs. Candidate move to ${name(best)}, or a missing API between them`,
+            why: `${pct(files.bestShare[f])} of its dependencies are with ${name(best)}, ${pct(Math.max(0, files.ownShare[f]))} with its own module ${name(own)}; stable in ${Math.round(files.toward[f] * R)} of ${R} runs. Move it to ${name(best)}, or add an API between them`,
             files: [f], at: [...outAt, ...inAt],
         });
     }
@@ -466,14 +466,15 @@ function groupingDrift(graph: Graph, cg: ClusterGraph, nodeFile: number[], runs:
         let at = evidence(ei, fragFiles, (t) => clusterFiles.has(t) && g.fileGroup[t] !== x);
         if (!at.length) at = evidence(ei, fragFiles, (t) => g.fileGroup[t] !== x && !g.shared[g.fileGroup[t]]);
         const partTxt = gd.parts.length > 1 || (gd.parts[0] && gd.parts[0].part)
-            ? gd.parts.filter((s) => s.files >= 5).map((s) => `${s.part || 'other'} files ${pct(s.mainShare)} in one cluster (${s.effClusters.toFixed(1)} effective)`).join(', ')
-            : `${pct(gd.mainShare)} of its files in one cluster`;
+            ? gd.parts.filter((s) => s.files >= 5).map((s) => `${pct(s.mainShare)} of the ${s.part || 'other'} files`)
+            : [`${pct(gd.mainShare)} of them`];
+        const partWords = partTxt.length > 1 ? `${partTxt.slice(0, -1).join(', ')} and ${partTxt[partTxt.length - 1]}` : partTxt.join('');
         const fragDom = fragCluster >= 0 ? otherDominant(p, refLabels, fragCluster, x, g) : { own: false, other: '' };
         findings.push({
             type: 'split', group: x, badness: r3(1 - gd.partMainShare), stability: gd.splitStable,
             ...(fragCluster >= 0 && refAlg ? { cluster: { algorithm: refAlg, cluster: fragCluster } } : {}),
-            title: `${name(x)} is split across ${gd.effClusters.toFixed(1)} effective clusters`,
-            why: `${plural(gd.files, 'file')}: ${partTxt}; split in ${Math.round(gd.splitStable * R)} of ${R} runs${fragCluster >= 0 ? `; ${plural(frag.length, 'file')} sit in cluster #${fragCluster}${fragDom.own ? ', a cluster of their own' : ''}${fragDom.other ? `${fragDom.own ? ' next to' : ' with'} ${fragDom.other}` : ''}` : ''}`,
+            title: `${name(x)} falls apart into ${Math.max(2, Math.round(gd.effClusters))} loosely tied parts`,
+            why: `${plural(gd.files, 'file')}; its largest part holds only ${partWords}; stable in ${Math.round(gd.splitStable * R)} of ${R} runs${fragCluster >= 0 ? `; ${plural(frag.length, 'file')} form ${fragDom.own ? 'a part of their own' : 'a separate part'}${fragDom.other ? `${fragDom.own ? ' next to' : ' with'} ${fragDom.other}` : ''}` : ''}`,
             files: fragFiles.slice(0, 400), at,
         });
     }
@@ -491,11 +492,13 @@ function groupingDrift(graph: Graph, cg: ClusterGraph, nodeFile: number[], runs:
             const ab = evidence(ei, aFiles, (t) => inSet.has(t) && g.fileGroup[t] === b, 3);
             const ba = evidence(ei, bFiles, (t) => inSet.has(t) && g.fileGroup[t] === a, 6 - ab.length);
             const mixNames = c.mixedGroups.map(name);
+            const memberNames = c.top.filter(([x]) => x >= 0).slice(0, 4).map(([x]) => name(x));
+            const list = (xs: string[]): string => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : xs.join(''));
             findings.push({
                 type: 'fused', cluster: { algorithm: fusedTable.algorithm, cluster: c.cluster }, group: a, target: b,
                 badness: r3(1 - c.purity), stability: c.reappear,
-                title: `Cluster #${c.cluster} fuses ${mixNames.slice(0, 4).join(' + ')}`,
-                why: `${plural(c.size, 'file')}: ${c.top.filter(([x]) => x >= 0).slice(0, 4).map(([x, k]) => `${name(x)} ${pct(k / c.size)}`).join(', ')}; ${plural(c.crossWeight, 'dependency', 'dependencies')} cross between its groups; it reappears in ${Math.round(c.reappear * sameOthers)} of the ${sameOthers} other ${fusedTable.algorithm === 'louvain' ? 'Louvain' : 'Leiden'} runs. Hidden coupling, or a missing shared module`,
+                title: `${list(mixNames.slice(0, 2))} behave as one module`,
+                why: `${plural(c.size, 'file')} from ${list(memberNames)} depend on each other more than on their own modules (${plural(c.crossWeight, 'dependency', 'dependencies')} between them); stable in ${Math.round(c.reappear * sameOthers) + 1} of ${sameOthers + 1} runs`,
                 files: inC.slice(0, 400), at: [...ab, ...ba],
             });
         }

@@ -77,6 +77,10 @@ code, .mono { font-family: var(--mono); font-size: 11.5px; }
 body.mpage .viewnav button.on { color: var(--muted); }
 body.mpage .viewnav button.on::after { background: transparent; }
 body.mpage .morebtn { color: var(--text); background: var(--raise-2); border-color: var(--accent); }
+/* Compare groupings (clusters.js sets body.compare, contract K6) is reached from More: no main view is active */
+body.compare .viewnav button.on { color: var(--muted); }
+body.compare .viewnav button.on::after { background: transparent; }
+body.compare .morebtn { color: var(--text); background: var(--raise-2); border-color: var(--accent); }
 
 .tools { display: flex; justify-content: flex-end; align-items: center; gap: 8px; min-width: 0; }
 .search { position: relative; display: flex; align-items: center; flex: 0 1 280px; min-width: 0; }
@@ -237,6 +241,11 @@ body > .mpage-root { top: var(--top-h); }
 .ln-sw { display: inline-block; width: 22px; height: 0; border-top: 2px solid #5a6472; }
 .ln-sw.cycle { border-color: var(--cycle); }
 .ln-sw.thick { border-top-width: 5px; }
+/* Map legend: a dependency drawn as a widening line with an arrowhead (thicker = more imports) */
+.ln-sw.dep { border: 0; width: 26px; height: 8px; background: #8d99a9; clip-path: polygon(0 44%, 68% 22%, 68% 0, 100% 50%, 68% 100%, 68% 78%, 0 56%); }
+/* Map legend: the server / client pie colours and the uncovered rest of a module circle */
+.sw.side { background: var(--c); border-color: var(--c); }
+.sw.side.other { background: #283039; border-color: #7f8fa3; }
 
 /* compact "edges ≥ N" slider; its explanation is a tooltip */
 .threshold {
@@ -254,6 +263,9 @@ body > .mpage-root { top: var(--top-h); }
 }
 .threshold:hover .wtip, .threshold:focus-within .wtip { display: block; }
 .threshold #wInfo { color: var(--text); }
+/* narrow stages: a shorter slider, so the legend keeps its room and the HUD stays on one or two lines */
+@media (max-width: 1399px) { .threshold input { width: 72px; } .threshold { padding: 0 10px; } }
+@media (max-width: 1199px) { .legend .ramp .rscale { max-width: 170px; } }
 
 button.ghost, .btn {
   background: var(--raise); border: 1px solid var(--line-2); border-radius: 6px; padding: 5px 12px; cursor: pointer;
@@ -412,7 +424,14 @@ details.sect > h2:first-of-type { margin-top: 10px; }
 .panel .lintsect > summary > span { color: var(--muted); }
 .panel .lintsect b.err { color: #ff8a8a; font-weight: 600; }
 .panel .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 10px; color: var(--muted); font-size: 12.5px; }
-.panel .facts .open { margin-left: auto; color: var(--faint); }
+.panel .facts .open { margin-left: auto; color: var(--faint); display: inline-flex; align-items: baseline; gap: 10px; }
+/* the file's one link row: the hosted file first, the editor as a quieter second link */
+.panel .facts .open .linkbtn.sec { color: var(--faint); font-size: 11.5px; }
+.panel .facts .open .linkbtn.sec:hover { color: var(--muted); }
+/* a Used by heading that carries the "Show on graph" switch at its right end */
+.panel h2.withsw { align-items: center; gap: 12px; }
+.panel h2.withsw > span { margin-left: auto; }
+.panel h2.withsw > .swbtn { text-transform: none; letter-spacing: 0; font-weight: 500; }
 .panel .fpath { word-break: normal; overflow-wrap: anywhere; }
 .sidek { white-space: nowrap; color: var(--muted); }
 .sidek::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--c); margin-right: 4px; vertical-align: 0; }
@@ -791,7 +810,7 @@ details.rulegrp[open] .rn { color: var(--text); }
 .achip.on.k-cycle { border-color: rgba(232, 131, 58, 0.6); }
 .achip.on.k-coupling { border-color: rgba(124, 192, 255, 0.6); }
 .achip.on.k-drift { border-color: rgba(155, 231, 196, 0.6); }
-.anote { color: var(--faint); font-size: 11px; margin: 0 0 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.anote { color: var(--faint); font-size: 11px; margin: 0 0 2px; line-height: 1.35; }
 .afcards { display: flex; flex-direction: column; }
 .afcard { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; column-gap: 8px; row-gap: 1px; padding: 7px 8px 8px; margin: 0 -8px; border-radius: 7px; cursor: pointer; border-top: 1px solid var(--line); }
 .afcard:first-child { border-top-color: transparent; }
@@ -851,6 +870,18 @@ details.ahow summary { cursor: pointer; color: var(--accent); }
 details.ahow ul { margin: 6px 0 0; padding-left: 18px; line-height: 1.5; }
 table.atab td b { color: var(--text); }
 .evrow .locs .loc { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+/* Fix first legend: "none · low ▮▮▮▮▮ high", exact bounds in the tooltip */
+.legend .ramp.aramp { align-items: center; gap: 6px; font-size: 11.5px; }
+.legend .ramp.aramp .az { width: 14px; border-radius: 4px; }
+.legend .ramp.aramp .alh { color: var(--faint); }
+.legend .ramp.aramp .rsteps { width: 76px; }
+/* import lists: the folder once per run of rows */
+.avdir { margin-top: 8px; padding-bottom: 1px; color: var(--faint); font-size: 11px; font-family: var(--mono); overflow-wrap: anywhere; }
+.avrows > .avdir:first-child, details.amore > .avdir:first-of-type { margin-top: 2px; }
+/* evidence links wrap instead of running past the panel edge */
+.afcard .afe, .ftrow { min-width: 0; overflow-wrap: anywhere; }
+.afcard .afe .evl, .ftrow .evl, .ftrow .evf { white-space: normal; overflow-wrap: anywhere; }
+.ftcl { margin-top: 6px; font-size: 12px; }
 /* ---------- clustering cross-check (clusters.js) ---------- */
 table.cltab td .rng { display: block; color: var(--faint); font-size: 10.5px; white-space: nowrap; }
 table.cltab td.l { text-align: left; }
@@ -859,7 +890,7 @@ table.t tr.on td { background: var(--accent-soft); }
 .seg.clseg button { padding: 4px 12px; color: var(--muted); }
 .list .it .minis { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px; margin: 1px 0 3px; }
 .mini { font-size: 11px; color: var(--muted); background: var(--raise-2); border-radius: 8px; padding: 0 6px; }
-.mini.more { color: var(--faint); }
+.list .mini.more { color: var(--faint); padding: 0 6px; }
 .chip.cl { font-family: var(--mono); font-size: 11.5px; }
 .clrow { color: var(--muted); margin: 6px 0; line-height: 1.9; }
 .clrow b { color: var(--text); font-weight: 600; }
@@ -879,7 +910,8 @@ details.clmore > summary span { color: var(--faint); margin-left: 4px; }
 .stack.wide { margin-top: 6px; height: 8px; }
 .stack i { display: block; height: 100%; }
 .legend .li small { color: var(--faint); margin-left: 3px; }
-.legend .li.note { color: var(--faint); flex-basis: 100%; white-space: normal; }
+.legend .li.esc { color: var(--faint); }
+.stats.s2 { grid-template-columns: repeat(2, 1fr); }
 .legend .li .clsw { margin-right: 0; }
 .clpick { display: flex; align-items: center; gap: 10px; margin: 10px 0 4px; flex-wrap: wrap; }
 .clpick > span { color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; min-width: 54px; }
@@ -941,7 +973,7 @@ table.cltab td.l { text-align: left; }
 .mintro p { margin: 0 0 12px; }
 .mintro b { color: var(--text); font-weight: 600; }
 .mbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 6px 0 12px; }
-.mbar .lbl, .evs .lbl { color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; }
+.mbar .lbl { color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; }
 .mseg { display: inline-flex; border: 1px solid var(--line-2); border-radius: 7px; overflow: hidden; }
 .mseg button { border: 0; background: var(--raise); padding: 4px 10px; cursor: pointer; color: var(--muted); }
 .mseg button + button { border-left: 1px solid var(--line-2); }
@@ -1001,18 +1033,15 @@ table.cltab td.l { text-align: left; }
 .mprob .t b { font-weight: 600; }
 .mprob .msub { color: var(--faint); font-size: 11px; margin-right: 6px; }
 .mprob .why { color: var(--muted); margin-top: 3px; }
-.mprob .evs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin-top: 6px; font-size: 12px; }
-.mev { display: inline-flex; align-items: baseline; gap: 4px; }
+/* evidence in the landing card's format: File.java:55 → Target.java (the first name opens the code) */
+.mev { display: inline-flex; align-items: baseline; gap: 4px; font-family: var(--mono); font-size: 12px; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+.mev .mcode { margin-left: 0; font-size: 12px; }
 .mev .arr { color: var(--faint); }
-.mev .path .dir { color: var(--faint); }
-.mprob .acts { display: flex; align-items: center; gap: 12px; margin-top: 8px; flex-wrap: wrap; }
+.mprob .acts { display: flex; align-items: baseline; gap: 6px 18px; margin-top: 6px; flex-wrap: wrap; }
 .mbtn { cursor: pointer; color: var(--accent); font-size: 12px; }
 .mbtn:hover { text-decoration: underline; }
 .mprob .t { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 2px; }
 .mprob .score { color: var(--faint); font-size: 11px; margin-left: auto; padding-left: 12px; cursor: help; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.mcode.vs { color: var(--faint); }
-.mcode.vs:hover { color: var(--accent); }
-.mbar .switch small.mcnt { color: var(--faint); margin-left: 4px; }
 /* the graph controls in the top bar do not apply to the report: hidden while it is open */
 body.mpage #kinds, body.mpage .ffilters, body.mpage label.switch:has(> #hideTests), body.mpage #moreMenu .graphopts { display: none !important; }
 .mbody .showmore { margin-top: 12px; }

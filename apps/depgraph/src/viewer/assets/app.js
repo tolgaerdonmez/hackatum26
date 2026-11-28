@@ -59,7 +59,7 @@
   }
 
   const G = D.groups.map((g, i) => ({ idx: i, id: g.id, name: g.name, source: g.source, evidence: g.evidence || [], metrics: g.metrics, node: 'g:' + i }));
-  G.push({ idx: UN, id: '(unassigned)', name: 'Not a feature', source: 'unassigned', evidence: ['Files that belong to no feature group: configuration and resources, templates, CI and deployment, scripts, docs, tests no feature group claimed, generated code and other files outside the feature folders. They are sorted into these buckets by fixed path rules and are never ranked as a feature.'], metrics: null, node: 'g:' + UN });
+  G.push({ idx: UN, id: '(unassigned)', name: 'Not a feature', source: 'unassigned', evidence: ['Files that belong to no module: configuration and resources, templates, CI and deployment, scripts, docs, tests no module claimed, generated code and other files outside the feature folders. They are sorted into these buckets by fixed path rules and are never ranked as a feature.'], metrics: null, node: 'g:' + UN });
 
   // files per group (CSR)
   const gStart = new Int32Array(NG + 2);
@@ -266,6 +266,8 @@
       'curve-style': 'bezier', 'control-point-step-size': 24, width: 'data(w)', 'line-color': '#56606e', 'target-arrow-color': '#56606e',
       'target-arrow-shape': 'triangle', 'arrow-scale': 0.75, opacity: 0.5, 'overlay-opacity': 0, 'z-index-compare': 'manual', 'z-index': 2,
     } },
+    // module dependencies on the Map: brighter, with arrowheads that read at the fit zoom
+    { selector: 'edge.ov', style: { 'line-color': '#6b7686', 'target-arrow-color': '#8d99a9', 'arrow-scale': 1.25, opacity: 0.6, 'target-distance-from-node': 3 } },
     { selector: 'edge.cycle', style: { 'line-color': '#e8833a', 'target-arrow-color': '#e8833a', opacity: 0.75 } },
     { selector: 'edge.internal', style: { 'line-color': '#5a7090', 'target-arrow-color': '#5a7090', opacity: 0.3 } },
     { selector: 'edge.ext', style: { 'line-style': 'solid', opacity: 0.35 } },
@@ -340,7 +342,8 @@
     if (n.hasClass('faded') || n.hasClass('ldim') || n.hasClass('bdim')) return null;
     let p = n.data('size') || 0, must = false;
     if (n.hasClass('bpie')) { p += 1e6 + (n.data('pie') || 0) * 1000; must = true; }
-    for (let s = 5; s >= 0; s--) if (n.hasClass('q' + s)) { p += s * 1e4; break; }
+    // lens colour step: q0..q5 in Fix first (arch.js), h0..h5 in the lint lenses (lenses.js)
+    for (let s = 5; s >= 0; s--) if (n.hasClass('q' + s) || n.hasClass('h' + s)) { p += s * 1e4; break; }
     if (n.hasClass('grp') || n.hasClass('others')) { p += 2e6; must = true; }
     return { p, must };
   }
@@ -399,7 +402,21 @@
   let overviewPos = null;
   const edgeWidth = (w, maxW) => 1 + 9 * Math.log1p(w) / Math.log1p(Math.max(maxW, 2));
 
+  // The Map draws at most MAP_EDGES module dependencies by default (the heaviest ones; ties are dropped together, so
+  // the count never goes over), so it reads without the panel; a selected module still shows all of its own.
+  const MAP_EDGES = 60;
+  function drawnPairs() { return AG.list.filter((p) => AG.cnt[p.a] && AG.cnt[p.b]); }
   function defaultMinW() {
+    const ws = drawnPairs().map((p) => p.edges.length);
+    if (ws.length <= MAP_EDGES) return 1;
+    // the smallest weight that keeps at most MAP_EDGES pairs (ws is sorted heaviest first)
+    let i = MAP_EDGES - 1;
+    while (i > 0 && ws[i] === ws[MAP_EDGES]) i--;
+    return ws[i];
+  }
+  // The overview layout keeps the denser edge set it was tuned with (about 2.5 per module), so node positions do not
+  // move when the drawn default changes; the layout never depends on the lens or the slider.
+  function layoutMinW() {
     const visibleNodes = G.filter((g) => AG.cnt[g.idx] > 0).length;
     const target = Math.max(40, Math.round(visibleNodes * 2.5));
     if (AG.list.length <= target) return 1;
@@ -432,7 +449,7 @@
     for (const p of AG.list) {
       if (!AG.cnt[p.a] || !AG.cnt[p.b]) continue;
       const w = p.edges.length;
-      els.push({ group: 'edges', data: { id: 'ge:' + p.a + ':' + p.b, source: G[p.a].node, target: G[p.b].node, weight: w, w: edgeWidth(w, maxW) }, classes: (p.cycle && !quiet ? 'cycle' : '') + (w < minW ? ' minor' : '') });
+      els.push({ group: 'edges', data: { id: 'ge:' + p.a + ':' + p.b, source: G[p.a].node, target: G[p.b].node, weight: w, w: edgeWidth(w, maxW) }, classes: 'ov' + (p.cycle && !quiet ? ' cycle' : '') + (w < minW ? ' minor' : '') });
     }
     cy.startBatch();
     cy.elements().remove();
@@ -453,8 +470,9 @@
     const nodes = cy.nodes(), n = nodes.length;
     nodes.forEach((nd, i) => nd.position({ x: 500 * Math.cos((2 * Math.PI * i) / n), y: 500 * Math.sin((2 * Math.PI * i) / n) }));
     const maxW = AG.list.length ? AG.list[0].edges.length : 1;
-    // drive the layout by the visible (major) edges plus each group's two heaviest links, so no group floats free
-    let layoutEdges = cy.edges().not('.minor');
+    // drive the layout by the heavier edges plus each group's two heaviest links, so no group floats free
+    const lw = layoutMinW();
+    let layoutEdges = cy.edges().filter((e) => e.data('weight') >= lw);
     nodes.forEach((nd) => { layoutEdges = layoutEdges.union(nd.connectedEdges().sort((a, b) => b.data('weight') - a.data('weight')).slice(0, 2)); });
     seeded(() => nodes.union(layoutEdges).layout({
       name: 'cose', animate: false, randomize: false, fit: false, nodeDimensionsIncludeLabels: true,
@@ -497,7 +515,7 @@
       e.toggleClass('minor', minor);
       if (!minor) shown++;
     }));
-    $('wInfo').textContent = `${fmt(shown)} of ${fmt(total)} group dependencies shown. Selecting a group shows all of its dependencies.`;
+    $('wInfo').textContent = `${fmt(shown)} of ${fmt(total)} module dependencies shown. Selecting a module shows all of its dependencies.`;
   }
   $('w').addEventListener('input', (ev) => {
     if (CL && CL.boxed()) { CL.threshold(+ev.target.value); return; }
@@ -955,9 +973,11 @@
   let helpOpen = false;
   function helpHTML() {
     if (S.view === 'overview') {
-      const shown = G.filter((g) => AG.cnt[g.idx] > 0 && g.idx !== UN).length;
-      return `<p><b>${fmt(shown)} modules</b>, each sized by its lines of code. An arrow points from the module that depends to the module it depends on; thicker arrows carry more file edges.</p>
-        <p>Click a module or arrow for details, double-click a module to open it. Keys: <b>/</b> search, <b>F</b> fit, <b>Esc</b> back.</p>`;
+      // the same module count as the summary and the cycle sentence (every module); say which ones are not drawn
+      const shown = G.filter((g) => AG.cnt[g.idx] > 0 && g.idx !== UN).length, hidden = NG - shown;
+      const sd = sideShares();
+      return `<p><b>${fmt(NG)} modules</b>${hidden ? ` (${fmt(hidden)} ${hidden === 1 ? 'holds' : 'hold'} only test files and ${hidden === 1 ? 'is' : 'are'} hidden with the tests)` : ''}. Circles are modules sized by lines of code${sd ? `, filled by their share of <span class="sidek" style="--c:${SIDE_COL.server}">server</span> and <span class="sidek" style="--c:${SIDE_COL.client}">client</span> code` : ''}. An arrow points from a module to the module it uses; thicker arrows carry more imports.</p>
+        <p>Only the heaviest dependencies are drawn (edges ≥ N, bottom right); a selected module shows all of its own. Click a module or arrow for details, double-click a module to open it. Keys: <b>/</b> search, <b>F</b> fit, <b>Esc</b> back.</p>`;
     }
     const total = GV.root.count, n = GV.units.length;
     const clustered = GV.units.some((u) => u.kind !== 'file');
@@ -987,10 +1007,14 @@
     if (CL) CL.place();
     if (lensLegend) { lg.innerHTML = lensLegend; lg.classList.add('lens'); return; }
     lg.classList.remove('lens');
-    const common = `<span class="li"><span class="ln-sw"></span>dependency</span><span class="li"><span class="ln-sw thick"></span>more file edges</span><span class="li"><span class="ln-sw cycle"></span>in a cycle</span>`;
+    const common = `<span class="li"><span class="ln-sw dep"></span>dependency (thicker = more imports)</span><span class="li"><span class="ln-sw cycle"></span>in a cycle</span>`;
+    // the Map's circles are pies of server and client code (sideShares); the grey rest is neither
+    const sides = sideShares()
+      ? `<span class="li"><span class="sw side" style="--c:${SIDE_COL.server}"></span>server</span><span class="li"><span class="sw side" style="--c:${SIDE_COL.client}"></span>client</span><span class="li"><span class="sw side other"></span>other code</span>`
+      : '';
     lg.innerHTML = (S.view === 'overview'
-      ? `<span class="li"><span class="sw declared"></span>declared group</span><span class="li"><span class="sw inferred"></span>inferred group</span>${hasUnassigned ? '<span class="li"><span class="sw unassigned"></span>not a feature (config, CI, scripts, ...)</span>' : ''}`
-      : `<span class="li"><span class="sw dir"></span>directory</span><span class="li"><span class="sw more"></span>bundled files</span><span class="li"><span class="sw file"></span>file</span><span class="li"><span class="sw test"></span>test file</span>${GV && GV.gi === UN && groupFiles(UN).some((f) => fGen[f]) ? '<span class="li"><span class="sw gen"></span>generated file</span>' : ''}<span class="li"><span class="sw declared"></span>/<span class="sw inferred"></span> other group</span>`) + common;
+      ? sides  // the "Not a feature" circle carries its own label
+      : `<span class="li"><span class="sw dir"></span>directory</span><span class="li"><span class="sw more"></span>bundled files</span><span class="li"><span class="sw file"></span>file</span><span class="li"><span class="sw test"></span>test file</span>${GV && GV.gi === UN && groupFiles(UN).some((f) => fGen[f]) ? '<span class="li"><span class="sw gen"></span>generated file</span>' : ''}<span class="li"><span class="sw inferred"></span>other module</span>`) + common;
   }
   $('crumbs').addEventListener('click', (ev) => {
     if (ev.target.closest('[data-act="overview"]')) { goOverview(); return; }
@@ -1040,6 +1064,8 @@
   const dropHead = (html) => String(html || '').replace(/^\s*<h2>[\s\S]*?<\/h2>/, '');
   // Fix-first header (arch.js, C4) when the target belongs to the active Fix-first item
   const banner = (t) => (AC && AC.bannerHTML ? AC.bannerHTML(t) || '' : '');
+  // "Show on graph" beside a Used by heading: colours the graph by what depends on the file or module (lenses.js)
+  const blastSw = (t) => (L && L.blastSwitchHTML ? L.blastSwitchHTML(t) : '');
   // "uses N · used by N": distinct modules under the filters, "Not a feature" left out
   const usesCount = (gi) => AG.out[gi].filter((p) => p.b !== UN && AG.cnt[p.b]).length;
   const usedByCount = (gi) => AG.inc[gi].filter((p) => p.a !== UN && AG.cnt[p.a]).length;
@@ -1064,7 +1090,7 @@
     const bigCycle = cycles.length ? cycles[0].length : 0;
     const quiet = cycleQuiet();
     const cycleLine = !bigCycle ? 'No module is in a dependency cycle.'
-      : quiet ? `<b>${fmt(bigCycle)} of ${fmt(NG)} modules sit in one dependency cycle</b>: almost every module can reach every other one through its imports. Because the cycle covers nearly everything, the map does not colour its arrows.`
+      : quiet ? `<b>${fmt(bigCycle)} of ${fmt(NG)} modules sit in one dependency cycle</b>: almost every module can reach every other one through its imports.`
         : `<b>${fmt(bigCycle)} of ${fmt(NG)} modules</b> sit in the largest dependency cycle${cycles.length > 1 ? ` (${cycles.length} cycles)` : ''}; its arrows are orange.`;
     const row = (g) => `<div class="it" data-act="group" data-g="${g.idx}"><span class="n">${esc(g.name)}</span><span class="c">${short(AG.loc[g.idx])} LOC · uses ${fmt(usesCount(g.idx))} · used by ${fmt(usedByCount(g.idx))}</span><span class="bar"><i style="width:${(100 * AG.loc[g.idx]) / maxLoc}%"></i></span></div>`;
     const langBody = `<table class="t"><thead><tr><th>Language</th><th>Files</th><th>Code</th><th>Comment</th><th>Blank</th></tr></thead><tbody>
@@ -1073,7 +1099,7 @@
       <div class="note">${fmt(D.unresolved.internal)} imports did not resolve to a file of the repository (${fmt(D.unresolved.external)} more point outside it).</div>`;
     const cycleBody = cycles.map((c) => `<div class="cyc"><span class="note">${c.length} of ${NG} modules depend on each other</span><div class="chips">${c.map((g) => `<span class="chip" data-act="group" data-g="${g}">${esc(G[g].name)}</span>`).join('')}</div></div>`).join('');
     setPanel(`
-      <div class="head"><div><h1>${esc(D.repo.name)}</h1><div class="sub">${D.repo.commit ? 'commit <code>' + esc(D.repo.commit.slice(0, 12)) + '</code> · ' : ''}how the code is built</div></div></div>
+      <div class="head"><div><h1>${esc(REPO_NAME)}</h1><div class="sub">${D.repo.commit ? 'commit <code title="' + esc(D.repo.commit) + '">' + esc(D.repo.commit.slice(0, 8)) + '</code> · ' : ''}how the code is built</div></div></div>
       <div class="stats s4">
         <div><div class="v">${fmt(NG)}</div><div class="k">modules</div></div>
         <div><div class="v">${fmt(T.files)}</div><div class="k">files</div></div>
@@ -1081,7 +1107,6 @@
         <div><div class="v">${short(NE)}</div><div class="k">file dependencies</div></div>
       </div>
       <div class="lead">${cycleLine}</div>
-      <div class="note">Circles are modules sized by lines of code${sideShares() ? `, filled by their share of <span class="sidek" style="--c:${SIDE_COL.server}">server</span> and <span class="sidek" style="--c:${SIDE_COL.client}">client</span> code` : ''}; an arrow points from a module to the module it uses. Double-click a module to open it.</div>
       <h2>Modules <span>by lines of code</span></h2>
       <div class="list">${capped(mods.map(row), 20)}</div>
       <div class="folds">
@@ -1098,11 +1123,11 @@
   function bucketListHTML() {
     const split = bucketSplit(groupFiles(UN)), list = split.rows;
     // "Hide tests" (on by default) hides the tests bucket and any other unassigned test file: say so, do not drop them silently
-    const hiddenNote = split.hiddenTests ? `<div class="note">${plural(split.hiddenTests, 'test file')} without a feature group hidden (Hide tests).</div>` : '';
+    const hiddenNote = split.hiddenTests ? `<div class="note">${plural(split.hiddenTests, 'test file')} without a module hidden (Hide tests).</div>` : '';
     if (!list.length) return `<div class="note">None under the current filters.</div>${hiddenNote}`;
     const max = Math.max(1, ...list.map((x) => x.loc));
     const rows = list.map((x) => `<div class="it" data-act="bucket" data-b="${x.b}"><span class="n"><span class="sw unassigned" style="width:9px;height:9px;margin-right:7px;vertical-align:-1px"></span>${esc(bucketLabel(x.b))}${x.b >= 0 && BUCKETS[x.b] === 'generated' ? ' <span class="badge gen">generated</span>' : ''}</span><span class="c">${fmt(x.files.length)} files · ${short(x.loc)} LOC</span><span class="bar"><i style="width:${(100 * x.loc) / max}%"></i></span></div>`).join('');
-    return `<div class="list">${rows}</div>${hiddenNote}<div class="note">Files outside every feature group, sorted into buckets by fixed path rules. They are not a feature: Heat and the group rankings leave them out.</div>`;
+    return `<div class="list">${rows}</div>${hiddenNote}<div class="note">Files outside every module, sorted into buckets by fixed path rules. They are not a feature: the lint rankings of modules leave them out.</div>`;
   }
   function openBucket(b) {
     if (CL && CL.boxed()) { CL.showFeatureGroup(UN); return; }
@@ -1162,9 +1187,8 @@
       <div class="actions">${expanded ? '<button class="btn" data-act="overview">← All modules</button>' : `<button class="btn primary" data-act="expand" data-g="${gi}">Open module</button>`}</div>
       ${gi === UN ? `<h2>Buckets <span>files outside every module</span></h2>${bucketListHTML()}` : ''}
       <h2>Depends on <span>${out.length > 5 ? `top 5 of ${fmt(out.length)} · ` : ''}file edges</span></h2>${depList(out, 'out', 5)}
-      <h2>Used by <span>${inc.length > 5 ? `top 5 of ${fmt(inc.length)} · ` : ''}file edges</span></h2>${depList(inc, 'in', 5)}
+      <h2 class="withsw">Used by <span>${inc.length > 5 ? `top 5 of ${fmt(inc.length)} · ` : ''}file edges</span>${blastSw({ group: gi })}</h2>${depList(inc, 'in', 5)}
       ${sections({ group: gi, fold: true })}
-      ${L && L.dependentsHTML ? L.dependentsHTML({ group: gi }) : ''}
       ${CL && CL.on() ? CL.groupHTML(gi) : ''}
       <div class="folds">
       ${fold('gfiles', 'Largest files', 'lines of code', `<div class="list">${topLoc.map((f) => fileRow(f, fmt(fCode[f]))).join('')}</div>`)}
@@ -1218,13 +1242,12 @@
       ${banner({ file: f })}
       <div class="head"><span class="sw ${fTest[f] ? 'test' : 'file'}"></span><div><h1>${esc(fBase[f])}</h1><div class="sub mono fpath" title="${esc(fPath[f])}">${esc(midDir(fDir[f]))}</div></div></div>
       <div class="facts"><span>${esc(D.langs[fLang[f]])}</span><span>${fmt(fCode[f])} lines of code</span><span class="chip" data-act="group" data-g="${gi}" title="Module">${esc(G[gi].name)}</span>${gi === UN && fBucket[f] >= 0 ? `<span class="chip" data-act="bucket" data-b="${fBucket[f]}">${esc(bucketLabel(fBucket[f]))}</span>` : ''}${fileTags(f)}
-        <span class="open">${hosted ? `<a class="linkbtn" href="${esc(hosted)}" target="_blank" rel="noopener">Open file ↗</a> · ` : ''}<a class="linkbtn" href="${esc(editorHref(f, 1))}">VS Code</a></span></div>
+        <span class="open">${hosted ? `<a class="linkbtn" href="${esc(hosted)}" target="_blank" rel="noopener">Open file ↗</a><a class="linkbtn sec" href="${esc(editorHref(f, 1))}" title="Open in VS Code">VS Code</a>` : `<a class="linkbtn" href="${esc(editorHref(f, 1))}">Open in VS Code</a>`}</span></div>
       ${fGen[f] ? '<div class="note">Generated code (a generated-code marker in its header): not a feature, left out of the lint rankings.</div>' : ''}
       ${AC ? AC.sectionHTML({ file: f }) : ''}
       ${L ? L.findingsHTML({ file: f }) : ''}
-      ${L && L.dependentsHTML ? L.dependentsHTML({ file: f }) : ''}
       <h2>Depends on <span>${fmt(outs.length)} imports</span></h2><div class="deps">${outRows.length ? capped(outRows, CAP) : '<div class="note">None.</div>'}${more(outs)}</div>
-      <h2>Used by <span>${fmt(ins.length)} imports</span></h2><div class="deps">${inRows.length ? capped(inRows, CAP) : '<div class="note">None.</div>'}${more(ins)}</div>
+      <h2 class="withsw">Used by <span>${fmt(ins.length)} imports</span>${blastSw({ file: f })}</h2><div class="deps">${inRows.length ? capped(inRows, CAP) : '<div class="note">None.</div>'}${more(ins)}</div>
       ${CL ? `<div class="folds">${fold('fgroupings', 'Groupings compared', '', CL.fileHTML(f))}</div>` : ''}
       ${filterNote()}`);
   }
@@ -1343,7 +1366,7 @@
       renderOverview();
     }
     const n = cy.$id(G[gi].node);
-    if (n.empty()) { toast('That group has no files under the current filters'); return; }
+    if (n.empty()) { toast('That module has no files under the current filters'); return; }
     select(n); centerOn(n); panelFor(n);
   }
   function selectGroupEdge(a, b) {
@@ -1415,7 +1438,7 @@
     drawResults();
   }
   function drawResults() {
-    if (!hits.length) { results.innerHTML = '<div class="empty">No matching file or group</div>'; results.hidden = false; return; }
+    if (!hits.length) { results.innerHTML = '<div class="empty">No matching file or module</div>'; results.hidden = false; return; }
     let html = '', sec = '';
     hits.forEach((h, i) => {
       if (h.t !== sec) { sec = h.t; html += `<div class="sec">${h.t === 'g' ? 'Modules' : 'Files'}</div>`; }
@@ -1472,7 +1495,9 @@
     { lens: 'blast', name: 'Blast radius', sub: 'Which problem files the most code depends on' },
     { lens: 'bounds', name: 'Boundaries', sub: 'Where clean modules depend on finding-heavy ones' },
   ];
-  const viewOf = (lens) => (VIEWS.find((v) => v.lens === lens) || { view: 'more' }).view;
+  // the Rules tab (lens rules) belongs to Lint findings: the tab stays underlined there and More keeps its name
+  const LINT_LENSES = ['heat', 'rules'];
+  const viewOf = (lens) => (LINT_LENSES.indexOf(lens) >= 0 ? 'lint' : (VIEWS.find((v) => v.lens === lens) || { view: 'more' }).view);
   const keyOf = (lens) => (L && L.lensIds ? L.lensIds.indexOf(lens) + 1 : 0);
   function initShell() {
     const ids = (L && L.lensIds) || [];
@@ -1480,7 +1505,8 @@
     const nav = $('viewnav');
     nav.hidden = views.length < 2;
     nav.innerHTML = views.map((v) => `<button type="button" data-view-lens="${v.lens}" title="${esc(v.title)} (key ${keyOf(v.lens)})">${esc(v.name)}</button>`).join('');
-    $('moreLenses').innerHTML = MORE_LENSES.filter((m) => ids.indexOf(m.lens) >= 0)
+    // number keys follow the lens order (lensIds): list the More entries in that order, so the hints read 3, 4, 5
+    $('moreLenses').innerHTML = MORE_LENSES.filter((m) => ids.indexOf(m.lens) >= 0).sort((a, b) => keyOf(a.lens) - keyOf(b.lens))
       .map((m) => `<button type="button" class="mm-item" data-view-lens="${m.lens}"><span>${esc(m.name)}<small>${esc(m.sub)}</small></span><kbd>${keyOf(m.lens)}</kbd></button>`).join('');
     nav.addEventListener('click', (ev) => { const b = ev.target.closest('[data-view-lens]'); if (b) goView(b.dataset.viewLens, true); });
     $('moreLenses').addEventListener('click', (ev) => { const b = ev.target.closest('[data-view-lens]'); if (b) { closeMore(); goView(b.dataset.viewLens, false); } });
@@ -1508,11 +1534,11 @@
     document.body.dataset.lens = lens;
     document.body.dataset.view = view;
     $('viewnav').querySelectorAll('[data-view-lens]').forEach((b) => {
-      const on = b.dataset.viewLens === lens;
+      const on = viewOf(b.dataset.viewLens) === view;
       b.classList.toggle('on', on);
       if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     });
-    const extra = MORE_LENSES.find((m) => m.lens === lens);
+    const extra = view === 'more' ? MORE_LENSES.find((m) => m.lens === lens) : null;
     $('moreMenu').querySelectorAll('[data-view-lens]').forEach((b) => b.classList.toggle('on', b.dataset.viewLens === lens));
     $('moreBtn').classList.toggle('on', !!extra);
     $('moreBtn').querySelector('.mlbl').textContent = extra ? extra.name : 'More';
