@@ -177,10 +177,40 @@ export interface NodeGrouping {
     kind: GroupingSummary['kind'];
     name: string;
     labels: (string | null)[];
+    /** Labels depgraph inferred from the repository (feature groups with source "inferred") rather than read from a
+     *  declared file; used to tell agreement by construction from agreement by evidence. */
+    inferred?: ReadonlySet<string>;
+}
+
+/** Share of the files labelled in both at or above which a declared and an inferred grouping count as one cut. */
+export const SAME_CUT_SHARE = 0.95;
+
+/**
+ * Why a pair of groupings agrees by construction, or undefined when its agreement is evidence.
+ *
+ * The inferred feature groups are named after folders that recur across feature roots, and developer modules are
+ * usually such folders too (on Artemis both cut at the folder directly below `artemis/` and `app/`). When a module
+ * name equals the file's inferred feature group for at least SAME_CUT_SHARE of the files labelled in both, the two
+ * groupings are the same folder cut and their NMI and ARI say nothing about either. Declared feature groups are left
+ * alone: someone chose them, so matching the modules is a finding.
+ */
+export function sameByConstruction(declared: NodeGrouping, features: NodeGrouping): string | undefined {
+    if (declared.kind !== 'declared' || features.kind !== 'features' || !features.inferred) return undefined;
+    let both = 0, same = 0;
+    declared.labels.forEach((m, k) => {
+        const f = features.labels[k];
+        if (m === null || f === null) return;
+        both++;
+        if (m === f && features.inferred!.has(f)) same++;
+    });
+    if (!both || same / both < SAME_CUT_SHARE) return undefined;
+    const pct = Math.floor((1000 * same) / both) / 10;
+    return `both cut at the same folder level (module name = feature group for ${pct}% of files)`;
 }
 
 /**
- * Summaries of the groupings and their pairwise agreement (NMI, ARI) over the nodes labelled in both.
+ * Summaries of the groupings and their pairwise agreement (NMI, ARI) over the nodes labelled in both, with
+ * `byConstruction` set where the agreement comes from how the groupings were built (see sameByConstruction).
  * Modularity counts every unlabelled node as a group of its own.
  */
 export function compareGroupings(cg: ClusterGraph, groupings: NodeGrouping[]): { groupings: GroupingSummary[]; pairs: GroupingPair[] } {
@@ -202,7 +232,10 @@ export function compareGroupings(cg: ClusterGraph, groupings: NodeGrouping[]): {
                 const lb = groupings[j].labels[k];
                 if (la !== null && lb !== null) { a.push(la); b.push(lb); }
             });
-            pairs.push({ a: groupings[i].id, b: groupings[j].id, files: a.length, nmi: round(nmi(a, b)), ari: round(ari(a, b)) });
+            const pair: GroupingPair = { a: groupings[i].id, b: groupings[j].id, files: a.length, nmi: round(nmi(a, b)), ari: round(ari(a, b)) };
+            const reason = sameByConstruction(groupings[i], groupings[j]) ?? sameByConstruction(groupings[j], groupings[i]);
+            if (reason) pair.byConstruction = reason;
+            pairs.push(pair);
         }
     }
     return { groupings: summaries, pairs };
@@ -258,7 +291,8 @@ export function runClusterings(graph: Graph, opts: ClusterOptions = {}): Cluster
         groupings.push({ id: a.algorithm, kind: 'calculated', name: a.algorithm === 'louvain' ? 'Louvain clusters' : 'Leiden clusters', labels: nodeFile.map((f) => `#${a.membership[f]}`) });
     }
     if (graph.modules) groupings.push({ id: 'modules', kind: 'declared', name: 'Developer modules', labels: nodeFile.map((f) => graph.modules!.assignment[f]) });
-    groupings.push({ id: 'features', kind: 'features', name: 'Feature groups', labels: cg.groups });
+    const inferred = new Set(graph.groups.filter((g) => g.source === 'inferred').map((g) => g.id));
+    groupings.push({ id: 'features', kind: 'features', name: 'Feature groups', labels: cg.groups, inferred });
     const compared = compareGroupings(cg, groupings);
     const result: ClusteringResult = {
         scope: { tests, kinds: KINDS, seeds },

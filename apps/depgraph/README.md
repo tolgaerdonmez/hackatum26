@@ -121,10 +121,10 @@ The three groupings of the same 8,681 files (all languages):
 | Louvain clusters and developer modules | 0.38 | 0.08 |
 | Louvain clusters and feature groups | 0.41 | 0.08 |
 | Leiden clusters and developer modules | 0.36 | 0.12 |
-| Developer modules and feature groups | 1.00 | 1.00 |
+| Developer modules and feature groups: same by construction | (1.00) | (1.00) |
 | Louvain and Leiden clusters | 0.61 | 0.27 |
 
-On Artemis the inferred feature groups reproduce the developer modules wherever both apply (8,282 files): both come from the folder names that recur in the server packages and the client folders. Without the ignore file the feature groups add groups for code outside the declared modules (scripts, docs, unassigned files).
+On Artemis the developer modules and the inferred feature groups are the same grouping by construction, not two groupings that happen to agree: both cut at the folder directly below `artemis/` (server) and `app/` (client), and the module name equals the feature group for 99.8% of the 8,282 files in both. Their NMI and ARI of 1.00 are therefore no evidence for either grouping. depgraph detects this deterministically and marks the pair with `byConstruction` (a plain-language reason) in `clustering.pairs`; the CLI prints "same by construction" for it instead of the numbers. The rule: the feature groups are inferred (not from a features file) and, over the files labelled in both, at least 95% have a module name equal to their feature group id. Declared feature groups that match the modules are never marked, because someone chose them. The feature groups add groups for code outside the declared modules (scripts, docs, unassigned files).
 
 With `analysis/ignore/artemis.yml` (the default) the same comparison covers 8,057 files: feature groups 39 (modularity 0.43); Louvain 47 clusters (0.63), NMI 0.37 and ARI 0.07 against the groups, seed-to-seed ARI 0.82; Leiden 28 clusters (0.56), NMI 0.38 and ARI 0.11, seed-to-seed ARI 0.27; Louvain and Leiden agree more (NMI 0.65, ARI 0.38). The files left out were easy matches (each script or template folder was both its own group and its own cluster), so agreement with the groups drops slightly.
 
