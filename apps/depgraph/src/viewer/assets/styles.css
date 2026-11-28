@@ -570,9 +570,17 @@ details.rulegrp .rc { color: var(--muted); font-variant-numeric: tabular-nums; f
 details.rulegrp .rm { grid-column: 2 / -1; color: var(--faint); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 details.rulegrp[open] .rn { color: var(--text); }
 .fis { padding: 2px 0 10px 18px; }
-.fi { display: grid; grid-template-columns: 44px 1fr; gap: 6px; padding: 2px 0; font-size: 12px; }
-.fi .ln { font-family: var(--mono); font-size: 11.5px; }
-.fi .msg { color: var(--muted); word-break: break-word; }
+.fm { padding: 3px 0 5px; font-size: 12px; }
+.fm + .fm, .fis .clip > .fm:first-child { border-top: 1px dashed var(--line); }
+.fm .msg { color: var(--muted); word-break: break-word; }
+.fm .mc { color: var(--text); font-variant-numeric: tabular-nums; font-weight: 600; margin-left: 4px; }
+.fm .lns { display: flex; flex-wrap: wrap; gap: 1px 8px; margin-top: 2px; align-items: baseline; }
+.fm .lns .clip { display: contents; }
+.fm .lns .clip[hidden] { display: none; }
+.fm .ln { font-family: var(--mono); font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.fm a.ln[href] { color: var(--accent); }
+.fis > .linkbtn, .lns .linkbtn { font-size: 11.5px; }
+.morerules { margin: 8px 0 2px; }
 .fis .docs { display: inline-block; margin-top: 6px; font-size: 12px; }
 
 @media (prefers-reduced-motion: reduce) {

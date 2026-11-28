@@ -504,16 +504,35 @@
         <div class="sevcounts">${SEV.map((x, i) => `<span><i style="background:${SEV_COL[i]}"></i>${fmt(s.counts[x])} ${x}${s.counts[x] === 1 ? '' : 's'}</span>`).join('')}</div>
       </div>`;
     }
+    // A file's findings by rule: worst severity first, then most findings. Inside a rule, identical messages are
+    // shown once with their count and their lines as links to the hosted source.
+    const RULES_SHOWN = 8, MSGS_SHOWN = 6, LINES_SHOWN = 24;
+    function lineLinks(f, lines) {
+      const link = (l) => { const url = Q.sourceUrl(f, l); return `<a class="ln"${url ? ` href="${esc(url)}" target="_blank" rel="noopener" title="Open line ${l} in the hosted repository"` : ''}>L${l}</a>`; };
+      const head = lines.slice(0, LINES_SHOWN).map(link).join('');
+      if (lines.length <= LINES_SHOWN) return head;
+      return head + `<span class="clip" hidden>${lines.slice(LINES_SHOWN).map(link).join('')}</span><button type="button" class="linkbtn" data-act="lunclip">show all ${fmt(lines.length)}</button>`;
+    }
     function ruleGroupsHTML(f, rules) {
-      return rules.map((r) => {
+      rules = rules.slice().sort((a, b) => SEV.indexOf(a.severity) - SEV.indexOf(b.severity) || b.count - a.count || a.lines[0] - b.lines[0] || (a.name < b.name ? -1 : 1));
+      const one = (r) => {
         const sevI = SEV.indexOf(r.severity);
-        const items = r.items.slice().sort((a, b) => a.line - b.line).slice(0, 60).map((it) => {
-          const url = Q.sourceUrl(f, it.line);
-          return `<div class="fi"><a class="ln"${url ? ` href="${esc(url)}" target="_blank" rel="noopener" title="Open line ${it.line} in the hosted repository"` : ''}>L${it.line}</a><span class="msg">${esc(it.message)}</span></div>`;
-        }).join('');
-        return `<details class="rulegrp"><summary><i class="sd" style="background:${SEV_COL[sevI]}" title="${r.severity}"></i><span class="rn">${esc(r.name)}</span><span class="rc">${r.count > 1 ? '×' + r.count : ''}</span><span class="rm">${esc(r.backend)} · ${esc(r.category)}${r.ruleset !== scoring ? ' · ' + esc(r.ruleset) : ''} · L${r.lines.slice().sort((a, b) => a - b).slice(0, 6).join(', ')}${r.lines.length > 6 ? '…' : ''}</span></summary>
-          <div class="fis">${items}${r.items.length > 60 ? `<div class="note">+${r.items.length - 60} more</div>` : ''}${r.url ? `<a class="docs" href="${esc(r.url)}" target="_blank" rel="noopener">Rule documentation ↗</a>` : ''}</div></details>`;
-      }).join('');
+        const byMsg = new Map();
+        for (const it of r.items) { let m = byMsg.get(it.message); if (!m) byMsg.set(it.message, (m = { message: it.message, lines: [] })); m.lines.push(it.line); }
+        const msgs = [...byMsg.values()];
+        for (const m of msgs) m.lines = [...new Set(m.lines)].sort((a, b) => a - b);
+        msgs.sort((a, b) => b.lines.length - a.lines.length || a.lines[0] - b.lines[0]);
+        const msgHTML = (m) => `<div class="fm"><div class="msg">${esc(m.message)}${m.lines.length > 1 ? ` <span class="mc">×${fmt(m.lines.length)}</span>` : ''}</div><div class="lns">${lineLinks(f, m.lines)}</div></div>`;
+        const shown = msgs.slice(0, MSGS_SHOWN).map(msgHTML).join('');
+        const rest = msgs.length > MSGS_SHOWN ? `<div class="clip" hidden>${msgs.slice(MSGS_SHOWN).map(msgHTML).join('')}</div><button type="button" class="linkbtn" data-act="lunclip">show all ${fmt(msgs.length)} messages</button>` : '';
+        const lines = [...new Set(r.lines)].sort((a, b) => a - b);
+        return `<details class="rulegrp"><summary><i class="sd" style="background:${SEV_COL[sevI]}" title="${r.severity}"></i><span class="rn">${esc(r.name)}</span><span class="rc">${r.count > 1 ? '×' + r.count : ''}</span><span class="rm">${esc(r.backend)} · ${esc(r.category)}${r.ruleset !== scoring ? ' · ' + esc(r.ruleset) : ''} · ${msgs.length > 1 ? fmt(msgs.length) + ' messages · ' : ''}L${lines.slice(0, 6).join(', ')}${lines.length > 6 ? '…' : ''}</span></summary>
+          <div class="fis">${shown}${rest}${r.url ? `<a class="docs" href="${esc(r.url)}" target="_blank" rel="noopener">Rule documentation ↗</a>` : ''}</div></details>`;
+      };
+      const head = rules.slice(0, RULES_SHOWN).map(one).join('');
+      if (rules.length <= RULES_SHOWN) return head;
+      if (st.fileRulesAll) return head + rules.slice(RULES_SHOWN).map(one).join('') + `<button type="button" class="linkbtn morerules" data-act="lset" data-k="fileRulesAll" data-v="false">Show the first ${RULES_SHOWN} rules</button>`;
+      return head + `<button type="button" class="linkbtn morerules" data-act="lset" data-k="fileRulesAll" data-v="true">Show all ${fmt(rules.length)} rules</button>`;
     }
     function findingsHTML(t) {
       const v = V(), L = v.heat;
@@ -873,6 +892,7 @@
         redraw();
         return true;
       }
+      if (name === 'lunclip') { const c = el.previousElementSibling; if (c && c.classList.contains('clip')) c.hidden = false; el.remove(); return true; }
       if (name === 'rule') { pickRule(el.dataset.k); return true; }
       if (name === 'lrules') { st.rule = null; paint(); ctx.renderCrumbs(); defaultPanel(); touch(); return true; }
       if (name === 'lbounds') { ctx.selectNone(); defaultPanel(); touch(); return true; }
