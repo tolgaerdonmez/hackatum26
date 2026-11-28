@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ViewerFindings } from '../findings.js';
 import type { ArchResult } from '../arch/types.js';
-import type { ClusteringResult, DeclaredModules, Graph } from '../types.js';
+import { BUCKETS, type ClusteringResult, type DeclaredModules, type Graph } from '../types.js';
 
 const KINDS = ['import', 'template', 'http'] as const;
 
@@ -19,16 +19,22 @@ const KINDS = ['import', 'template', 'http'] as const;
  * The optional `ignored` block (graph.ignored) says how many files the repository's ignore file left out, per category with the reasons.
  * The optional `arch` block (architecture rules and layer 1 metrics, assets/arch.js) is the ArchResult with per-file
  * boolean columns as 0/1; viewers that do not know it ignore it.
+ * Also in v3: `files.generated` (0/1, generated-code marker) and `files.bucket` (index into `buckets`, the non-feature
+ * bucket of an unassigned file; -1 for files with a feature group), `buckets` (= BUCKETS), `bucketTotals` (files and
+ * LOC per non-empty bucket) and `largestCycle` (as in graph.json). Group metrics are production-only (see GroupMetrics).
  */
 export interface ViewerData {
     v: 3;
     repo: Graph['repo'];
     totals: Graph['totals'];
     cycles: string[][];
+    largestCycle: Graph['largestCycle'];
+    buckets: readonly string[];
+    bucketTotals: Graph['buckets'];
     unresolved: { internal: number; external: number };
     groups: { id: string; name: string; source: 'declared' | 'inferred'; evidence: string[]; metrics: Graph['groups'][number]['metrics'] }[];
     langs: string[];
-    files: { path: string[]; lang: number[]; code: number[]; comment: number[]; blank: number[]; test: number[]; group: number[] };
+    files: { path: string[]; lang: number[]; code: number[]; comment: number[]; blank: number[]; test: number[]; group: number[]; generated: number[]; bucket: number[] };
     kinds: readonly string[];
     specs: string[];
     edges: { from: number[]; to: number[]; kind: number[]; line: number[]; spec: number[] };
@@ -69,7 +75,7 @@ export function toViewerData(graph: Graph, findings?: ViewerFindings, arch?: Arc
         return i;
     };
 
-    const files: ViewerData['files'] = { path: [], lang: [], code: [], comment: [], blank: [], test: [], group: [] };
+    const files: ViewerData['files'] = { path: [], lang: [], code: [], comment: [], blank: [], test: [], group: [], generated: [], bucket: [] };
     graph.files.forEach((f, i) => {
         files.path.push(f.id);
         files.lang.push(intern(langs, langIndex, f.lang));
@@ -78,6 +84,8 @@ export function toViewerData(graph: Graph, findings?: ViewerFindings, arch?: Arc
         files.blank.push(f.loc.blank);
         files.test.push(f.test ? 1 : 0);
         files.group.push(fileGroup[i]);
+        files.generated.push(f.generated ? 1 : 0);
+        files.bucket.push(fileGroup[i] < 0 && f.bucket ? BUCKETS.indexOf(f.bucket) : -1);
     });
 
     const specs: string[] = [];
@@ -102,6 +110,9 @@ export function toViewerData(graph: Graph, findings?: ViewerFindings, arch?: Arc
         repo: graph.repo,
         totals: graph.totals,
         cycles: graph.cycles,
+        largestCycle: graph.largestCycle,
+        buckets: BUCKETS,
+        bucketTotals: graph.buckets,
         unresolved: { internal: graph.unresolved.length - external, external },
         groups: graph.groups.map((g) => ({ id: g.id, name: g.name, source: g.source, evidence: g.evidence, metrics: g.metrics })),
         langs,
