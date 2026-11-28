@@ -73,6 +73,7 @@ Implementation plan D5; the same scoring as the lint aggregator so numbers agree
 | Rule label | local when the top group holds at least 50% of the findings or at most 3 groups are affected; systemic when at least half of the groups the rule could hit are affected and the top group holds under 25%; spread otherwise |
 | Flagged dependency | Group A depends on group B, B's density is in the top quarter of groups with analysed code, and B's density is at least twice A's |
 | Cycle ranking | Group cycles (and reciprocal group pairs) ranked by the score of the groups in them |
+| Size floors | Density rankings leave out small units, whose densities are noisy: groups under 10,000 analysed lines (hottest groups by density) and files under 50 lines (hottest files by density). Both are on by default and shown as a chip with the number hidden; clicking the chip removes the floor. Total-score rankings have no floor |
 
 "Groups the rule could hit" are the groups with code analysed by the rule's backend; for a category, groups with any analysed code.
 Unassigned files are not a group for labels, flags and cycles.
@@ -86,18 +87,20 @@ Without `--findings` none of this appears and the viewer is the plain structure 
 | Lens | Question | Graph | Panel with nothing selected |
 | --- | --- | --- | --- |
 | Structure | | Group and file styling as without findings | Repository summary |
-| Heat | Where do findings sit? | Nodes coloured by density step | Headline numbers, share not analysed by language, hottest groups (sort by density or total score, with lines of code) and hottest files, bars split by severity |
-| Blast radius | Which problem files does the most code depend on? | Selecting a file, folder or group fills every node by the share of its files that depend on it (pie and percentage); unaffected nodes dim | Risk ranking with score and reach percentile bars, direct and transitive dependents and a cycle marker |
+| Heat | Where do findings sit? | Nodes coloured by density step | Headline numbers, share not analysed by language, hottest groups (sort by density or total score, with lines of code) and hottest files, bars split by severity; the density sorts apply the size floors |
+| Blast radius | Which problem files does the most code depend on? | Selecting a file, folder or group fills every node by the share of its files that depend on it (pie and percentage) and rings it in blue; the selection is white with an outline ring; unaffected nodes fade and lose their labels | Risk ranking with score and reach percentile bars, direct and transitive dependents and a cycle marker |
 | Rule spread | Is a rule a local problem or a systemic one? | Picking a rule or category recolours by that rule's density; code its backend does not check is hatched | Searchable rule and category list with a spread glyph and the local / spread / systemic label, filterable by label and category |
 | Boundaries | Where does clean code depend on problem code? | Flagged group dependencies in orange, the others dimmed | Flagged dependencies with file edges and both densities, the threshold, the group-cycle fact and mutual dependencies |
 
 Selecting a node in Blast radius shows "N files in M groups depend on this" with a depth control (direct, 2 steps, all) and the affected groups; selecting a flagged dependency in Boundaries lists the hot target files with their importers.
-In every lens the file, folder and group panels have a findings section: counts by severity, density with its colour step, which runs checked the file ("not analysed" stated plainly), and for a file its findings grouped by rule with line numbers, message, rule documentation and a link to the hosted source line.
+In every lens the file, folder and group panels have a findings section: counts by severity, density with its colour step, which runs checked the file ("not analysed" stated plainly), and for a file its findings grouped by rule (worst severity first, then most findings; the first 8 rules, then "Show all"), with identical messages shown once with their count and their lines as links to the hosted source, and the rule documentation.
+Every ranked list has a column header naming its numbers.
 
 Encoding:
 
 - One sequential ramp in 5 quantile steps for density (violet to pale gold, lightness rising monotonically, validated as an ordinal ramp against the dark stage); analysed code without findings is a quiet neutral step; not analysed code is hatched with a dashed outline and is never shown as clean.
-- The overview colours groups on the group scale; inside an opened group, files and folders share the file scale and the surrounding groups stay neutral, so one view never mixes two scales. The legend shows the real value range of each step and a "How this is calculated" note with the formulas.
+- The overview colours groups on the group scale; inside an opened group, files and folders share the file scale and the surrounding groups stay neutral, so one view never mixes two scales. The legend ramp has ticks at the real step boundaries (lowest value, the four break values, highest value; a step covers values above its left tick up to its right tick) and a "How this is calculated" note with the formulas.
+- Labels keep a readable size on screen (about 11 to 13 px). Inside an opened group a label is shown only when it has room: the selection, hovered and blast-radius nodes first, then the highest colour steps and the largest nodes; the rest appear as you zoom in, and labels of dimmed nodes are hidden. Groups around an opened group carry their label on the side away from it. Fitting (initially and with Fit or `F`) keeps the graph clear of the breadcrumbs, the legend and the threshold slider.
 - Orange is reserved for flagged dependencies and cycles; light blue marks blast-radius shares; node size stays lines of code. Severity is shown by lightness (error light, note dark) so it does not compete with the density ramp.
 
 Filters: severity chips (alt-click for only one), backend and category menus with counts, a "Repo rules" switch that shows the repository ruleset instead of the baseline (never both, as in the aggregator), and Reset when anything differs from the default.
