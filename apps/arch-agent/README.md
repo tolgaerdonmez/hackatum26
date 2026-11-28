@@ -206,7 +206,8 @@ npm run arch-agent -- eval --run out/artemis/<run 1> --run out/artemis/<run 2>
 | Option | Meaning |
 | --- | --- |
 | `--graph <dir>` | depgraph output directory (`rules`, `analyze`) |
-| `--repo <dir>`, `--ignore <file>`, `--registry <file>` | Checkout (default `repo.root` in `graph.json`), ignore file (default `analysis/ignore/<repo>.yml`), registry (default `analysis/rules/<repo>.yml`) |
+| `--repo <dir>`, `--ignore <file>`, `--registry <file>` | Checkout (default `repo.root` in `graph.json`), ignore file (default `.tnil/ignore.yml`, else `analysis/ignore/<repo>.yml`), registry (default `.tnil/registry.yml`, else `analysis/rules/<repo>.yml`) |
+| `--config <dir>`, `--no-config` | `.tnil` configuration directory instead of `<repo>/.tnil`, or none; see [.tnil configuration](#tnil-configuration) |
 | `--lint <file>` | Lint aggregator `findings.json`: the complex functions in the dossiers, and the `lint_findings` tool |
 | `--interface <dossier\|tools>` | How reviewers work: `dossier` (default) or the earlier `tools` interface |
 | `--candidates <n>`, `--pairs <n>`, `--free-reads <n>` | Dossier: most file candidates per unit (default 6), most module-pair candidates per module (default 3), files a reviewer may read beyond its candidates (default 6) |
@@ -214,7 +215,7 @@ npm run arch-agent -- eval --run out/artemis/<run 1> --run out/artemis/<run 2>
 | `--coverage <x>`, `--unit-lines <n>`, `--concurrency <n>` | Weighted coverage target per unit of the tools interface (default 0.4), largest unit before a module is split (default 12,000 lines), reviewers at a time (default 6) |
 | `--no-review` | `analyze` without reviewers: the deterministic rule checks and the dossiers (`dossiers.md`) only |
 | `--compact-at <n>`, `--keep-recent <n>` | Compact a session's context with Jev once it passes n tokens (default 0, off), keeping the newest n tokens (default 12,000) |
-| `--write` | `rules`: also store the registry as `analysis/rules/<repo>.yml` |
+| `--write` | `rules`: also store the registry as `analysis/rules/<repo>.yml` (or the `--registry` / `.tnil/registry.yml` file that `analyze` reads) |
 | `--model <provider/id>`, `--thinking <level>` | Model (default `hackatum/gpt-6-luna`) and thinking level (default `high` for `rules`, `medium` for reviewers) |
 | `--budget-usd <n>`, `--budget-tokens <n>` | Stop when the run's LLM cost or tokens reach the cap (defaults 2 and 40,000,000) |
 | `--out <dir>`, `--run-id <id>` | Output directory (default `out/<repo>/<run id>/`, git-ignored) |
@@ -227,6 +228,31 @@ The console prints the Phoenix trace id; open Phoenix, project `arch-agent`, to 
 
 With `PIPELINE_TRACE_FILE` set, a run also appends its steps to that JSONL event log (the [pipeline trace](../pipeline-replay/README.md#event-log); `src/pipeline-trace.ts`): the run, the deterministic phases (rule checks with every rule and up to 3,000 violations, unit plan, dossiers with their candidates, report), the review phase, and from `src/tracing-extension.ts` every agent session, model call (tokens and cost), tool call (with the file or candidate it is about) and every verdict and finding a reviewer records.
 Each event of a span carries that span's OpenTelemetry span id, and the phases are Phoenix spans too. With `PIPELINE_TRACE_ID` and `PIPELINE_PARENT_SPAN_ID` (set by [`analyze.py --trace`](../pipeline/README.md)) the run's root span is a child of the pipeline's span, so Phoenix shows the whole pipeline as one trace. `PIPELINE_TRACE=0` turns the event log off; the Phoenix spans are written either way.
+
+## .tnil configuration
+
+The analysed checkout can carry a `.tnil/` directory: `<repo>/.tnil`, where `<repo>` is `--repo` or `repo.root` in `graph.json`. Pass another directory with `--config <dir>`, or skip it with `--no-config`.
+It is shared with depgraph and the lint aggregator; the general reference (layout, precedence, `depgraph init`) is the [depgraph README](../depgraph/README.md).
+arch-agent reads, through depgraph's `src/config.ts` (`findConfigDir`, `resolveFile`, `loadConfig`), so the three apps agree:
+
+| File | Used as | Instead of |
+| --- | --- | --- |
+| `ignore.yml` | ignore file with the `agent` section | `analysis/ignore/<repo>.yml` |
+| `registry.yml` | rule registry (`analyze`, `rules --write`) | `analysis/rules/<repo>.yml` |
+| `modules.yml` | modules and layers | the modules file depgraph used, else `apps/depgraph/modules/<repo>.yml` |
+| `config.yml`, `agent:` section | defaults of `--scope`, `--candidates`, `--pairs`, `--free-reads`, `--budget-usd` | the built-in defaults |
+
+```yaml
+# .tnil/config.yml (other sections belong to depgraph and the lint aggregator)
+version: 1
+agent: { scope: server, candidates: 6, pairs: 3, freeReads: 6, budgetUsd: 2 }
+```
+
+Precedence, per file and per option: an explicit flag (`--ignore`, `--registry`, `--scope`, ...) > `--config <dir>` > `<repo>/.tnil/` > today's default. Files are never merged.
+`config.yml` is validated as a whole by depgraph's loader: an unknown key, a wrong type or `version` other than 1 stops the run with exit code 2 and `config error: <file>: <key path>: <message>`.
+With a config directory, `run.json` gets a `config` entry. It records the directory, `config.yml`, the files taken from the directory, which options came from the config and which from a flag that beat it, and the `agent.*` keys that differ from the built-ins. The console prints the same in one line.
+Without a `.tnil/` directory nothing changes.
+`eval` reads no `.tnil/` directory unless `--config` names one, because it has no checkout to look in.
 
 ## Known limits
 

@@ -29,24 +29,39 @@ def _present(result: ScanResult, out: Path, module_depth: Optional[int], top: in
 
 
 def cmd_scan(args) -> int:
-    unknown = [b for b in args.backends if b not in REGISTRY]
-    if unknown:
-        print("unknown backend(s): %s (known: %s)" % (", ".join(unknown), ", ".join(REGISTRY)), file=sys.stderr)
-        return 2
-    bad = [r for r in args.rulesets if r not in RULESETS]
-    if bad:
-        print("unknown ruleset(s): %s (known: %s)" % (", ".join(bad), ", ".join(RULESETS)), file=sys.stderr)
-        return 2
+    from . import config as tnil
+    from . import ignore as ignore_file
+
     root = Path(args.repo)
     if not root.is_dir():
         print("not a directory: %s" % root, file=sys.stderr)
         return 2
+    try:
+        cfg = tnil.load_config(tnil.find_config_dir(root, args.config, args.no_config))
+    except tnil.ConfigError as exc:
+        print("config error: %s" % exc, file=sys.stderr)
+        return 2
+    lint = cfg.lint
+    known = list(REGISTRY) + [n for n, t in lint.tools.items() if t.custom]
+    if args.backends is not None:
+        unknown = [b for b in args.backends if b not in known]
+        if unknown:
+            print("unknown backend(s): %s (known: %s)" % (", ".join(unknown), ", ".join(known)), file=sys.stderr)
+            return 2
+    rulesets = args.rulesets if args.rulesets is not None else (lint.rulesets or ["baseline"])
+    bad = [r for r in rulesets if r not in RULESETS]
+    if bad:
+        print("unknown ruleset(s): %s (known: %s)" % (", ".join(bad), ", ".join(RULESETS)), file=sys.stderr)
+        return 2
+    exclude = args.exclude if args.exclude is not None else (lint.exclude or [])
+    include_tests = args.tests if args.tests is not None else (lint.tests if lint.tests is not None else True)
     log = (lambda msg: None) if args.quiet else (lambda msg: print(msg, file=sys.stderr, flush=True))
-    from . import ignore as ignore_file
 
     spec = None
     if not args.no_ignore:
-        path = Path(args.ignore) if args.ignore else ignore_file.default_path(describe_target(root.resolve(), args.name).name)
+        tnil_ignore = tnil.ignore_file(cfg.dir)
+        path = Path(args.ignore) if args.ignore else (
+            tnil_ignore or ignore_file.default_path(describe_target(root.resolve(), args.name).name))
         if args.ignore or path.is_file():
             try:
                 spec = ignore_file.load(path)
@@ -56,21 +71,32 @@ def cmd_scan(args) -> int:
         else:
             log("ignore: no ignore file at %s; scanning every discovered source file" % path)
     with tracer().span("scan", "lintagg.scan", target=root.resolve().name, target_kind="repo", root=True,
-                       args={"backends": args.backends, "rulesets": args.rulesets, "ignore": spec.source if spec else None}) as span:
-        code = _scan_and_write(args, root, spec, log)
+                       args={"backends": args.backends, "rulesets": rulesets, "ignore": spec.source if spec else None}) as span:
+        code = _scan_and_write(args, root, spec, log, cfg, rulesets, exclude, include_tests)
         span.result = {"exit_code": code}
         span.status = "ok" if code == 0 else "error"
     tracer().close()
     return code
 
 
-def _scan_and_write(args, root: Path, spec, log) -> int:
+def _scan_and_write(args, root: Path, spec, log, cfg, rulesets, exclude, include_tests) -> int:
+    from . import config as tnil
+
+    lint = cfg.lint
+    backends, tools_echo = tnil.plan_tools(lint, args.backends, args.trust_config, args.rulesets is not None)
+    overrides = tnil.make_postprocess(lint.rules)
     result, run_log = scan(
-        root, get_backends(args.backends), rulesets=args.rulesets, jobs=args.jobs, timeout=args.timeout,
-        exclude=args.exclude, include_tests=not args.no_tests, name=args.name, log=log, ignore=spec,
+        root, backends, rulesets=rulesets, jobs=args.jobs, timeout=args.timeout,
+        exclude=exclude, include_tests=include_tests, name=args.name, log=log, ignore=spec, postprocess=overrides,
     )
     tracer().point("scan", "findings.write", target="findings.json", target_kind="file",
                    result={"findings": len(result.findings), "runs": len(result.runs), "commit": result.target.commit})
+    if cfg.dir is not None:
+        result.config = _config_echo(args, cfg, root, spec, tools_echo, overrides)
+        run_log["config"] = result.config
+        for entry in tools_echo:
+            if entry.get("reason") == tnil.UNTRUSTED:
+                print("%s: skipped, %s" % (entry["tool"], tnil.UNTRUSTED), file=sys.stderr)
     out = Path(args.out or Path("lintagg-out") / result.target.name)
     out.mkdir(parents=True, exist_ok=True)
     result.write(out / "findings.json")
@@ -82,6 +108,39 @@ def _scan_and_write(args, root: Path, spec, log) -> int:
         if run.status != "ok":
             print("%s/%s %s: %s" % (run.backend, run.ruleset, run.status, run.reason), file=sys.stderr)
     return 1 if has_failures(result) else 0
+
+
+def _config_echo(args, cfg, root: Path, spec, tools_echo, overrides) -> dict:
+    """What the .tnil directory changed, deterministically ordered (dict keys are sorted on output)."""
+    from . import config as tnil
+
+    flags = {"lint.backends": args.backends, "lint.rulesets": args.rulesets, "lint.exclude": args.exclude,
+             "lint.tests": args.tests}
+    tools = cfg.lint.tools
+
+    def beaten(key: str) -> bool:
+        if flags.get(key) is not None:
+            return True
+        parts = key.split(".")
+        if args.backends is not None and (parts[1] == "toolsByLanguage" or (
+                parts[1] == "tools" and parts[-1] == "enabled" and tools[parts[2]].enabled is True)):
+            return True
+        return args.rulesets is not None and parts[1] == "tools" and parts[-1] == "rulesets"
+
+    superseded = [k for k in cfg.lint.keys if beaten(k)]
+    ignore_path = None
+    if spec is not None and not args.ignore and tnil.ignore_file(cfg.dir) is not None:
+        ignore_path = tnil.display_path(tnil.ignore_file(cfg.dir), root)
+    return {
+        "dir": tnil.display_path(cfg.dir, root),
+        "file": tnil.display_path(cfg.file, root),
+        "ignore": ignore_path,
+        "overrides": [k for k in cfg.lint.keys if k not in superseded],
+        "superseded_by_flags": superseded,
+        "trusted": bool(args.trust_config),
+        "tools": tools_echo,
+        "rules": overrides.echo() if overrides is not None else [],
+    }
 
 
 def cmd_summary(args) -> int:
@@ -149,15 +208,26 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("scan", help="scan a repository checkout")
     p.add_argument("repo", help="path of the checkout to scan")
     p.add_argument("--out", help="output directory (default lintagg-out/<name>)")
-    p.add_argument("--backends", type=_csv, default=list(REGISTRY), help="comma-separated backends (default: all)")
-    p.add_argument("--rulesets", type=_csv, default=["baseline"], help="comma-separated rulesets: baseline, repo (default baseline)")
+    p.add_argument("--backends", type=_csv, default=None,
+                   help="comma-separated backends (default: lint.toolsByLanguage, lint.tools and lint.backends of .tnil/config.yml, else all)")
+    p.add_argument("--rulesets", type=_csv, default=None,
+                   help="comma-separated rulesets: baseline, repo (default: lint.rulesets, else baseline)")
     p.add_argument("--jobs", type=int, default=None, help="CPU cores to use (default: all)")
     p.add_argument("--timeout", type=float, default=3600, help="seconds allowed per backend run (default 3600)")
-    p.add_argument("--exclude", action="append", default=[], metavar="GLOB", help="exclude paths matching this glob (repeatable)")
-    p.add_argument("--no-tests", action="store_true", help="leave test code out of the scan")
+    p.add_argument("--exclude", action="append", default=None, metavar="GLOB",
+                   help="exclude paths matching this glob (repeatable; replaces lint.exclude)")
+    p.add_argument("--no-tests", dest="tests", action="store_const", const=False, default=None,
+                   help="leave test code out of the scan")
+    p.add_argument("--tests", dest="tests", action="store_const", const=True,
+                   help="scan test code even when lint.tests is false (the default)")
     p.add_argument("--name", help="target name (default: from the origin remote or the directory)")
     p.add_argument("--ignore", metavar="FILE",
-                   help="ignore file (default: analysis/ignore/<name>.yml of this repository when it exists)")
+                   help="ignore file (default: ignore.yml of the config directory, else analysis/ignore/<name>.yml"
+                        " of this repository when it exists)")
+    p.add_argument("--config", metavar="DIR", help="config directory (default: <repo>/.tnil when it exists)")
+    p.add_argument("--no-config", action="store_true", help="read no config directory")
+    p.add_argument("--trust-config", action="store_true",
+                   help="run the custom tools (lint.tools.<name>.command) of the config; they run unsandboxed")
     p.add_argument("--no-ignore", action="store_true", help="use no ignore file")
     p.add_argument("--no-report", action="store_true", help="write only findings.json and run-log.json")
     p.add_argument("--quiet", action="store_true")

@@ -37,6 +37,8 @@ class Backend:
     tool: str = ""  # human-readable tool name
     languages: Tuple[str, ...] = ()  # languages from files.LANGUAGE_BY_EXT this backend analyses
     rulesets: Tuple[str, ...] = ("baseline", "repo")  # rulesets this backend supports
+    # Rulesets this backend runs with instead of the scan's (a .tnil per-tool override); None: the scan's.
+    run_rulesets: Optional[Tuple[str, ...]] = None
 
     def select_files(self, ctx: ScanContext) -> List[SourceFile]:
         """Files this backend analyses. Override to narrow further."""

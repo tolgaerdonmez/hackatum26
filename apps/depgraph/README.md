@@ -38,11 +38,165 @@ npm run depgraph -- --help
 | `--no-clustering` | Skip the clustering cross-check (and the grouping drift) |
 | `--no-viewer` | Write only the JSON files and `features.suggested.yml`, no viewer (no `index.html`, JavaScript or CSS) |
 | `--drift-baseline <file>` | `drift.json` of an earlier build, for example of an older commit, to compare the [grouping drift](#grouping-drift) with |
+| `--config <dir>` | [`.tnil` configuration directory](#tnil-configuration) to use instead of `<repo>/.tnil` |
+| `--no-config` | Use no `.tnil` directory (neither `--config` nor `<repo>/.tnil`); the built-ins and by-name defaults apply |
+| `--trust-config` | Run the group loader found in the configuration directory; it is code from the analysed repository and runs without a sandbox |
+| `--group-loader <file>` | [Group loader](#group-loader) to run; naming it is explicit consent, `--trust-config` is not needed |
+| `--print-config` | Print the resolved configuration as YAML (with the files it came from as comments) and exit; runs no loader and scans nothing |
+| `init [<repo>]` | Subcommand: write a starter `<repo>/.tnil/`, see [init](#init) |
 
 The output directory gets `graph.json`, `architecture.json`, `signals.json` (the [combined signals](#combined-signals-signalsjson)), `drift.json` (with clustering), `features.suggested.yml` and the viewer (`index.html`, `app.js`, `quality.js`, `lenses.js`, `arch.js`, `groupings.js`, `clusters.js`, `boxes.js`, `metrics.js`, `styles.css`, `cytoscape.min.js`, `graph-data.js`).
 Open `index.html` directly from disk; it needs no server or network.
 The output is deterministic: the same checkout, findings file and rules file give byte-identical files (the history window ends at the HEAD commit, not at the time of the run).
 History needs the commits of the window: a shallow clone (`--depth 1`, the default in [REFERENCE.md](../../REFERENCE.md)) has none, so clone with `--shallow-since` or full history; the build warns when the window is truncated.
+
+## .tnil configuration
+
+A repository can carry its own configuration for depgraph, the [lint aggregator](../lint-aggregator/README.md) and [arch-agent](../arch-agent/README.md) in a `.tnil/` directory at its root, or in any directory passed with `--config <dir>`:
+
+```text
+.tnil/
+  config.yml        # knobs for all three apps (below)
+  features.yml      # declared feature groups, same format as features/<repo>.yml
+  rules.yml         # repo-declared architecture rules, same format as rules/<repo>.yml
+  modules.yml       # the developers' declared modules, same format as modules/<repo>.yml
+  ignore.yml        # files to leave out, same format as analysis/ignore/<repo>.yml
+  registry.yml      # arch-agent rule registry
+  group-loader.js   # ESM hook that assigns feature groups (below)
+```
+
+Every file is optional. The `.tnil/` directory itself is never analysed: its files are not nodes of the graph.
+
+**Precedence, per list file** (`features`, `rules`, `modules`, `ignore`, `group-loader`); list files are never merged, the first one found is used whole:
+
+1. the explicit flag (`--features`, `--rules`, `--modules`, `--ignore`, `--group-loader`);
+2. the file in the `--config <dir>`;
+3. the file in `<repo>/.tnil/` (not consulted when `--config` is given);
+4. today's default by repository name (`features/<repo>.yml`, `rules/<repo>.yml`, `modules/<repo>.yml`, `analysis/ignore/<repo>.yml`);
+5. the built-ins (no file).
+
+`--no-config` skips steps 2 and 3. `config.yml` is deep-merged key by key over the built-in defaults, so a file that sets one key keeps every other built-in.
+An explicit `--history-months` or `--seeds` still wins over `config.yml`.
+
+**Errors.** An unknown key, a wrong type, `version` other than 1, an unknown Fix-first kind or a `rules.<id>` that names no rule of the loaded rules file stops the build with exit code 2 and the message `<file>: <key path>: <message>`, for example `.tnil/config.yml: histroy: unknown key (allowed: ...)`. A typo never silently does nothing.
+
+**Echo.** When a configuration directory, a group loader or an override is in play, `graph.json` (and the viewer data) carries a `config` block: the directory, each file used with its origin (`flag`, `config-dir`, `repo`, `builtin-by-name`) and SHA-256, the group loader's status (`none`, `ran` with assigned and excluded counts, `skipped-untrusted`), the dotted `config.yml` keys whose value differs from the built-in (`overrides`) and the number of Fix-first items the configuration suppressed.
+Without any of them the output is byte-identical to a build without `.tnil` support.
+
+### config.yml
+
+Every key is optional; the values shown for `history`, `clustering`, `groups.minShare`, `groups.minAffinity`, `drift` and `fixFirst.limit` are the built-ins.
+The lint aggregator reads the file with its own small YAML parser, so keep to plain YAML: block mappings and sequences, flow lists and mappings, and quoted keys when a key holds characters other than letters, digits, `_`, `.` and `-` (such as the `/` of a lint rule id).
+
+```yaml
+version: 1
+history:                  # git history window and change-coupling thresholds
+  months: 12              # --history-months overrides it; 0 turns history off
+  maxCommitFiles: 50      # commits touching more files are left out of coupling
+  minShared: 5
+  minDegree: 0.3
+clustering:
+  seeds: 10               # --seeds overrides it
+groups:                   # feature group inference
+  genericNames:           # folder names that match only within one package
+    add: [platform]
+    remove: [app]
+  structuralNames:
+    add: []
+    remove: []
+  minShare: 0.6
+  minAffinity: 2
+drift:                    # grouping drift thresholds
+  minDegree: 4
+  minStable: 0.6
+  splitShare: 0.6
+  mixShare: 0.15
+  minGroupFiles: 20
+  minClusterFiles: 20
+signals:                  # folder names of the entry and data-access layers (combined signals)
+  entryLayers: [web, rest, controller]
+  dataLayers: [repository, dao]
+fixFirst:
+  limit: 100
+  kinds:                  # hotspot, boundary, cycle, coupling, drift, agent; a kind left out keeps its default
+    hotspot:
+      enabled: true
+      max: 30             # most items of this kind; null = no cap
+      minScore: 0
+    coupling:
+      enabled: false
+  suppress:               # removes matching items; their count is echoed
+    - kind: boundary                          # optional
+      rule: module-access                     # optional
+      paths: ["src/main/java/**/legacy/**"]   # picomatch globs, required
+      reason: "Legacy package is being deleted in Q1"   # required
+rules:                    # ids of rules in the rules file
+  module-access:
+    enabled: false        # leaves the rules check
+lint:                     # read by the lint aggregator, see its README
+  backends: [eslint, pmd, lizard]
+  rulesets: [baseline]
+  tests: true
+  exclude: ["**/migrations/**"]
+  rules:
+    "pmd/GodClass":
+      severity: error
+    "eslint/no-console":
+      enabled: false
+  toolsByLanguage:        # a listed language runs exactly these tools; [] runs none
+    java: [pmd, lizard]
+    typescript: [eslint]
+    python: []
+  tools:                  # per-tool settings; a name that is no built-in backend defines a custom SARIF tool
+    eslint:
+      timeout: 600
+      include: ["apps/web/**"]
+    semgrep:
+      command: [semgrep, scan, --sarif, --quiet, --config, p/default, "."]
+      output: sarif
+      languages: [python, typescript]
+      rootMarkers: [".semgrep.yml"]
+agent:                    # read by arch-agent, see its README
+  scope: server
+  candidates: 6
+  pairs: 3
+  freeReads: 6
+  budgetUsd: 2
+```
+
+Fix first has no per-kind weight: it interleaves the kinds round-robin because their scores are not on one scale.
+depgraph checks only the shape of `lint` (types and unknown keys); which tools and languages exist, how `toolsByLanguage` and `tools` select tools, and the trust rule for custom tools are described in the [lint aggregator README](../lint-aggregator/README.md).
+
+### Group loader
+
+`group-loader.js` is an ES module whose default export decides a file's feature group before the features file and the inference see it:
+
+```js
+// ESM, synchronous, pure
+export default function groupOf(file, ctx) {
+  // file: { path, lang, test, loc, package }   (frozen)
+  // ctx:  { repo, packages: string[] }         (frozen)
+  const m = /^services\/([^/]+)\//.exec(file.path);
+  if (m) return { group: `svc/${m[1]}`, reason: 'services/<name>/ convention' };
+  if (file.path.startsWith('tools/')) return false; // never a feature group: lands in a bucket
+  return null; // undecided: features.yml, then inference
+}
+```
+
+- A string or `{ group, reason }` assigns the file; `false` keeps it out of every feature group; `null` or `undefined` leaves it to the features file and the inference, which only see the files the loader left undecided.
+- Groups it creates have `source: "loader"` and the evidence `assigned by <file> (sha256 <first 8>): <n> files` with the three most common reasons.
+- The build fails (exit code 2, naming the file that triggered it) when the default export is no function, the loader returns a Promise, a group name is not a string, empty or longer than 80 characters, the loader throws, a loader group's id equals a features file key, or two passes over all files give different answers ("group-loader is not deterministic").
+
+**Trust.** A group loader is code from the analysed repository (or the `--config` directory), and depgraph runs it in its own process with full access to the file system and network: **there is no sandbox**.
+A loader found in the configuration directory therefore runs only with `--trust-config`; without it the build warns on stderr, skips the loader and records `loader.status: "skipped-untrusted"`.
+Passing a file with `--group-loader <file>` is explicit consent and needs no `--trust-config`.
+
+### init
+
+`npm run depgraph -- init [<repo>] [--out <dir>]` writes `<repo>/.tnil/` with a `config.yml` that lists every knob with its built-in value (commented out), an example `group-loader.js` and, when the output directory (default `out/<repo name>/`) holds the `features.suggested.yml` of an earlier build, a `features.yml` copied from it to start from.
+It refuses to overwrite: when any of these files exists, it writes nothing and exits with code 2.
+
+`--print-config` shows what a build would use: the merged `config.yml` (with `--history-months` and `--seeds` applied) as YAML, preceded by comments naming the configuration directory, every resolved file with its origin and hash, whether the group loader would run, and the overrides.
 
 ## Data flow
 
@@ -58,7 +212,7 @@ checkout ──depgraph: scan, imports, groups ┴─> graph.json + graph-data.j
    An import of a repo file that is no scanned source file (JSON, Markdown, images) is an asset import and does not count as unresolved.
    The script parts of Astro, Vue and Svelte components (Astro frontmatter, `<script>` blocks) are parsed as TypeScript with their original line numbers.
    This took unresolved internal imports on dernek-monorepo from 279 to 1 (a test importing the library's build output) and added its 47 Astro pages to the graph; on Artemis from 196 to 85 (110 JSON imports are asset imports, `@tumaet/ui-angular/set-inputs` resolves through the exports map) and on webpack from 3,610 to 1,973 (`?query` suffixes and asset files in test cases), measured 2026-11-28.
-   Python (`src/imports/python.ts`): `import` and `from ... import` statements anywhere in a file, read by a small tokenizer that skips strings and comments; every directory holding the first package of a dotted name is a candidate source root (repository root, `src/` layouts, an application folder run from its own directory such as a Firebase `functions/`), the root containing the importer wins, `from a import b` resolves to the submodule `a/b` when it exists, relative imports resolve against the importer's package. Dart (`src/imports/dart.ts`): `import`, `export` (with `if (dart.library.x)` alternatives), `part` and `part of` directives; `package:<name>/...` resolves through every tracked `pubspec.yaml`'s `name` to `<package>/lib/...`, other packages and `dart:` libraries are external; a part and its library get one edge from the library to the part, never a two-file cycle.
+   Python (`src/imports/python.ts`): `import` and `from ... import` statements anywhere in a file, read by a small tokenizer that skips strings and comments; every directory holding the first package of a dotted name is a candidate source root (repository root, `src/` layouts, an application folder run from its own directory such as a Firebase `functions/`), the root containing the importer wins, `from a import b` resolves to the submodule `a/b` when it exists, relative imports resolve against the importer's package; a dotted name below a plain module (`langfuse.callback` next to a repository file `config/langfuse.py`) and a name that only resolves to the importer itself are third-party, not unresolved. Dart (`src/imports/dart.ts`): `import`, `export` (with `if (dart.library.x)` alternatives), `part` and `part of` directives; `package:<name>/...` resolves through every tracked `pubspec.yaml`'s `name` to `<package>/lib/...`, other packages and `dart:` libraries are external; a part and its library get one edge from the library to the part, never a two-file cycle.
    `src/ignore.ts` reads the repository's [ignore file](../../analysis/ignore/README.md): imports are resolved over every scanned file, then the ignored files and every edge touching them leave the graph, so nothing downstream (findings, metrics, history, clustering, groupings) sees them and an import of an ignored file is not counted as unresolved.
    `graph.ignored` (and the viewer data's `ignored` block) holds per category the tracked files matched, the source files and lines left out, the reasons and a few examples; the repository summary in the viewer shows it under "Left out".
 2. `src/findings.ts` reads `findings.json` (`schema_version` 1), attaches each finding to the graph file with the same repository-relative path and records per file which lint aggregator runs analysed it.
@@ -387,4 +541,5 @@ npm test
 `tests/buckets.test.ts` covers generated-file detection, the non-feature bucket rules, template paths in Java resolution, production-only group metrics and the largest group cycle; `tests/clustering-pairs.test.ts` covers the "same by construction" rule for pairs of groupings.
 `tests/cochange.test.ts` covers the windowed co-change: the detailed log format, file kinds and commit preparation, every windowing, the association statistics with weights, static links, ripple per author and over the repository, the convergence of both cascades (a known spectral radius, divergence above it), the ranking overlaps, the incidental-change classification and filter, and the Jev state and answer parsing.
 `tests/languages.test.ts` covers the Python and Dart import extraction and resolution (logical lines, source roots, relative imports, `package:` URIs, configurations, parts), the Python and Dart test-path and generated-code rules, their abstractness scan and the Python package rule of the buckets.
+`tests/config.test.ts` covers the `.tnil` configuration (`src/config.ts`) on the fixtures in `tests/fixtures/tnil/`: the directory and per-file precedence, the defaults, the deep merge, the overrides list, every error class with its `<file>: <key path>: <message>` format, the `lint` keys and the files `init` writes.
 `tests/groups-inference.test.ts` covers the feature-group stage (`src/groups/`) on a small repository with mirrored server and client trees (`tests/fixtures/groups.ts`): declared globs and first-match ownership, feature roots and directory-name matching, import-graph placement of leftovers, the `features.suggested.yml` round trip and determinism under shuffled input.

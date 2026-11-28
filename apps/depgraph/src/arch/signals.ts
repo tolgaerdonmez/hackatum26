@@ -23,6 +23,7 @@
  */
 import type { Graph } from '../types.js';
 import { percentiles } from './fixfirst.js';
+import type { ArchTuning } from './tuning.js';
 import type { ArchResult } from './types.js';
 
 /** Layers whose files answer requests and should delegate (the role "entry"). */
@@ -96,7 +97,8 @@ export interface SignalsFile {
 
 const r4 = (x: number): number => Math.round(x * 10000) / 10000;
 
-export function computeSignals(graph: Graph, arch: ArchResult): SignalsFile {
+export function computeSignals(graph: Graph, arch: ArchResult, tuning?: ArchTuning['signals']): SignalsFile {
+    const entryLayers = tuning?.entryLayers ?? ENTRY_LAYERS, dataLayers = tuning?.dataLayers ?? DATA_LAYERS;
     const n = graph.files.length;
     const A = arch.files;
     const index = new Map<string, number>(graph.files.map((f, i) => [f.id, i]));
@@ -104,7 +106,7 @@ export function computeSignals(graph: Graph, arch: ArchResult): SignalsFile {
     const moduleOf = (i: number): string | null => (dm ? dm.assignment[i] : graph.files[i].group ?? null);
     const partOf = (i: number): string | null => (dm ? dm.part[i] : null);
     const layerOf = (i: number): string | null => (dm ? dm.layer?.[i] ?? null : null);
-    const role = (i: number): SignalRole => { const l = layerOf(i); return l && ENTRY_LAYERS.includes(l) ? 'entry' : l && DATA_LAYERS.includes(l) ? 'data' : 'other'; };
+    const role = (i: number): SignalRole => { const l = layerOf(i); return l && entryLayers.includes(l) ? 'entry' : l && dataLayers.includes(l) ? 'data' : 'other'; };
 
     // distinct production dependencies, with the modules on both ends
     const out: number[][] = Array.from({ length: n }, () => []), inc: number[][] = Array.from({ length: n }, () => []);
@@ -194,7 +196,7 @@ export function computeSignals(graph: Graph, arch: ArchResult): SignalsFile {
             fatController: 'entry-layer files: Prole(complexity) x Prole(fan-out)',
             boundary: 'mean of P+(violating imports), P+(min of the imports each way), P+(hidden co-change pairs), P+(misplaced files)',
         },
-        entryLayers: ENTRY_LAYERS, dataLayers: DATA_LAYERS,
+        entryLayers, dataLayers,
         population: { files: arch.codeFiles, parts: partCounts, entryFiles: graph.files.filter((_, i) => A.prod[i] && isEntry(i)).length, pairs: pairs.length, ruleViolations },
         files, pairs,
     };

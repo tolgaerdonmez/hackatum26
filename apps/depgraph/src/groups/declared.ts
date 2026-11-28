@@ -1,7 +1,7 @@
 import picomatch from 'picomatch';
 import { isMap, isNode, isScalar, parseDocument } from 'yaml';
 import type { FeaturesFile, FileNode } from '../types.js';
-import { cmp, nameKey, GENERIC_NAMES, slug, uniqueId, type State } from './util.js';
+import { cmp, nameKey, slug, uniqueId, type State } from './util.js';
 
 /** One declared feature group, under its key in the features file. */
 export interface DeclaredGroup { key: string; name?: string; include: string[]; exclude?: string[] }
@@ -43,6 +43,13 @@ function ordered(declared: Declared | undefined): DeclaredGroup[] {
     return Object.entries(declared.groups ?? {}).map(([key, def]) => toGroup(key, def));
 }
 
+/** Ids the declared groups would take on an empty state (slug of their key), mapped to the key, in file order. */
+export function declaredIds(declared: Declared | undefined): Map<string, string> {
+    const out = new Map<string, string>();
+    for (const g of ordered(declared)) if (!out.has(slug(g.key))) out.set(slug(g.key), g.key);
+    return out;
+}
+
 /**
  * Applies `features.yml`: every file goes to the first declared group (in file order) whose `include` matches and
  * whose `exclude` does not. Overlaps are reported in the evidence of both the winning and the losing group.
@@ -61,7 +68,7 @@ export function applyDeclared(files: FileNode[], declared: Declared | undefined,
                 `include: ${include.join(', ') || '(none)'}`,
                 ...(exclude.length ? [`exclude: ${exclude.join(', ')}`] : []),
             ],
-            generic: GENERIC_NAMES.has(nameKey(name)),
+            generic: state.tuned.generic.has(nameKey(name)),
         });
         return {
             id,

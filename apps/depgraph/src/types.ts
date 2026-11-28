@@ -98,7 +98,8 @@ export interface Group {
     /** Stable slug, e.g. "exam". */
     id: string;
     name: string;
-    source: 'declared' | 'inferred';
+    /** `loader`: assigned by the repository's `.tnil/group-loader.js` (or `--group-loader`). */
+    source: 'declared' | 'inferred' | 'loader';
     /** Sorted file ids. A file is in at most one group. */
     files: string[];
     /** Why this group exists: the declared globs, or the inference signals (matched directories, cluster info). */
@@ -142,6 +143,20 @@ export interface Graph extends GroupResult {
     clustering?: ClusteringResult;
     /** What the repository's ignore file (analysis/ignore/<repo>.yml) left out; absent without one. `files` holds only the kept files. */
     ignored?: IgnoreSummary;
+    /** Which `.tnil/` configuration shaped the build; only present when a config dir, a group loader or a config override is in play. */
+    config?: ConfigEcho;
+}
+
+/** The `.tnil/` configuration a build used: files with their origin and hash, the group loader's status, the
+ *  config.yml keys that differ from the built-ins and the number of Fix-first items the config suppressed. */
+export interface ConfigEcho {
+    /** Repository-relative when inside the repository, else as given. */
+    dir: string | null;
+    files: Record<string, { path: string; origin: string; sha256: string }>;
+    loader: { status: 'none' | 'ran' | 'skipped-untrusted'; sha256?: string; assigned?: number; excluded?: number };
+    /** Sorted dotted config.yml keys whose value differs from the built-in. */
+    overrides: string[];
+    suppressed: number;
 }
 
 /** `modules.yml`: how the developers split the repository. See modules/README.md. */

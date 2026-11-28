@@ -65,12 +65,12 @@ export function packageOf(id: string, pkgRoots: ReadonlySet<string>): string | u
 
 /**
  * Display name of a package: its folder name, prefixed with the parent folder when the name alone says nothing
- * (`platform/android/java/lib` -> `java-lib`, `libs/ui` -> `ui`).
+ * (`platform/android/java/lib` -> `java-lib`, `libs/ui` -> `ui`). `generic` is the tuned GENERIC_NAMES (`Tuned`).
  */
-export function packageLabel(dir: string): string {
+export function packageLabel(dir: string, generic: ReadonlySet<string> = GENERIC_NAMES): string {
     const segs = dir.split('/');
     const base = segs[segs.length - 1];
-    return GENERIC_NAMES.has(nameKey(base)) && segs.length > 1 ? `${segs[segs.length - 2]}-${base}` : base;
+    return generic.has(nameKey(base)) && segs.length > 1 ? `${segs[segs.length - 2]}-${base}` : base;
 }
 
 /** Deterministic PRNG (mulberry32) for Louvain. */
@@ -102,7 +102,7 @@ export function topCounts(counts: Map<string, number>, n: number): string {
 export interface Draft {
     id: string;
     name: string;
-    source: 'declared' | 'inferred';
+    source: 'declared' | 'inferred' | 'loader';
     evidence: string[];
     /** Infrastructure rather than a feature (generic or layer name); affects attachment weights only. */
     generic: boolean;
@@ -112,6 +112,19 @@ export interface State {
     drafts: Map<string, Draft>;
     /** file id -> group id */
     assign: Map<string, string>;
+    /** Name lists and attachment thresholds of this run (`resolveTuning` in loader.ts). */
+    tuned: Tuned;
+}
+
+/**
+ * Group tuning of one `buildGroups` run, resolved: GENERIC_NAMES and STRUCTURAL_NAMES with the configured names added
+ * and removed (as `nameKey`s), and the attachment thresholds of attach.ts. Passed along in `State`, never module state.
+ */
+export interface Tuned {
+    generic: ReadonlySet<string>;
+    structural: ReadonlySet<string>;
+    minShare: number;
+    minAffinity: number;
 }
 
 /** Returns `base` or `base-2`, `base-3`, ... whichever is not taken yet. */

@@ -148,11 +148,13 @@ def scan(
     cache: Optional[Path] = None,
     log: Callable[[str], None] = print,
     ignore: Optional[IgnoreSpec] = None,
+    postprocess: Optional[Callable[[List[Finding]], List[Finding]]] = None,
 ) -> Tuple[ScanResult, dict]:
     """Scan ``root`` and return the result and a run log (timings; not part of the result).
 
     With ``ignore`` the source files it matches are never given to a backend, and findings or metrics a backend
     still reports for them (a repository configuration can scan whole directories) are dropped.
+    ``postprocess`` (the .tnil rule overrides) may drop or re-level each run's findings before they are aggregated.
     """
     root = Path(root).resolve()
     if not root.is_dir():
@@ -169,7 +171,8 @@ def scan(
         files = [f for f in files if not f.is_test]
     known = {f.path: f for f in files}
     jobs = jobs or os.cpu_count() or 1
-    planned = [(b, r) for b in backends for r in rulesets if r in b.rulesets]
+    planned = [(b, r) for b in backends for r in (b.run_rulesets if b.run_rulesets is not None else rulesets)
+               if r in b.rulesets]
     # Tools parallelise internally, so share the cores between concurrent runs.
     per_run_jobs = max(1, jobs // max(1, min(len(planned), 2)))
     ctx = ScanContext(
@@ -194,6 +197,10 @@ def scan(
             info.finding_count -= len(output.findings) - len(kept)
             output.findings = kept
             output.file_metrics = [m for m in output.file_metrics if ignore.match(m.path) is None]
+        if postprocess is not None:
+            kept = postprocess(output.findings)
+            info.finding_count -= len(output.findings) - len(kept)
+            output.findings = kept
         result.findings.extend(output.findings)
         for metric in output.file_metrics:
             metrics.setdefault(metric.path, metric)
