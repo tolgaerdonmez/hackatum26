@@ -1,0 +1,22 @@
+{
+  "name": "tnil",
+  "version": "0.1.0",
+  "description": "One command over depgraph, the lint aggregator and arch-agent: prints what to fix first and serves the graph view",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "tnil": "bin/tnil.mjs"
+  },
+  "scripts": {
+    "tnil": "tsx src/cli.ts",
+    "typecheck": "tsc -p .",
+    "test": "tsx --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "tsx": "4.23.15"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2"
+  }
+}

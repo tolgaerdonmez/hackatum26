@@ -2,7 +2,8 @@
 
 Detects the languages of the checkout, picks the linters for them and the repository's configuration files, then runs
 the lint aggregator, depgraph and (when the repository has a rule registry) arch-agent's deterministic rule checks.
-It uses no LLM. Everything that was not analysed is listed in ``coverage.md``. See README.md.
+By default it uses no LLM; --review adds arch-agent's reviewers and --reference the arch-reference-agent swarm.
+Everything that was not analysed is listed in ``coverage.md``. See README.md.
 """
 
 import argparse
@@ -22,8 +23,8 @@ ROOT = APP.parents[1]
 LINT = ROOT / "apps" / "lint-aggregator"
 DEPGRAPH = ROOT / "apps" / "depgraph"
 AGENT = ROOT / "apps" / "arch-agent"
-REPLAY = ROOT / "apps" / "pipeline-replay"
 REFERENCE = ROOT / "apps" / "arch-reference-agent"
+REPLAY = ROOT / "apps" / "pipeline-replay"
 sys.path.insert(0, str(LINT / "src"))
 
 from lintagg import ignore as ignore_file  # noqa: E402
@@ -81,40 +82,6 @@ class Trace:
         env.update(PIPELINE_TRACE_FILE=str(self.path), PIPELINE_RUN_ID=self.run_id, PIPELINE_TRACE_ID=self.trace_id,
                    PIPELINE_PARENT_SPAN_ID=span.id, PHOENIX_PROJECT_NAME=self.project)
         return env
-
-
-def new_grant(subject: str) -> str:
-    """A cylinder grant with the CHECK24 key (profile hackatum26-llm) for arch-agent's reviewers. Only the grant id is
-    read from cy's answer; the key reaches the reviewers' process only, through cy run."""
-    if not shutil.which("cy"):
-        raise PipelineError("--review needs cylinder (cy) with the hackatum26-llm profile; see apps/arch-agent/README.md")
-    r = subprocess.run(["cy", "grant", subject, "--profile", "hackatum26-llm", "--max-ttl", "4h", "--json"],
-                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
-    if r.returncode:
-        raise PipelineError("cy grant failed: %s" % (r.stderr or r.stdout).strip()[:300])
-    grant = json.loads(r.stdout)
-    if grant.get("state") not in (None, "active"):
-        raise PipelineError("grant %s is %s: approve it (cy approve), run cy grant resume %s and pass --grant %s"
-                            % (grant.get("grant"), grant.get("state"), grant.get("grant"), grant.get("grant")))
-    return grant["grant"]
-
-
-def run_reference(args, out: Path, trace: Trace, phoenix: Optional[str]) -> Optional[str]:
-    """Stage 5 (--reference): the reference architecture swarm (arch-reference-agent: map subagents, Jev filter, reduce,
-    compare with arch-agent's findings) on the graph and the arch-agent run, under its own cylinder grant. Returns the
-    coverage gap when it did not finish."""
-    if not (REFERENCE / "node_modules").is_dir():
-        return "arch-reference-agent is not installed (npm ci in apps/arch-reference-agent): the reference stage did not run."
-    command = ["npm", "run", "arch-reference", "--", "run", "--graph", str(out / "graph"), "--arch-run", str(out / "agent"),
-               "--out", str(out / "reference"), "--budget-usd", str(args.reference_budget_usd)] + (["--phoenix", phoenix] if phoenix else [])
-    grant = args.grant or new_grant("pipeline-reference")
-    command = ["cy", "run", "--grant", grant] + ([] if args.grant else ["--end-on-exit"]) + ["--"] + command
-    log("[4/4] designing the reference architecture (LLM)")
-    reference_log = out / "logs" / "arch-reference.log"
-    with trace.stage("arch-reference", "arch-reference", {"budget_usd": args.reference_budget_usd}) as span:
-        code = run(command, REFERENCE, reference_log, trace.child_env(span))
-        span.result = {"exit_code": code}
-    return None if code == 0 else "The reference stage (arch-reference-agent) did not finish: see %s." % reference_log
 
 
 def finish_trace(trace: Trace, out: Path, phoenix: Optional[str]) -> None:
@@ -255,21 +222,31 @@ def render_coverage(slug: str, commit: str, rows: List[dict], missing: List[str]
     return "\n".join(out) + "\n"
 
 
-def run(command: List[str], cwd: Path, logfile: Path, env: Optional[dict] = None) -> int:
-    with open(str(logfile), "w", encoding="utf-8") as handle:
-        return subprocess.run(command, cwd=str(cwd), stdout=handle, stderr=subprocess.STDOUT, env=env).returncode
+def run(command: List[str], cwd: Path, logfile: Path, env: Optional[dict] = None, echo: Optional[str] = None) -> int:
+    """Runs ``command`` with its output in ``logfile`` (appended); with ``echo``, every line also goes to stderr as
+    ``[echo] line``."""
+    with open(str(logfile), "a", encoding="utf-8") as handle:
+        if echo is None:
+            return subprocess.run(command, cwd=str(cwd), stdout=handle, stderr=subprocess.STDOUT, env=env).returncode
+        child = subprocess.Popen(command, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
+                                 universal_newlines=True, encoding="utf-8", errors="replace")
+        for line in child.stdout:
+            handle.write(line)
+            log("[%s] %s" % (echo, line.rstrip("\n")))
+        return child.wait()
 
 
 def tail(path: Path, lines: int = 15) -> str:
     return "\n".join(path.read_text(encoding="utf-8", errors="replace").splitlines()[-lines:])
 
 
-def preflight(root: Path) -> None:
-    try:
-        import ssl  # noqa: F401  (lintagg downloads its pinned tools over https)
-    except ImportError:
-        raise PipelineError("%s was built without SSL, so the linters cannot be downloaded; run this with another "
-                            "Python, for example /usr/bin/python3" % sys.executable)
+def preflight(root: Path, lint: bool = True) -> None:
+    if lint:
+        try:
+            import ssl  # noqa: F401  (lintagg downloads its pinned tools over https)
+        except ImportError:
+            raise PipelineError("%s was built without SSL, so the linters cannot be downloaded; run this with another "
+                                "Python, for example /usr/bin/python3" % sys.executable)
     if not shutil.which("npm"):
         raise PipelineError("npm is not on PATH; depgraph needs Node.js")
     if not (DEPGRAPH / "node_modules").is_dir():
@@ -299,11 +276,21 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def agent_status(code: int, findings: Path, review: bool) -> Optional[str]:
+    """ok, partial (a review that stopped early or left a unit unreviewed still wrote its findings) or None (failed)."""
+    if code == 0 and findings.is_file():
+        return "ok"
+    if code == 1 and review and findings.is_file():
+        return "partial"
+    return None
+
+
 def analyse(args) -> int:
     root = Path(args.repo).resolve()
     if not root.is_dir():
         raise PipelineError("not a directory: %s" % root)
-    preflight(root)
+    lint_mode = "file" if args.lint_findings else ("off" if args.no_lint else "scan")
+    preflight(root, lint_mode == "scan")
     target = describe_target(root, args.name)
     slug = slug_of(root, args.name)
     out = Path(args.out or APP / "out" / slug).resolve()
@@ -311,9 +298,10 @@ def analyse(args) -> int:
     trace = Trace(out / "trace.jsonl" if args.trace else None, args.project)
     phoenix = None if args.no_phoenix else args.phoenix
     with trace.tracer.span("pipeline", "pipeline.run", target=slug, target_kind="repo", root=True,
-                           args={"repo": str(root), "commit": target.commit, "review": bool(args.review), "modules": args.modules,
+                           args={"repo": str(root), "commit": target.commit, "lint": lint_mode, "review": bool(args.review),
+                                 "reference": bool(args.reference), "scope": args.scope,
                                  "budget_usd": args.budget_usd if args.review else None}) as span:
-        code = run_stages(args, root, target, slug, out, trace, phoenix)
+        code = run_stages(args, root, target, slug, out, lint_mode, trace, phoenix)
         span.result = {"exit_code": code}
     trace.tracer.close()
     if args.trace:
@@ -321,9 +309,20 @@ def analyse(args) -> int:
     return code
 
 
-def run_stages(args, root: Path, target, slug: str, out: Path, trace: Trace, phoenix: Optional[str]) -> int:
+def run_stages(args, root: Path, target, slug: str, out: Path, lint_mode: str, trace: Trace, phoenix: Optional[str]) -> int:
     config = configuration(slug)
+    echo = (lambda label: label) if args.verbose else (lambda label: None)
+    stages = []  # type: List[dict]
     log("repository %s @ %s" % (slug, target.commit[:10]))
+    if args.review and not config["registry"]:
+        raise PipelineError("--review needs a rule registry at %s (derive one once with `npm run arch-agent -- rules`)"
+                            % (ROOT / "analysis" / "rules" / ("%s.yml" % slug)))
+    if args.review and not (AGENT / "node_modules").is_dir():
+        raise PipelineError("--review needs arch-agent: run `npm ci` in %s" % AGENT)
+    if args.reference and not (REFERENCE / "node_modules").is_dir():
+        raise PipelineError("--reference needs arch-reference-agent: run `npm ci` in %s" % REFERENCE)
+    steps = 2 + bool(config["registry"]) + bool(args.reference)
+    step = iter(range(1, steps + 1))
 
     # 1. Profile: the ignore file, the languages that remain and the linters for them.
     ignore = config["ignore"]
@@ -340,95 +339,144 @@ def run_stages(args, root: Path, target, slug: str, out: Path, trace: Trace, pho
     if not languages:
         raise PipelineError("no source files of a known language")
     backends = select_backends(list(languages))
-    absent = missing_programs(backends)
     log("languages: %s" % ", ".join("%s %d" % kv for kv in sorted(languages.items(), key=lambda kv: (-kv[1], kv[0]))))
-    log("linters: %s" % ", ".join(backends))
-    for backend, program in absent.items():
-        log("WARNING: %s cannot run, `%s` is not on PATH" % (backend, program))
-    if absent and args.strict:
-        raise PipelineError("--strict: install %s" % ", ".join(sorted(set(absent.values()))))
+    if lint_mode == "scan":
+        absent = missing_programs(backends)
+        log("linters: %s" % ", ".join(backends))
+        for backend, program in absent.items():
+            log("WARNING: %s cannot run, `%s` is not on PATH" % (backend, program))
+        if absent and args.strict:
+            raise PipelineError("--strict: install %s" % ", ".join(sorted(set(absent.values()))))
     trace.tracer.point("profile", "profile.languages", target=slug, target_kind="repo",
-                       result={"languages": dict(sorted(languages.items())), "backends": backends, "ignore": "generated" if generated else str(ignore),
-                               "ignored_files": len(ignored), "missing_programs": absent or None})
+                       result={"languages": dict(sorted(languages.items())), "backends": backends, "lint": lint_mode,
+                               "ignore": "generated" if generated else str(ignore), "ignored_files": len(ignored)})
     (out / "profile" / "profile.json").write_text(json.dumps({
         "repo": slug, "commit": target.commit, "languages": dict(sorted(languages.items())), "backends": backends,
         "ignored_files": len(ignored),
     }, indent=2) + "\n", encoding="utf-8")
 
-    # 2. Linters.
-    log("[1/3] linting")
-    lint_log = out / "logs" / "lint.log"
-    with trace.stage("lint-aggregator", "lint-aggregator", {"backends": backends, "rulesets": "baseline,repo"}) as span:
-        env = trace.child_env(span, dict(os.environ, PYTHONPATH=str(LINT / "src")))
-        code = run([sys.executable, "-m", "lintagg", "scan", str(root), "--name", slug, "--backends", ",".join(backends),
-                    "--rulesets", "baseline,repo", "--ignore", str(ignore), "--out", str(out / "lint")], LINT, lint_log, env)
-        span.result = {"exit_code": code}
-    findings_file = out / "lint" / "findings.json"
-    if not findings_file.is_file() or code not in (0, 1):
-        raise PipelineError("the lint aggregator failed (%s):\n%s" % (lint_log, tail(lint_log)))
-    findings = json.loads(findings_file.read_text(encoding="utf-8"))
-    failed = [r for r in findings["runs"] if r["status"] == "failed"]
-    if failed and not args.allow_partial:
-        raise PipelineError("linters failed, so the result would be incomplete (--allow-partial continues anyway):\n%s"
-                            % "\n".join("  %s (%s): %s" % (r["backend"], r["ruleset"], " ".join(r["reason"].split())[:200])
-                                        for r in failed))
+    # 2. Linters: run them, read an existing findings.json (--lint-findings) or leave them out (--no-lint).
+    findings_file = None  # type: Optional[Path]
+    if lint_mode == "scan":
+        log("[%d/%d] linting" % (next(step), steps))
+        lint_log = out / "logs" / "lint.log"
+        with trace.stage("lint-aggregator", "lint-aggregator", {"backends": backends, "rulesets": "baseline,repo"}) as span:
+            env = trace.child_env(span, dict(os.environ, PYTHONPATH=str(LINT / "src")))
+            code = run([sys.executable, "-m", "lintagg", "scan", str(root), "--name", slug, "--backends", ",".join(backends),
+                        "--rulesets", "baseline,repo", "--ignore", str(ignore), "--out", str(out / "lint")], LINT, lint_log, env,
+                       echo("lint"))
+            span.result = {"exit_code": code}
+        findings_file = out / "lint" / "findings.json"
+        if not findings_file.is_file() or code not in (0, 1):
+            raise PipelineError("the lint aggregator failed (%s):\n%s" % (lint_log, tail(lint_log)))
+    elif lint_mode == "file":
+        findings_file = Path(args.lint_findings).resolve()
+        if not findings_file.is_file():
+            raise PipelineError("lint findings file not found: %s" % findings_file)
+        log("[%d/%d] lint findings from %s" % (next(step), steps, findings_file))
+    else:
+        log("[%d/%d] linting left out (--no-lint)" % (next(step), steps))
+    if findings_file:
+        try:
+            findings = json.loads(findings_file.read_text(encoding="utf-8"))
+            findings["runs"], findings["source_files"], findings["findings"]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise PipelineError("lint findings %s: %s" % (findings_file, exc))
+        failed = [r for r in findings["runs"] if r["status"] == "failed"]
+        if failed and not args.allow_partial:
+            raise PipelineError("linters failed, so the result would be incomplete (--allow-partial continues anyway):\n%s"
+                                % "\n".join("  %s (%s): %s" % (r["backend"], r["ruleset"], " ".join(r["reason"].split())[:200])
+                                            for r in failed))
+        stages.append({"name": "lint", "status": "partial" if failed else "ok", "detail": lint_mode,
+                       "file": str(findings_file)})
+    else:
+        # The files the profile found, so that coverage.md lists every language as not linted.
+        findings = {"source_files": dict(languages), "runs": [], "findings": []}
 
     # 3. Dependency graph and viewer.
-    log("[2/3] building the dependency graph")
-    command = ["npm", "run", "depgraph", "--", str(root), "--name", slug, "--findings", str(findings_file),
-               "--ignore", str(ignore), "--out", str(out / "graph")]
+    log("[%d/%d] building the dependency graph" % (next(step), steps))
+    command = ["npm", "run", "depgraph", "--", str(root), "--name", slug, "--ignore", str(ignore), "--out", str(out / "graph"),
+               "--history-months", str(args.history_months)]
+    if findings_file:
+        command += ["--findings", str(findings_file)]
+    if args.no_viewer:
+        command += ["--no-viewer"]
     for key in ("modules", "rules", "features"):
         if config[key]:
             # Relative to depgraph, as in a manual run, so that graph.json holds no path of this machine.
             command += ["--" + key, config[key].relative_to(DEPGRAPH).as_posix()]
     graph_log = out / "logs" / "depgraph.log"
-    with trace.stage("depgraph", "depgraph", {"findings": True}) as span:
-        failed = run(command, DEPGRAPH, graph_log, trace.child_env(span))
-        span.result = {"exit_code": failed}
-    if failed:
+    with trace.stage("depgraph", "depgraph", {"findings": bool(findings_file)}) as span:
+        failed_graph = run(command, DEPGRAPH, graph_log, trace.child_env(span), echo("depgraph"))
+        span.result = {"exit_code": failed_graph}
+    if failed_graph:
         raise PipelineError("depgraph failed (%s):\n%s" % (graph_log, tail(graph_log)))
+    stages.append({"name": "depgraph", "status": "ok", "detail": ""})
 
-    # 4. Deterministic rule checks, then the viewer again with their findings.
+    # 4. Rule checks (and with --review arch-agent's reviewers), then the viewer again with their findings.
     agent_gap = None
+    agent_findings = None  # type: Optional[Path]
     if not config["registry"]:
         agent_gap = ("No rule registry: arch-agent rule checks and dossiers did not run (derive one once with "
                      "`npm run arch-agent -- rules`, which calls an LLM).")
     elif not (AGENT / "node_modules").is_dir():
         agent_gap = "arch-agent is not installed (`npm ci` in apps/arch-agent): rule checks did not run."
     else:
-        log("[3/3] checking the architecture rules" + (" and reviewing them (LLM)" if args.review else ""))
+        log("[%d/%d] %s" % (next(step), steps, "reviewing with arch-agent (%s, budget $%s)" % (args.model, args.budget_usd)
+                            if args.review else "checking the architecture rules"))
         agent_log = out / "logs" / "arch-agent.log"
-        agent = ["npm", "run", "arch-agent", "--", "analyze", "--graph", str(out / "graph"), "--lint", str(findings_file),
-                 "--ignore", str(ignore), "--registry", str(config["registry"]), "--run-id", "pipeline", "--out", str(out / "agent")]
+        command_agent = ["npm", "run", "arch-agent", "--", "analyze", "--graph", str(out / "graph"), "--ignore", str(ignore),
+                         "--registry", str(config["registry"]), "--run-id", "pipeline", "--out", str(out / "agent")]
+        if findings_file:
+            command_agent += ["--lint", str(findings_file)]
         if args.review:
-            # The reviewers (LLM) run under a cylinder grant, which hands the CHECK24 key to that process only.
-            agent += ["--budget-usd", str(args.budget_usd)] + (["--modules", args.modules] if args.modules else [])                 + (["--concurrency", str(args.concurrency)] if args.concurrency else []) + (["--model", args.model] if args.model else [])                 + (["--phoenix", phoenix] if phoenix else [])
-            grant = args.grant or new_grant("pipeline-%s" % slug)
-            agent = ["cy", "run", "--grant", grant] + ([] if args.grant else ["--end-on-exit"]) + ["--"] + agent
+            command_agent += ["--scope", args.scope, "--model", args.model, "--budget-usd", str(args.budget_usd)]
+            if args.trace and phoenix:
+                command_agent += ["--phoenix", phoenix]
         else:
-            agent.append("--no-review")
-        shown = {"review": bool(args.review), "modules": args.modules, "budget_usd": args.budget_usd if args.review else None}
-        with trace.stage("arch-agent", "arch-agent", shown) as span:
-            code = run(agent, AGENT, agent_log, trace.child_env(span))
+            command_agent += ["--no-review"]
+        agent_findings = out / "agent" / "findings.json"
+        with trace.stage("arch-agent", "arch-agent", {"review": bool(args.review), "scope": args.scope,
+                                                     "budget_usd": args.budget_usd if args.review else None}) as span:
+            code = run(command_agent, AGENT, agent_log, trace.child_env(span), echo("arch-agent"))
             span.result = {"exit_code": code}
-        # A review that stopped early or left a unit unreviewed still wrote its findings: the gap is reported.
-        if code and not (args.review and (out / "agent" / "findings.json").is_file()):
+        status = agent_status(code, agent_findings, args.review)
+        if not status:
             raise PipelineError("arch-agent failed (%s):\n%s" % (agent_log, tail(agent_log)))
-        if code:
-            agent_gap = "The arch-agent review is incomplete (budget reached or a unit not reviewed): see %s." % agent_log
-        with trace.stage("depgraph-join", "depgraph", {"agent_findings": True}) as span:
-            failed = run(command + ["--agent-findings", str(out / "agent" / "findings.json")], DEPGRAPH, graph_log, trace.child_env(span))
-            span.result = {"exit_code": failed}
-        if failed:
-            raise PipelineError("depgraph failed (%s):\n%s" % (graph_log, tail(graph_log)))
-        if args.reference:
-            reference_gap = run_reference(args, out, trace, phoenix)
-            if reference_gap:
-                agent_gap = " ".join(x for x in (agent_gap, reference_gap) if x)
-    if args.reference and not config["registry"]:
-        agent_gap += " The reference stage needs the arch-agent run, so it did not run either."
+        count = len(json.loads(agent_findings.read_text(encoding="utf-8")))
+        stages.append({"name": "agent", "status": status, "detail": "%d findings, part %s, model %s" % (count, args.scope, args.model)
+                       if args.review else "%d rule-check findings, no review" % count})
 
-    # 5. Coverage and manifest.
+    # 5. The arch-reference-agent swarm: a reference architecture and one ranked list with arch-agent's findings.
+    if args.reference:
+        log("[%d/%d] designing the reference architecture with arch-reference-agent (%s, budget $%s)"
+            % (next(step), steps, args.model, args.budget_usd))
+        reference_log = out / "logs" / "arch-reference-agent.log"
+        command_reference = ["npm", "run", "arch-reference", "--", "run", "--graph", str(out / "graph"), "--arch-run", str(out / "agent"),
+                             "--registry", str(config["registry"]), "--scope", args.scope, "--model", args.model,
+                             "--budget-usd", str(args.budget_usd), "--out", str(out / "reference")]
+        if args.trace and phoenix:
+            command_reference += ["--phoenix", phoenix]
+        with trace.stage("arch-reference", "arch-reference", {"scope": args.scope, "budget_usd": args.budget_usd}) as span:
+            code = run(command_reference, REFERENCE, reference_log, trace.child_env(span), echo("arch-reference"))
+            span.result = {"exit_code": code}
+        if code or not (out / "reference" / "ranked.json").is_file():
+            raise PipelineError("arch-reference-agent failed (%s):\n%s" % (reference_log, tail(reference_log)))
+        agent_findings = out / "reference" / "ranked.json"
+        ranked = json.loads(agent_findings.read_text(encoding="utf-8"))
+        by = Counter(f.get("source", "arch-agent") for f in ranked)
+        stages.append({"name": "reference", "status": "ok", "detail": "%d ranked (%d both, %d arch-agent, %d reference), model %s"
+                       % (len(ranked), by["both"], by["arch-agent"], by["reference"], args.model)})
+
+    if agent_findings:
+        with trace.stage("depgraph-join", "depgraph", {"agent_findings": str(agent_findings.relative_to(out))}) as span:
+            failed_graph = run(command + ["--agent-findings", str(agent_findings)], DEPGRAPH, graph_log, trace.child_env(span),
+                               echo("depgraph"))
+            span.result = {"exit_code": failed_graph}
+        if failed_graph:
+            raise PipelineError("depgraph failed (%s):\n%s" % (graph_log, tail(graph_log)))
+
+    # 6. Coverage and manifest.
     graph = json.loads((out / "graph" / "graph.json").read_text(encoding="utf-8"))
     tracked = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], stdout=subprocess.PIPE, check=True).stdout
     spec = ignore_file.load(ignore)
@@ -445,6 +493,8 @@ def run_stages(args, root: Path, target, slug: str, out: Path, trace: Trace, pho
     rows = coverage_rows(findings, graph, {b.name: b.languages for b in get_backends(list(REGISTRY))})
     missing = gaps(rows, findings["runs"], used, count_sources(kept, UNREAD_EXTENSIONS),
                    count_sources(kept, UNLINTED_EXTENSIONS), shallow, agent_gap)
+    if lint_mode == "off":
+        missing.insert(0, "Linters were left out (--no-lint).")
     (out / "coverage.md").write_text(render_coverage(slug, target.commit, rows, missing, used, left_out), encoding="utf-8")
     hashes = {k: sha256(v) for k, v in config.items() if v}
     if generated:
@@ -452,11 +502,15 @@ def run_stages(args, root: Path, target, slug: str, out: Path, trace: Trace, pho
     (out / "manifest.json").write_text(json.dumps({
         "repo": slug, "commit": target.commit, "shallow": shallow, "configuration": used, "configuration_sha256": hashes,
         "runs": [{k: r.get(k) for k in ("backend", "ruleset", "status", "tool", "tool_version", "finding_count")} for r in findings["runs"]],
+        "stages": stages, "gaps": missing,
+        "outputs": {"graph": str(out / "graph"), "agent_findings": str(agent_findings) if agent_findings else None,
+                    "coverage": str(out / "coverage.md")},
     }, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
     log("")
     log("done. %d lint findings, %d files, %d dependencies" % (len(findings["findings"]), len(graph["files"]), len(graph["edges"])))
-    log("viewer:   %s" % (out / "graph" / "index.html"))
+    if not args.no_viewer:
+        log("viewer:   %s" % (out / "graph" / "index.html"))
     log("coverage: %s (%d gaps)" % (out / "coverage.md", len(missing)))
     trace.tracer.point("coverage", "coverage.write", target="coverage.md", target_kind="output", result={"gaps": len(missing)})
     for line in missing:
@@ -466,29 +520,40 @@ def run_stages(args, root: Path, target, slug: str, out: Path, trace: Trace, pho
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="analyze", description="Analyse a repository checkout: detect its languages, run "
-                                     "the matching linters, build the dependency graph and check its rules. Uses no LLM.")
+                                     "the matching linters, build the dependency graph and check its rules. Uses no LLM "
+                                     "unless --review or --reference is given.")
     parser.add_argument("repo", help="path of a git checkout")
     parser.add_argument("--out", help="output directory (default apps/pipeline/out/<name>)")
     parser.add_argument("--name", help="repository name that picks the configuration (default: from the origin remote)")
     parser.add_argument("--strict", action="store_true", help="stop when a linter of a detected language cannot run")
     parser.add_argument("--allow-partial", action="store_true", help="continue when a linter fails")
-    parser.add_argument("--review", action="store_true",
-                        help="also run arch-agent's reviewers (LLM, CHECK24 key through a cylinder grant, profile hackatum26-llm)")
-    parser.add_argument("--modules", help="--review: review only these modules (a,b; default every module of the server part)")
-    parser.add_argument("--budget-usd", type=float, default=1.0, help="--review: LLM budget in dollars (default 1)")
-    parser.add_argument("--concurrency", type=int, help="--review: reviewers at a time")
-    parser.add_argument("--model", help="--review: model (default arch-agent's)")
-    parser.add_argument("--grant", help="--review: an existing cylinder grant (default: a new one, ended when the review ends)")
+    lint = parser.add_mutually_exclusive_group()
+    lint.add_argument("--no-lint", action="store_true", help="leave the linters out")
+    lint.add_argument("--lint-findings", metavar="FILE", help="findings.json of an earlier lint aggregator run instead of linting")
+    parser.add_argument("--history-months", type=int, default=12, metavar="N",
+                        help="git history window for churn, hotspots and coupling (default 12; 0 = off)")
+    parser.add_argument("--no-viewer", action="store_true", help="write depgraph's JSON files only, no viewer")
+    parser.add_argument("--review", action="store_true", help="run arch-agent's LLM reviewers (needs a rule registry)")
     parser.add_argument("--reference", action="store_true",
-                        help="after arch-agent, run the reference architecture swarm (arch-reference-agent, LLM and Jev) under a cylinder grant")
-    parser.add_argument("--reference-budget-usd", type=float, default=0.5, help="--reference: LLM budget in dollars (default 0.5)")
+                        help="run the arch-reference-agent swarm after the review; its ranked list feeds Fix first (needs --review)")
+    parser.add_argument("--model", default="hackatum/gpt-6-luna", help="model of the LLM stages (default hackatum/gpt-6-luna)")
+    parser.add_argument("--budget-usd", type=float, default=2.0, metavar="N", help="budget of each LLM stage (default 2)")
+    parser.add_argument("--scope", default="server", help="part of the declared modules the LLM stages review (default server)")
     parser.add_argument("--trace", action="store_true",
                         help="write the pipeline trace (trace.jsonl), export it to Phoenix and pack the replay page (apps/pipeline-replay)")
     parser.add_argument("--phoenix", default="http://localhost:6006", help="--trace: Phoenix collector (default http://localhost:6006)")
     parser.add_argument("--no-phoenix", action="store_true", help="--trace: no Phoenix export")
     parser.add_argument("--project", default="hackatum26-pipeline", help="--trace: Phoenix project (default hackatum26-pipeline)")
+    parser.add_argument("--verbose", action="store_true", help="also print every stage's output to stderr, as [stage] line")
+    args = parser.parse_args(argv)
+    if args.reference and not args.review:
+        parser.error("--reference needs --review")
+    if args.history_months < 0:
+        parser.error("--history-months must be 0 or more")
+    if args.budget_usd <= 0:
+        parser.error("--budget-usd must be above 0")
     try:
-        return analyse(parser.parse_args(argv))
+        return analyse(args)
     except (PipelineError, ignore_file.IgnoreError) as exc:
         log("error: %s" % exc)
         return 1

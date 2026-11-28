@@ -5,20 +5,20 @@ It is a demo and debugging aid for the [CHECK24 challenge](../../docs/project/ch
 
 ## Usage
 
-The [one-command analysis](../pipeline/README.md) runs the pipeline; `--trace` records it and `--review` adds arch-agent's reviewers (LLM):
+The [one-command analysis](../pipeline/README.md) runs the pipeline; `--trace` records it, `--review` adds arch-agent's reviewers (LLM) and `--reference` the reference architecture swarm (LLM and Jev):
 
 ```sh
-(cd apps/depgraph && npm ci) && (cd apps/arch-agent && npm ci) && (cd apps/pipeline-replay && npm ci)
+(cd apps/depgraph && npm ci) && (cd apps/arch-agent && npm ci) && (cd apps/arch-reference-agent && npm ci) && (cd apps/pipeline-replay && npm ci)
 apps/arch-agent/scripts/phoenix.sh start                       # optional: http://localhost:6006
 ARTEMIS=/path/to/artemis   # the Artemis checkout listed in .references, see REFERENCE.md
-python3 apps/pipeline/analyze.py "$ARTEMIS" --trace                                   # no LLM
-python3 apps/pipeline/analyze.py "$ARTEMIS" --trace --review --budget-usd 2           # with the reviewers, whole server part
-python3 apps/pipeline/analyze.py "$ARTEMIS" --trace --review --modules quiz,lecture,plagiarism
-python3 apps/pipeline/analyze.py "$ARTEMIS" --trace --review --reference    # plus the reference architecture swarm
+python3 apps/pipeline/analyze.py "$ARTEMIS" --trace           # no LLM
+# With the LLM stages, the CHECK24 key comes from a cylinder grant and reaches this command only:
+cy grant pipeline-replay --profile hackatum26-llm             # prints the grant id
+cy run --grant <id> --end-on-exit -- python3 apps/pipeline/analyze.py "$ARTEMIS" --trace --review --reference --budget-usd 1
 open apps/pipeline/out/artemis/replay/index.html
 ```
 
-Under one run id and one trace it runs the profile, the lint aggregator, depgraph, arch-agent (rule checks and dossiers; with `--review` the reviewers, under a new cylinder grant of profile `hackatum26-llm` that hands the CHECK24 key to that process only) and depgraph again with the agent's findings (with `--reference` then [arch-reference-agent](../arch-reference-agent/README.md): map subagents, Jev filter, reduce, compare, under its own grant); then `npm run pipeline -- finish` here checks the log against the schema, sends its spans to Phoenix and packs the replay page.
+Under one run id and one trace it runs the profile, the lint aggregator, depgraph, arch-agent (rule checks and dossiers; with `--review` the reviewers), with `--reference` [arch-reference-agent](../arch-reference-agent/README.md) (map subagents, Jev filter, reduce, compare), and depgraph again with the agent findings; then `npm run pipeline -- finish` here checks the log against the schema, sends its spans to Phoenix and packs the replay page.
 The output directory gets `trace.jsonl` and `replay/index.html` (opens from disk) next to the analysis results.
 
 This app's own commands work on any event log:

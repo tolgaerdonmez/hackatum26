@@ -42,11 +42,12 @@ Options:
   --history-months <n> Git history window for churn, hotspots, ownership and change coupling (default 12; 0 = off)
   --seeds <n>          Louvain/Leiden runs per algorithm for the clustering cross-check (default ${DEFAULT_SEEDS})
   --no-clustering      Skip comparing the feature groups with Louvain/Leiden groupings (and the grouping drift)
+  --no-viewer          Write the JSON files only, no viewer (no index.html, JavaScript or CSS)
   --drift-baseline <f> drift.json of an earlier build (e.g. an older commit) to compare the grouping drift with
   -h, --help           Show this help
 `;
 
-interface Options { repo: string; name?: string; out?: string; features?: string; modules?: string; findings?: string; 'agent-findings'?: string; rules?: string; ignore?: string; 'history-months'?: string; seeds?: string; 'drift-baseline'?: string; noClustering?: boolean; noIgnore?: boolean }
+interface Options { repo: string; name?: string; out?: string; features?: string; modules?: string; findings?: string; 'agent-findings'?: string; rules?: string; ignore?: string; 'history-months'?: string; seeds?: string; 'drift-baseline'?: string; noClustering?: boolean; noIgnore?: boolean; noViewer?: boolean }
 
 function parseArgs(argv: string[]): Options {
     const opts: Partial<Options> = {};
@@ -56,6 +57,7 @@ function parseArgs(argv: string[]): Options {
         if (a === '-h' || a === '--help') { process.stdout.write(USAGE); process.exit(0); }
         if (a === '--no-clustering') { opts.noClustering = true; continue; }
         if (a === '--no-ignore') { opts.noIgnore = true; continue; }
+        if (a === '--no-viewer') { opts.noViewer = true; continue; }
         if (a.startsWith('--')) {
             const [name, inline] = a.slice(2).split(/=(.*)/s, 2);
             if (!valued.has(name)) fail(`unknown option --${name}`);
@@ -210,7 +212,7 @@ if (arch.drift) {
     writeFileSync(path.join(outDir, 'drift.json'), JSON.stringify(driftSnapshot(graph, arch.drift, date)));
     written('drift.json');
 }
-tr.span('viewer', 'viewer.emit', { target: path.join(outDir, 'index.html'), targetKind: 'output' }, () => emitViewer(graph, outDir, joined?.block, arch));
+if (!opts.noViewer) tr.span('viewer', 'viewer.emit', { target: path.join(outDir, 'index.html'), targetKind: 'output' }, () => emitViewer(graph, outDir, joined?.block, arch));
 
 if (ignoredSummary) {
     const s = ignoredSummary;
@@ -259,5 +261,5 @@ if (arch.drift) {
     console.log(`signals: ${signals.files.length} files with a signal (top hotspot ${top('hotspot')}, god class ${top('godClass')}, fat controller ${signals.population.entryFiles ? top('fatController') : 'n/a: no entry layer'}), ${signals.pairs.length} module pairs${signals.pairs[0] ? ` (top ${signals.pairs[0].a} and ${signals.pairs[0].b})` : ''}`);
 }
 if (graph.modules) console.log(`modules: ${graph.modules.modules.length} declared modules, ${graph.modules.assigned} of ${files.length} files assigned (${modulesPath})`);
-console.log(`viewer: ${path.join(outDir, 'index.html')}`);
+if (!opts.noViewer) console.log(`viewer: ${path.join(outDir, 'index.html')}`);
 tr.end(rootSpan, { files: files.length, edges: edges.length, groups: grouped.groups.length, fixFirst: arch.fixFirst.length, agentFindings: arch.agent?.counts.total ?? null });
