@@ -6,7 +6,7 @@ The format is in the arch-agent README ("Rule registry").
 
 | File | Repository | Styles | Rules | Reviewed |
 | --- | --- | --- | --- | --- |
-| [artemis.yml](artemis.yml) | [ls1intum/Artemis](https://github.com/ls1intum/Artemis) server at `d8fc4519` | Modular monolith, layered inside each module | 30: 10 dependency, 2 cycle, 18 manual | no |
+| [artemis.yml](artemis.yml) | [ls1intum/Artemis](https://github.com/ls1intum/Artemis) server at `d8fc4519` | Modular monolith, layered inside each module | 30: 11 dependency, 2 cycle, 17 manual | no |
 
 ## How artemis.yml was made (2026-11-28)
 
