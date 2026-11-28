@@ -37,9 +37,10 @@ LANGUAGE_BY_EXT = {
     ".dart": "dart",
 }
 
-# Directory names that never hold first-party source, tracked or not.
+# Directory names that never hold first-party source, tracked or not. `.tnil` is the tnil config directory
+# (its group-loader.js configures the analysis and is not part of it).
 EXCLUDED_DIRS = frozenset(
-    {".git", "node_modules", "bower_components", "vendor", "third_party", "third-party", "generated", "gen"}
+    {".git", "node_modules", "bower_components", "vendor", "third_party", "third-party", "generated", "gen", ".tnil"}
 )
 # Build output and tool caches. Skipped only when walking a tree that is not a git checkout: a tracked file in such a
 # directory is source (Artemis has a Java package named `build`), and tracked build output belongs in the

@@ -206,7 +206,7 @@
           </div>
         </li>`;
       }).join('');
-      return `<div class="mintro"><p>The ${fmt(A.fixFirst.length)} root causes to fix first, ranked across hotspots, breaks of the repository's own rules, cycles between modules, hidden change coupling, drift from the declared modules${A.agent ? ' and arch-agent findings (rules + LLM review)' : ''}. Kinds take turns, so one cycle is not buried under twenty hotspots; hover a priority to see how it is calculated.</p></div>
+      return `<div class="mintro"><p>The ${fmt(A.fixFirst.length)} root causes to fix first, ranked across hotspots, breaks of the repository's own rules, cycles between modules, hidden change coupling, drift from the declared modules${A.agent ? ' and arch-agent findings (rules + LLM review)' : ''}. Kinds take turns, so one cycle is not buried under twenty hotspots; hover a priority to see how it is calculated.${A.suppressed ? ` ${fmt(A.suppressed.count)} ${A.suppressed.count === 1 ? 'item is' : 'items are'} suppressed by the repository's configuration (see Configuration on the Repository tab).` : ''}</p></div>
         <div class="mbar"><span class="lbl">Kinds</span>${chips}</div>
         <ol class="mprobs">${rows || '<li class="empty">No item of the selected kinds.</li>'}</ol>
         ${items.length > st.limit.problems ? `<button type="button" class="btn showmore" data-mact="more" data-k="problems">Show more (${fmt(items.length - st.limit.problems)} left)</button>` : ''}`;
@@ -255,7 +255,23 @@
         h += '</div>';
         if (DR.history) h += historyHTML(DR.history);
       }
+      if (D.config) h += configHTML(D.config);
       return h;
+    }
+    // the .tnil/ configuration the build used (graph.config); only present when one was in play
+    function configHTML(c) {
+      const sha = (x) => (x ? String(x).slice(0, 8) : '');
+      const names = Object.keys(c.files).sort();
+      let h = `<h2>Configuration</h2><div class="mintro"><p>This build was shaped by ${c.dir ? `the configuration directory <span class="mono">${esc(c.dir)}</span>` : 'configuration flags'}; the numbers above follow it.</p></div><div class="mcards">`;
+      h += card(fmt(names.length), names.length === 1 ? 'configuration file' : 'configuration files', names.map((k) => { const f = c.files[k]; return `${esc(k)}: ${esc(f.path)} (${esc(f.origin)}${f.sha256 ? `, sha256 ${esc(sha(f.sha256))}` : ''})`; }).join('<br>') || 'none');
+      const L = c.loader || { status: 'none' };
+      if (L.status === 'ran') h += card(fmt(L.assigned || 0), 'files assigned by the group loader', `${fmt(L.excluded || 0)} kept out of every module${L.sha256 ? `; sha256 ${esc(sha(L.sha256))}` : ''}`);
+      else if (L.status === 'skipped-untrusted') h += card('skipped', 'group loader', `found in the configuration but not run: pass --trust-config to run it${L.sha256 ? `; sha256 ${esc(sha(L.sha256))}` : ''}`);
+      else h += card('–', 'no group loader', 'modules come from the features file and inference');
+      h += card(fmt(c.overrides.length), 'config.yml keys overridden', c.overrides.length ? c.overrides.map(esc).join(', ') : 'every knob at its built-in value');
+      const by = A.suppressed ? A.suppressed.byReason : [];
+      h += card(fmt(c.suppressed), 'Fix-first items suppressed', by.length ? by.map((r) => `${fmt(r.count)}: ${esc(r.reason)}`).join('<br>') : 'no suppression matched');
+      return h + '</div>';
     }
     function agreementHTML() {
       const C = D.clustering;

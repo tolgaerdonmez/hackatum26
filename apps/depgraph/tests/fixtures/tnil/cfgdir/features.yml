@@ -1,0 +1,3 @@
+groups:
+  other:
+    include: ["lib/**"]

@@ -12,6 +12,7 @@ import { historyMetrics, type Commit, type WindowMeta } from './history.js';
 import { fileGroups, graphMetrics, groupArch, productionCode } from './metrics.js';
 import { computeDrift, type DriftInputs } from '../drift/index.js';
 import { checkRules } from './rules.js';
+import type { ArchTuning } from './tuning.js';
 import type { ArchResult, RulesFile } from './types.js';
 
 export interface ArchInputs {
@@ -28,6 +29,8 @@ export interface ArchInputs {
     agentFindings?: RawAgentFinding[];
     /** Ignore predicate so findings on ignored paths are counted as ignored rather than unmatched. */
     isIgnored?: (path: string) => boolean;
+    /** `.tnil/config.yml` knobs (history thresholds, drift options, Fix first); absent = the built-ins (ARCH_DEFAULTS). */
+    tuning?: ArchTuning;
 }
 
 export function buildArch(graph: Graph, inp: ArchInputs): ArchResult {
@@ -40,7 +43,7 @@ export function buildArch(graph: Graph, inp: ArchInputs): ArchResult {
     const violationsOut = new Array<number>(n).fill(0), violationsIn = new Array<number>(n).fill(0);
     for (const r of rules) for (const p of r.pairs) for (const v of p.violations) { violationsOut[v.from]++; violationsIn[v.to]++; }
 
-    const hist = inp.history ? historyMetrics(graph, inp.history.commits, inp.history.meta, prod, fg, { months: inp.history.meta.months, starts: inp.history.starts }) : null;
+    const hist = inp.history ? historyMetrics(graph, inp.history.commits, inp.history.meta, prod, fg, { months: inp.history.meta.months, starts: inp.history.starts, ...(inp.tuning ? inp.tuning.history : {}) }) : null;
     const zeros = (): number[] => new Array<number>(n).fill(0);
     const revisions = hist ? hist.revisions : zeros();
 
@@ -60,7 +63,8 @@ export function buildArch(graph: Graph, inp: ArchInputs): ArchResult {
         const ma = groupArch(graph, prod, inp.declarations, mg, graph.modules.modules.length);
         modules = { names: graph.modules.modules, groups: ma.groups, mutual: ma.mutual.map((m) => ({ ...m, cut: m.cut.slice(0, 20) })), cutImports: ma.mutual.reduce((s, m) => s + m.cut.length, 0) };
     }
-    const drift = inp.drift ? computeDrift(graph, inp.drift) : null;
+    const drift = inp.drift ? computeDrift(graph, inp.tuning ? { ...inp.drift, options: { ...inp.tuning.drift, ...(inp.drift.options ?? {}) } } : inp.drift) : null;
+    const suppressedBy = new Map<string, number>();
     const joinedAgent = inp.agentFindings ? joinAgentFindings(graph, inp.agentFindings, fg, inp.isIgnored) : null;
 
     const fix = fixFirst(graph, {
@@ -70,7 +74,9 @@ export function buildArch(graph: Graph, inp: ArchInputs): ArchResult {
         drift: drift ? drift.groupings.find((g) => g.id === drift.primary)! : null,
         driftCa: drift ? (drift.primary === 'modules' && modules ? modules.groups.map((g) => g.ca) : gm.groups.map((g) => g.ca)) : null,
         agent: joinedAgent?.summary ?? null,
+        ...(inp.tuning ? { tuning: inp.tuning.fixFirst, onSuppressed: (reason: string) => suppressedBy.set(reason, (suppressedBy.get(reason) ?? 0) + 1) } : {}),
     });
+    const suppressedCount = [...suppressedBy.values()].reduce((s, c) => s + c, 0);
     const fixRank = new Array<number>(n).fill(-1);
     fix.forEach((it, i) => { if (it.kind === 'hotspot' && it.file !== undefined) fixRank[it.file] = i; });
 
@@ -99,6 +105,12 @@ export function buildArch(graph: Graph, inp: ArchInputs): ArchResult {
         modules,
         drift,
         agent: joinedAgent?.summary ?? null,
+        ...(suppressedCount > 0 ? {
+            suppressed: {
+                count: suppressedCount,
+                byReason: [...suppressedBy].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count || (a.reason < b.reason ? -1 : a.reason > b.reason ? 1 : 0)),
+            },
+        } : {}),
     };
 }
 

@@ -8,10 +8,12 @@
  * Percentiles are repo-relative: pct(x) = share of the population with a value <= x; pctPos is the same but 0 for 0,
  * so "never changed" or "no findings" contributes nothing. The formulas per kind are in the README table.
  */
+import picomatch from 'picomatch';
 import type { Graph } from '../types.js';
-import type { AgentSummary, CouplingPair, FixItem, MutualPair, RuleResult, Violation } from './types.js';
+import type { AgentSummary, CouplingPair, FixItem, FixKind, MutualPair, RuleResult, Violation } from './types.js';
 import type { GroupingDrift } from '../drift/index.js';
 import { shortNames } from './names.js';
+import type { ArchTuning } from './tuning.js';
 
 export function percentiles(values: number[], include: (i: number) => boolean, positiveOnly: boolean): number[] {
     const pop: number[] = [];
@@ -54,6 +56,18 @@ export interface FixInputs {
     /** Findings imported from arch-agent's findings.json (--agent-findings). */
     agent?: AgentSummary | null;
     limit?: number;
+    /** Per kind enabled / max / minScore, the overall limit (when `limit` is not given) and the suppressions. */
+    tuning?: ArchTuning['fixFirst'];
+    /** Called once per suppressed item with the reason of the first suppression that matched it. */
+    onSuppressed?: (reason: string) => void;
+}
+
+/** Repository-relative paths of an item's files: its target file and both ends of its code locations. */
+function itemPaths(graph: Graph, it: FixItem): string[] {
+    const fs = new Set<number>();
+    if (it.file !== undefined) fs.add(it.file);
+    for (const v of it.at) { fs.add(v.from); fs.add(v.to); }
+    return [...fs].filter((f) => f >= 0 && f < graph.files.length).map((f) => graph.files[f].id);
 }
 
 export function fixFirst(graph: Graph, x: FixInputs): FixItem[] {
@@ -67,7 +81,9 @@ export function fixFirst(graph: Graph, x: FixInputs): FixItem[] {
     const pCa = percentiles(x.groupCa, () => true, false);
     const gname = (g: number): string => (g >= 0 ? graph.groups[g].name : 'unassigned');
     const window = x.months ? `${x.months} months` : 'the window';
-    const items: FixItem[] = [];
+    let items: FixItem[] = [];
+    /** Rule id of boundary items, for suppressions naming a rule. */
+    const ruleOf = new Map<FixItem, string>();
     // first god class finding per file (lowest line), the fallback evidence line of a hotspot
     const godAt = new Map<number, { line: number; wmc: number | null }>();
     for (const gc of x.godClasses ?? []) { const o = godAt.get(gc.file); if (!o || gc.line < o.line) godAt.set(gc.file, { line: gc.line, wmc: gc.wmc }); }
@@ -108,13 +124,15 @@ export function fixFirst(graph: Graph, x: FixInputs): FixItem[] {
             const score = activity * badness;
             if (score <= 0) return;
             const fromG = x.fileGroup[p.violations[0].from], toG = x.fileGroup[p.violations[0].to];
-            items.push({
+            const item: FixItem = {
                 kind: 'boundary', score: r4(score), activity: r4(activity), badness: r4(badness), reach: r4(reach),
                 ...(fromG >= 0 && toG >= 0 && fromG !== toG ? { pair: [fromG, toG] as [number, number] } : { file: p.violations[0].from }),
                 title: `${p.from} → ${p.to}: ${p.imports} ${p.imports === 1 ? 'import breaks' : 'imports break'} ${r.id}`,
                 why: `${p.filePairs} file pairs reach into ${targets.length} internal ${targets.length === 1 ? 'file' : 'files'} of ${p.to}${p.enforced === false ? '; no enforcing check covers ' + p.to : ''}`,
                 at: p.violations.slice(0, 5),
-            });
+            };
+            ruleOf.set(item, r.id);
+            items.push(item);
         });
     }
 
@@ -222,6 +240,23 @@ export function fixFirst(graph: Graph, x: FixInputs): FixItem[] {
         });
     }
 
+    // tuning: disabled kinds, items below their kind's minimum score and suppressed items leave before the ranking
+    const t = x.tuning;
+    if (t) {
+        const sup = t.suppress.map((s) => ({ s, match: picomatch(s.paths, { dot: true }) }));
+        items = items.filter((it) => {
+            const k = t.kinds[it.kind];
+            if (k && (!k.enabled || it.score < k.minScore)) return false;
+            if (!sup.length) return true;
+            const rule = it.kind === 'boundary' ? ruleOf.get(it) : it.agent?.ruleId;
+            const paths = itemPaths(graph, it);
+            const hit = sup.find(({ s, match }) => (s.kind === undefined || s.kind === it.kind) && (s.rule === undefined || s.rule === rule) && paths.some((p) => match(p)));
+            if (!hit) return true;
+            x.onSuppressed?.(hit.s.reason);
+            return false;
+        });
+    }
+
     // Interleave the kinds so that one kind cannot crowd out the others: the best item of every kind first (in score
     // order), then the second best of every kind, and so on. Scores of different kinds are not on one scale.
     const byScore = (a: FixItem, b: FixItem): number => b.score - a.score || a.kind.localeCompare(b.kind) || a.title.localeCompare(b.title);
@@ -239,11 +274,13 @@ export function fixFirst(graph: Graph, x: FixInputs): FixItem[] {
     // the same inside drift (misplaced, split, fused) and agent (review, rule-check)
     interleaveSub('drift', (it) => it.drift!.type);
     interleaveSub('agent', (it) => it.agent!.origin);
+    if (t) for (const [kind, list] of byKind) { const max = t.kinds[kind as FixKind]?.max; if (max !== null && max !== undefined) byKind.set(kind, list.slice(0, Math.max(0, max))); }
+    const limit = x.limit ?? t?.limit ?? 100;
     const out: FixItem[] = [];
-    for (let r = 0; out.length < (x.limit ?? 100); r++) {
+    for (let r = 0; out.length < limit; r++) {
         const round = [...byKind.values()].filter((l) => l.length > r).map((l) => l[r]);
         if (!round.length) break;
         out.push(...round.sort(byScore));
     }
-    return out.slice(0, x.limit ?? 100);
+    return out.slice(0, limit);
 }

@@ -315,4 +315,6 @@ export interface ArchResult {
     drift: DriftResult | null;
     /** Findings imported from arch-agent's findings.json (--agent-findings); null when omitted. */
     agent: AgentSummary | null;
+    /** Fix first items removed by `.tnil/config.yml` suppressions, by reason (most first, then reason); only present when any. */
+    suppressed?: { count: number; byReason: { reason: string; count: number }[] };
 }

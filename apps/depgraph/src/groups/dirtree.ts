@@ -21,7 +21,7 @@
  *    then needs minSingle files on its own unless it spans several roots of its package.
  */
 import type { FileNode } from '../types.js';
-import { cmp, GENERIC_NAMES, nameKey, packageOf, slug, STRUCTURAL_NAMES, topCounts, uniqueId, type State } from './util.js';
+import { cmp, GENERIC_NAMES, nameKey, packageOf, slug, topCounts, uniqueId, type State } from './util.js';
 
 export const MIN_FANOUT = 4;
 export const MAX_DOMINANCE = 0.6;
@@ -86,7 +86,7 @@ function isAncestor(a: string, b: string): boolean {
     return a === '' || b.startsWith(`${a}/`);
 }
 
-export function detectRoots(files: FileNode[]): { roots: Root[]; layers: Map<string, string>; dirs: Map<string, Dir> } {
+export function detectRoots(files: FileNode[], generic: ReadonlySet<string> = GENERIC_NAMES): { roots: Root[]; layers: Map<string, string>; dirs: Map<string, Dir> } {
     const dirs = buildTree(files);
     const layers = layerNames(dirs);
     const sigMin = Math.max(3, Math.round(files.length * 0.0002));
@@ -103,7 +103,7 @@ export function detectRoots(files: FileNode[]): { roots: Root[]; layers: Map<str
     for (const c of cands) for (const k of new Set([...c.dir.children.keys()].map(nameKey))) (byKey.get(k) ?? byKey.set(k, []).get(k)!).push(c.dir.path);
     for (const c of cands) {
         for (const k of c.keys) {
-            if (layers.has(k) || GENERIC_NAMES.has(k)) continue;
+            if (layers.has(k) || generic.has(k)) continue;
             if ((byKey.get(k) ?? []).some((p) => p !== c.dir.path && !isAncestor(p, c.dir.path) && !isAncestor(c.dir.path, p))) c.score++;
         }
     }
@@ -131,7 +131,8 @@ interface Unit {
  * `pkgRoots` are the package roots (`packageRoots` in buckets.ts).
  */
 export function inferFromDirectories(files: FileNode[], state: State, pkgRoots: ReadonlySet<string> = new Set()): Root[] {
-    const { roots } = detectRoots(files);
+    const { generic: genericNames, structural } = state.tuned;
+    const { roots } = detectRoots(files, genericNames);
     if (!roots.length) return roots;
     const minSingle = Math.max(10, Math.round(files.length * 0.001));
     const rootByPath = new Map(roots.map((r) => [r.path, r]));
@@ -171,7 +172,7 @@ export function inferFromDirectories(files: FileNode[], state: State, pkgRoots: 
     const parts: [string, Unit[], string?][] = [];
     for (const k of [...byKey.keys()].sort(cmp)) {
         const us = byKey.get(k)!;
-        if (!GENERIC_NAMES.has(k) && !STRUCTURAL_NAMES.has(k)) { parts.push([k, us]); continue; }
+        if (!genericNames.has(k) && !structural.has(k)) { parts.push([k, us]); continue; }
         const byPkg = new Map<string, Unit[]>();
         for (const u of us) { const p = packageOf(u.dir, pkgRoots) ?? ''; (byPkg.get(p) ?? byPkg.set(p, []).get(p)!).push(u); }
         for (const p of [...byPkg.keys()].sort(cmp)) parts.push([k, byPkg.get(p)!, byPkg.size > 1 ? p : undefined]);
@@ -200,7 +201,7 @@ export function inferFromDirectories(files: FileNode[], state: State, pkgRoots: 
         if (pkg !== undefined) evidence.push(`structural name: "${name}" directories are matched within one package only (${pkg || 'outside packages'}${pkg ? '/' : ''})`);
         // Only the fixed list flags a group: a feature name can also repeat as a subfolder elsewhere (test helpers
         // per feature), so the data-driven layer names are used for root scoring only.
-        const generic = GENERIC_NAMES.has(k);
+        const generic = genericNames.has(k);
         if (generic) evidence.push(`generic name: "${name}" usually holds infrastructure, not a feature`);
         state.drafts.set(id, { id, name, source: 'inferred', evidence, generic });
         for (const u of us) for (const f of u.files) state.assign.set(f, id);

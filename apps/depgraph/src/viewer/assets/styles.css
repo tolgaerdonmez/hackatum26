@@ -14,6 +14,7 @@
   --cycle: #e8833a;
   --declared: #1f3b5c;
   --inferred: #283039;
+  --loader: #1f3a38;
   --k-import: #8fa3bf;
   --k-template: #6cc0a0;
   --k-http: #c39be8;
@@ -233,6 +234,7 @@ body > .mpage-root { top: var(--top-h); }
 .sw { display: inline-block; width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid; }
 .sw.declared { background: var(--declared); border-color: var(--accent); }
 .sw.inferred { background: var(--inferred); border-color: #9aa8ba; border-style: dashed; }
+.sw.loader { background: var(--loader); border-color: #5cc0b0; border-style: double; }
 .sw.unassigned { background: #1d2126; border-color: #5f6873; border-style: dotted; }
 .sw.dir { border-radius: 3px; background: #1a2f4a; border-color: #4f7fbf; }
 .sw.more { border-radius: 3px; background: #1a1e24; border-color: #5f6873; border-style: dashed; }
@@ -306,6 +308,7 @@ button.ghost:hover, .btn:hover { border-color: var(--faint); }
 }
 .badge.declared { color: #9cc4f7; border-color: #2f5583; }
 .badge.inferred { color: #b9c3cf; border-style: dashed; }
+.badge.loader { color: #8fdccf; border-color: #2f6b63; }
 .badge.cycle { color: var(--cycle); border-color: rgba(232,131,58,0.45); }
 .badge.test { color: #b9a9de; border-color: #4a4064; }
 
