@@ -1,0 +1,9 @@
+# Who each secret file is encrypted to. Managed by cy.
+project = "tolgaerdonmez/hackatum26"
+owner = "age1m3qpaat0jhxfpvmfs96attedc0d6a0d2h3qhydweqdrqk3h6wglqctkktr"
+
+[box.tolga-mac]
+recipient = "age18km46k48jkchjse7gact6apzv2vfg4xnxsjwp2adcfwnplnuj5kqkrwtf4"
+
+[file.llm]
+boxes = ["tolga-mac"]

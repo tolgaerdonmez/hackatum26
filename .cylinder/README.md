@@ -1,0 +1,68 @@
+# Agent secrets
+
+This folder is a [cylinder](https://github.com/tolgaerdonmez/cylinder) secret store for this repository.
+cylinder (the `cy` CLI) hands secrets to agents and scripts at run time, so no key lives in dotenv files, shell history or chat.
+
+## What it holds
+
+| Secret file | Key | Holds | Boxes that can decrypt it |
+| --- | --- | --- | --- |
+| `llm` | `check24-llm-api-key` | The CHECK24 HackaTUM LLM API key (endpoint `https://hackatum.check24.de/llm`) | `tolga-mac` |
+
+The files here are encrypted with [sops](https://github.com/getsops/sops) and age:
+
+- `recipients.toml`: the owner's and each box's age recipient, and which boxes each secret file is encrypted to.
+- `.sops.yaml`: generated from `recipients.toml`; do not edit.
+- `secrets/llm.sops.json`: the encrypted values.
+- `secrets.manifest` and `secrets.manifest.sig`: the ciphertext hashes, signed by the repository owner.
+
+`cy` reads secrets only from the default branch (`main`) and only when the signed manifest covers the exact ciphertext, so a change on a branch has no effect until it is merged.
+`cy secret list` shows file names, keys and boxes, never values.
+
+## Run something with the key
+
+Add a profile to `~/.config/cylinder/cylinder.toml` on your box:
+
+```toml
+[profiles.hackatum26-llm]
+capabilities = ["secret:tolgaerdonmez/hackatum26/llm/check24-llm-api-key#read"]
+secret_env = { CHECK24_LLM_API_KEY = "tolgaerdonmez/hackatum26/llm/check24-llm-api-key" }
+```
+
+Then start a grant and run the command under it:
+
+```sh
+cy grant my-job --profile hackatum26-llm
+cy run --grant g_… --end-on-exit -- python my_script.py
+```
+
+The command sees the key as `CHECK24_LLM_API_KEY`; it never appears in argv, the grant workspace, audit or `cy` output.
+Secrets outside `agent/` need the box owner's word, so the first grant may come back `pending` until it is approved (`cy approve`, then `cy grant resume`).
+Check the store at any time with:
+
+```sh
+cy secret verify tolgaerdonmez/hackatum26
+```
+
+## Get access as a colleague
+
+1. Install cylinder on your machine and set the repository owner's signing key in `~/.config/cylinder/cylinder.toml`, so your `cy` trusts this store's signed manifest:
+
+   ```toml
+   [plugins.secrets-sops.config]
+   owner_key = "41643c5e4da3137b39c9aa85f4d09aadaf25563c2a216ce4e92de100866b15cc"
+   ```
+
+2. Print your box's age recipient (your private identity is never printed) and send the `age1…` line to the repository owner:
+
+   ```sh
+   cy box identity
+   ```
+
+3. The owner registers your box, which re-encrypts the file to it and re-signs the manifest (this needs the owner passphrase), then commits and pushes `.cylinder/` through a PR to `main`:
+
+   ```sh
+   cy box add <your-box> --recipient age1… --file llm
+   ```
+
+4. After that PR is merged, `cy secret list` shows your box on `llm`, and the profile above works on your machine.
