@@ -4,11 +4,13 @@ import { parseJavaFiles, resolveJava } from './java.js';
 import { matchHttp } from './http.js';
 import { extractTs } from './typescript.js';
 
-const TS_EXT = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
+const TS_EXT = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|astro|vue|svelte)$/;
+const TS_LANGS = new Set(['TypeScript', 'JavaScript', 'Astro', 'Vue', 'Svelte']);
 
 /**
  * Extracts file-to-file dependencies with tree-sitter:
- * Java imports (plus same-package type references), TS/JS imports, Angular templateUrl/styleUrl(s),
+ * Java imports (plus same-package type references), TS/JS imports (also from the script blocks of Astro, Vue and
+ * Svelte components), Angular templateUrl/styleUrl(s),
  * and HttpClient calls matched to Spring controller endpoints. Files that cannot be read or parsed are skipped.
  */
 export function extractImports(repoRoot: string, files: FileNode[]): ImportResult {
@@ -16,7 +18,7 @@ export function extractImports(repoRoot: string, files: FileNode[]): ImportResul
     const out = new Collector(fileIds);
 
     const javaFiles = files.filter((f) => f.id.endsWith('.java'));
-    const tsFiles = files.filter((f) => (f.lang === 'TypeScript' || f.lang === 'JavaScript') && TS_EXT.test(f.id));
+    const tsFiles = files.filter((f) => TS_LANGS.has(f.lang) && TS_EXT.test(f.id));
 
     const java = parseJavaFiles(repoRoot, javaFiles, out);
     resolveJava(java, out);

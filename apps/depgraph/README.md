@@ -48,6 +48,10 @@ checkout ──depgraph: scan, imports, groups ┴─> graph.json + graph-data.j
 ```
 
 1. `src/scan.ts` lists tracked source files with line counts, `src/imports/` resolves Java, TypeScript, Angular template and HTTP dependencies, `src/groups/` builds feature groups.
+   TypeScript and JavaScript specifiers resolve relative paths, tsconfig `baseUrl` and `paths`, and workspace packages (`@scope/pkg/sub`) through the package's `exports` map (conditions in order, `*` patterns, a `.d.ts` target maps to its `.ts` source), then its entry fields and `src/` conventions.
+   Bundler suffixes (`./guide.md?raw`) are stripped, a directory specifier (`./`) means its index file, and a root-relative `/src/x.ts` is tried from the repository root, then from the importing file's package (Vite).
+   An import of a repo file that is no scanned source file (JSON, Markdown, images) is an asset import and does not count as unresolved.
+   The script parts of Astro, Vue and Svelte components (Astro frontmatter, `<script>` blocks) are parsed as TypeScript with their original line numbers.
    `src/ignore.ts` reads the repository's [ignore file](../../analysis/ignore/README.md): imports are resolved over every scanned file, then the ignored files and every edge touching them leave the graph, so nothing downstream (findings, metrics, history, clustering, groupings) sees them and an import of an ignored file is not counted as unresolved.
    `graph.ignored` (and the viewer data's `ignored` block) holds per category the tracked files matched, the source files and lines left out, the reasons and a few examples; the repository summary in the viewer shows it under "Left out".
 2. `src/findings.ts` reads `findings.json` (`schema_version` 1), attaches each finding to the graph file with the same repository-relative path and records per file which lint aggregator runs analysed it.
