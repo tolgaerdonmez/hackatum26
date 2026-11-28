@@ -1,0 +1,109 @@
+# One command over the analysis tools (`tnil`)
+
+`tnil check` analyses a git checkout and prints what to fix first, with the file and line, then serves the graph view so each finding opens on its place in the dependency graph.
+It runs [depgraph](../depgraph/README.md) as a child process and prints the head of depgraph's "Fix first" list, which already ranks the findings of all three tools with a 0 to 1 score per item.
+The default run uses no LLM, no key and no network; `--lint` adds the [lint aggregator](../lint-aggregator/README.md), `--llm` adds [arch-agent](../arch-agent/README.md)'s reviewers.
+`tnil agent-skill` prints or installs a `SKILL.md` that teaches a coding agent to use `tnil`.
+Designed in the working note [tnil-cli-spec.md](../../notes/tnil-cli-spec.md).
+
+## Install
+
+Needs Node.js with npm.
+
+```sh
+cd apps/depgraph && npm ci          # the engine tnil calls
+cd ../tnil && npm ci && npm link    # puts tnil on PATH
+```
+
+`npm link` creates `<npm prefix>/bin/tnil`, a symlink to [bin/tnil.mjs](bin/tnil.mjs), which loads the TypeScript sources through tsx; there is no build step.
+Without linking, run it as `npm run tnil -- <command>` in `apps/tnil`.
+`--lint` additionally needs Python 3.9 or newer (and the lint aggregator's backends), `--llm` needs `npm ci` in `apps/arch-agent`, a rule registry `analysis/rules/<name>.yml` and a model key (`CHECK24_LLM_API_KEY` for the default model).
+
+## Usage
+
+```sh
+tnil check                         # the current checkout: the top finding, then the graph view until Ctrl-C
+tnil check path/to/repo --top 5    # the top five
+tnil check --json --no-preview     # machine-readable, returns at once
+tnil check src/server              # the whole checkout, findings inside src/server only
+tnil agent-skill --install         # writes .agents/skills/tnil/SKILL.md
+tnil help check                    # every option
+```
+
+| Command | Meaning |
+| --- | --- |
+| `check [directory]` | Analyse the git checkout holding the directory (default `.`) and print what to fix first |
+| `agent-skill` | Print the skill text, or install it with `--install [--dir <path>] [--target agents\|claude\|both] [--force]` |
+| `help [command]` | Usage of tnil or of a command; `-h`/`--help` after a command does the same |
+| `-V`, `--version` | Version from `package.json` |
+
+Options of `check`:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `-n, --top <n>` | `1` | Recommendations to print: a positive integer or `all` |
+| `--min-score <x>` | `0.5` | Leave out findings scoring below `x` (0 to 1) |
+| `--no-preview` | off | Start no server and write no viewer; print and exit |
+| `--preview` | off | Start the preview even when stdout is not a terminal or `CI` is set |
+| `--port <n>` | `7317` | Preview port; `0` takes any free port. The default falls back to a free port when taken; an explicit port that is taken is an error |
+| `--host <addr>` | `127.0.0.1` | Address the preview binds to |
+| `--json` | off | Print the report as JSON; implies `--no-preview` unless `--preview` is given |
+| `--lint` | off | Run the lint aggregator first and feed its findings into the ranking |
+| `--lint-findings <file>` | none | Use an existing lint `findings.json` instead of running the aggregator |
+| `--llm` | off | Run arch-agent's reviewers |
+| `--model <provider/id>` | `hackatum/gpt-6-luna` | Model for `--llm` |
+| `--scope <part>` | `server` | Part of the modules file to review with `--llm` |
+| `--budget-usd <n>` | `2` | Cost cap for `--llm` |
+| `--history-months <n>` | `12` | Git history window; `0` turns history off |
+| `--name <name>` | from the `origin` remote | Name used to find the repository's configuration files |
+| `--out <dir>` | `${XDG_CACHE_HOME:-~/.cache}/tnil/<name>-<hash>` | Working directory for the analysis files; tnil never writes into the analysed checkout |
+| `-v, --verbose` | off | Forward the output of the tools to stderr |
+| `-q, --quiet` | off | No progress lines on stderr |
+| `--no-color` | colour on a terminal | Plain text; `NO_COLOR` and a non-terminal stdout do the same |
+
+**Preview.** `--preview` forces it on; `--no-preview` and `--json` turn it off; it is off when `CI` is set to anything other than an empty string, `0` or `false`; otherwise it runs exactly when stdout is a terminal.
+So a pipe, a redirect, a git hook or a coding agent's shell gets a report that returns, never a blocking server; `check` says on stderr why the preview is off.
+The preview serves only the viewer's HTML, JavaScript and CSS (on `127.0.0.1` unless `--host` says otherwise), without the "Full report" page, and stops on Ctrl-C (exit code 0).
+
+**Score.** A finding's score is depgraph's `activity x badness`, two percentiles within the repository, unchanged; the rank is its position in depgraph's Fix-first list, the same number the viewer's `#lens=arch&fix=<rank>` link opens.
+0.5 needs both percentiles at about 0.71, roughly the top 30% of the repository on both axes.
+The formulas per kind are in the [depgraph README](../depgraph/README.md).
+
+**Output streams.** stdout carries only the result (report, skill text, usage, version); progress, warnings, errors and the preview URL go to stderr.
+The JSON report has no timestamps, timings or temporary paths, so two runs on the same commit print identical bytes.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | The analysis ran, also when no finding reaches the threshold and after Ctrl-C ended the preview |
+| 1 | The analysis or the preview failed: a tool crashed or is not installed, an explicit port is taken, `--llm` could not run |
+| 2 | Usage error: unknown command or option, invalid value, conflicting options, directory not found or not in a git checkout, `--llm` without a registry or key |
+| 130 | Interrupted with Ctrl-C while the analysis was running (143 for SIGTERM) |
+
+`check` never fails because of findings: the score is relative to the repository, so every repository of some size has findings above 0.5.
+
+## How it works
+
+```text
+tnil check ─> src/cli.ts (dispatch, help, version)
+           ─> src/commands/check.ts (options, preview decision, signals, exit codes)
+                ├─ runAnalysis   src/analysis/pipeline.ts   lintagg (--lint) ─> depgraph ─> arch-agent + depgraph (--llm)
+                ├─ select        src/analysis/recommend.ts  FixItem ─> Recommendation, ids, actions, threshold, scope
+                ├─ startPreview  src/preview.ts             static node:http server over depgraph's viewer
+                └─ buildReport, renderText / renderJson     src/analysis/render.ts
+```
+
+- `src/contract.ts` holds the shared types (`Analysis`, `Recommendation`, `CheckReport`, `Io`) and `TnilError`, an error carrying its exit code.
+- `check` gets its collaborators through `CheckDeps`; only `src/cli.ts` imports the analysis and preview modules, lazily, so `help` and `--version` load none of them.
+- Order with a preview: analysis, then the server binds, then the report is printed (it carries the graph URLs), then one stderr line with the URL of the first printed finding.
+- During the analysis Ctrl-C aborts the running tool through an `AbortSignal`; while the preview serves it closes the server. A second Ctrl-C exits at once.
+
+## Tests
+
+```sh
+cd apps/tnil
+npm run typecheck
+npm test
+```
+
+Tests use `node:test`. `tests/check.test.ts` drives `check` with fake `CheckDeps` (the preview decision for every flag, `CI` and terminal combination, option validation, ordering, signals); `tests/cli.test.ts` covers dispatch, help and version.
+`tests/e2e.test.ts` spawns `bin/tnil.mjs` on a temporary git repository: two JSON runs must print identical bytes, and a `--preview --port 0` run must serve the page and exit 0 on SIGINT. It is skipped when `apps/depgraph/node_modules` is missing.

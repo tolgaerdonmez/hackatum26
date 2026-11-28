@@ -43,6 +43,7 @@ Options:
   --history-months <n> Git history window for churn, hotspots, ownership and change coupling (default 12; 0 = off)
   --seeds <n>          Louvain/Leiden runs per algorithm for the clustering cross-check (default ${DEFAULT_SEEDS})
   --no-clustering      Skip comparing the feature groups with Louvain/Leiden groupings (and the grouping drift)
+  --no-viewer          Write the JSON files only, no viewer (no index.html, JavaScript or CSS)
   --drift-baseline <f> drift.json of an earlier build (e.g. an older commit) to compare the grouping drift with
   --config <dir>       .tnil configuration directory (default: <repo>/.tnil if it exists)
   --no-config          Use no .tnil directory (neither --config nor <repo>/.tnil)
@@ -57,7 +58,7 @@ directory holds features.suggested.yml of an earlier build, features.yml; it nev
 
 interface Options {
     repo: string; name?: string; out?: string; features?: string; modules?: string; findings?: string; 'agent-findings'?: string; rules?: string; ignore?: string; 'history-months'?: string; seeds?: string; 'drift-baseline'?: string;
-    config?: string; 'group-loader'?: string; noClustering?: boolean; noIgnore?: boolean; noConfig?: boolean; trustConfig?: boolean; printConfig?: boolean; init?: boolean;
+    config?: string; 'group-loader'?: string; noClustering?: boolean; noIgnore?: boolean; noConfig?: boolean; trustConfig?: boolean; printConfig?: boolean; init?: boolean; noViewer?: boolean;
 }
 
 function parseArgs(argv: string[]): Options {
@@ -72,6 +73,7 @@ function parseArgs(argv: string[]): Options {
         if (!opts.init && a === '--no-config') { opts.noConfig = true; continue; }
         if (!opts.init && a === '--trust-config') { opts.trustConfig = true; continue; }
         if (!opts.init && a === '--print-config') { opts.printConfig = true; continue; }
+        if (!opts.init && a === '--no-viewer') { opts.noViewer = true; continue; }
         if (a.startsWith('--')) {
             const [name, inline] = a.slice(2).split(/=(.*)/s, 2);
             if (!valued.has(name)) fail(`unknown option --${name}`);
@@ -265,7 +267,7 @@ if (arch.drift) {
     try { date = execFileSync('git', ['-C', repoRoot, 'log', '-1', '--format=%cI']).toString().trim() || null; } catch { /* not a git repo */ }
     writeFileSync(path.join(outDir, 'drift.json'), JSON.stringify(driftSnapshot(graph, arch.drift, date)));
 }
-emitViewer(graph, outDir, joined?.block, arch);
+if (!opts.noViewer) emitViewer(graph, outDir, joined?.block, arch);
 
 if (ignoredSummary) {
     const s = ignoredSummary;
@@ -320,7 +322,7 @@ if (configEcho) {
         + `group loader ${l.status}${l.status === 'ran' ? ` (${l.assigned} assigned, ${l.excluded} excluded)` : ''}; `
         + `${overrides.length ? `overrides: ${overrides.join(', ')}` : 'no overrides'}${configEcho.suppressed ? `; ${configEcho.suppressed} Fix-first items suppressed` : ''}`);
 }
-console.log(`viewer: ${path.join(outDir, 'index.html')}`);
+if (!opts.noViewer) console.log(`viewer: ${path.join(outDir, 'index.html')}`);
 
 /** `--print-config`: the resolved configuration as YAML (config.yml's shape, explicit --history-months/--seeds applied),
  *  with the files and the group loader's status as comments. Runs no loader and scans nothing. */
