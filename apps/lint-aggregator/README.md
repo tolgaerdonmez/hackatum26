@@ -25,7 +25,7 @@ Useful options: `--backends eslint,pmd`, `--rulesets baseline,repo`, `--exclude 
 `scan` leaves out the files the repository's ignore file lists (`analysis/ignore/<name>.yml` of this repository, picked up by default; [format](../../analysis/ignore/README.md)): generated code, documentation, templates, translations, fixtures and the like are never given to a backend, and findings or metrics a backend still reports for them are dropped.
 `detect-ignores` proposes such a file for a new checkout from deterministic heuristics; review it before saving it there.
 
-Source files are the tracked files with a known language, minus third-party and generated directories (`node_modules`, `vendor`, `third_party`, `generated`, `gen`, ...) and minified or declaration files.
+Source files are the tracked files with a known language, minus third-party and generated directories (`node_modules`, `vendor`, `third_party`, `thirdparty`, `3rdparty`, `generated`, `gen`, ...; the third-party names other than `vendor` and `node_modules` do not count inside a JVM source root) and minified or declaration files.
 Build output directories (`build`, `dist`, `target`, `out`, ...) are skipped only outside a git checkout: a tracked file in one is source (Artemis has a Java package named `build`).
 
 Tools are downloaded once at pinned versions into `~/.cache/lintagg` (override with `LINTAGG_CACHE`).

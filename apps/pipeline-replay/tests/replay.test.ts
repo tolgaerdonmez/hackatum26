@@ -19,6 +19,7 @@ test('compact graph: groups, buckets, modules, clusters and one edge per file pa
     assert.deepEqual(Array.from(g.module), [0, 0, 1, 1, -1, -1]);
     assert.equal(g.edges.length, 6, 'A -> A2 twice counts once');
     assert.deepEqual(Array.from(g.edgeStep), [0, 0, 2], 'Java, Java, HTTP');
+    assert.deepEqual(Array.from(g.edgeSteps), ['Java', 'TypeScript', 'HTTP', 'Python', 'Dart', 'C/C++', 'other']);
 });
 
 test('the model orders events, keeps idle gaps short and stretches short key steps', () => {

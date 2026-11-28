@@ -45,3 +45,6 @@ apps/pipeline-replay/out/
 # Reference repositories: per-machine paths; references/ stays ignored in case of old in-repo clones (see REFERENCE.md)
 .references
 references/
+
+# Output of the one-command analysis
+apps/pipeline/out/

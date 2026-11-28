@@ -197,7 +197,7 @@
             ctx.lineCap = 'round';
             for (var p = 0; p < M.groupPairs.length; p++) {
                 var gp = M.groupPairs[p], vis = 0;
-                for (var k2 = 0; k2 < 6; k2++) vis += gp.byStep[k2] * prog[k2];
+                for (var k2 = 0; k2 < gp.byStep.length; k2++) vis += gp.byStep[k2] * prog[k2];
                 if (vis < 1) continue;
                 var x1 = sx(L.groups.cx[gp.a]), y1 = sy(L.groups.cy[gp.a]), x2 = sx(L.groups.cx[gp.b]), y2 = sy(L.groups.cy[gp.b]);
                 var mx = (x1 + x2) / 2 + (y1 - y2) * 0.12, my = (y1 + y2) / 2 + (x2 - x1) * 0.12;

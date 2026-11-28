@@ -34,7 +34,7 @@ Check every design and PR against these five criteria.
 | `presentations/` | Slide generators and design references; generated output stays ignored | It supports a reusable team presentation |
 | `notes/` | Free-form working notes | It is a draft, scratch or personal note |
 | `references/` | Git-ignored and unused: reference clones live outside the repository so worktrees share them; see [REFERENCE.md](REFERENCE.md) | Never: reference checkouts are not committed |
-| `apps/` | Runnable components, one folder each with its own README; currently [`apps/lint-aggregator`](apps/lint-aggregator/README.md), [`apps/depgraph`](apps/depgraph/README.md), [`apps/arch-agent`](apps/arch-agent/README.md) and [`apps/pipeline-replay`](apps/pipeline-replay/README.md) | It is a runnable tool or service |
+| `apps/` | Runnable components, one folder each with its own README; currently [`apps/lint-aggregator`](apps/lint-aggregator/README.md), [`apps/depgraph`](apps/depgraph/README.md), [`apps/arch-agent`](apps/arch-agent/README.md), [`apps/pipeline`](apps/pipeline/README.md), which runs the other three with one command, and [`apps/pipeline-replay`](apps/pipeline-replay/README.md), which traces and replays such a run | It is a runnable tool or service |
 | `openspec/` | OpenSpec specs (`specs/`), change proposals (`changes/`) and the project schema (`schemas/`) | A developer explicitly asked for OpenSpec for a code change (see "Spec-driven development with OpenSpec" below) |
 | `.agents/skills/` | Shared agent skills | It is a reusable agent workflow |
 | `.github/` | Issue and PR templates | It configures GitHub |

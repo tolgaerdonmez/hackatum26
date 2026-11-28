@@ -9,7 +9,7 @@ const LANGS: Record<string, [string, Style]> = {
     java: ['Java', 'c'], kt: ['Kotlin', 'c'], kts: ['Kotlin', 'c'], groovy: ['Groovy', 'c'], gradle: ['Groovy', 'c'], scala: ['Scala', 'c'],
     ts: ['TypeScript', 'c'], tsx: ['TypeScript', 'c'], mts: ['TypeScript', 'c'], cts: ['TypeScript', 'c'],
     js: ['JavaScript', 'c'], jsx: ['JavaScript', 'c'], mjs: ['JavaScript', 'c'], cjs: ['JavaScript', 'c'],
-    c: ['C', 'c'], h: ['C', 'c'], cpp: ['C++', 'c'], hpp: ['C++', 'c'], cc: ['C++', 'c'], cs: ['C#', 'c'], go: ['Go', 'c'], rs: ['Rust', 'c'],
+    c: ['C', 'c'], h: ['C', 'c'], cpp: ['C++', 'c'], hpp: ['C++', 'c'], cc: ['C++', 'c'], cxx: ['C++', 'c'], hh: ['C++', 'c'], hxx: ['C++', 'c'], inl: ['C++', 'c'], mm: ['Objective-C', 'c'], cs: ['C#', 'c'], go: ['Go', 'c'], rs: ['Rust', 'c'],
     swift: ['Swift', 'c'], php: ['PHP', 'c'], dart: ['Dart', 'c'],
     css: ['CSS', 'c'], scss: ['SCSS', 'c'], less: ['Less', 'c'],
     py: ['Python', 'hash'], rb: ['Ruby', 'hash'], sh: ['Shell', 'hash'], bash: ['Shell', 'hash'],
@@ -19,11 +19,18 @@ const LANGS: Record<string, [string, Style]> = {
 };
 /** Not code: third-party and lock files. Only tracked files are listed, so build output folders need no rule (and `build` is a real package name in Artemis). */
 const SKIP = /(^|\/)(node_modules|vendor)\/|(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$|\.min\.(js|css)$|\.d\.ts$/;
+/** Other names of a directory of vendored third-party code. Inside a JVM source root such a name is a package of the
+ *  product (`src/main/java/com/shop/thirdparty/`), so it does not count there. */
+const THIRD_PARTY = /(^|\/)(third_party|third-party|thirdparty|3rdparty)\//;
+const JVM_ROOT = /(^|\/)(java|kotlin|scala|groovy)\//;
 const TEST = /(^|\/)(test|tests|__tests__|e2e|spec|testFixtures)\/|\.(spec|test)\.[cm]?[jt]sx?$|Test\.java$|(^|\/)(test_[^/]*|[^/]*_test|conftest)\.py$|_test\.dart$/;
 
-/** True for a path in a third-party directory (`node_modules/`, `vendor/`) or a lock or minified file the scan skips. */
+/** True for a path in a third-party directory (`node_modules/`, `vendor/`, `thirdparty/`, ...) or a lock or minified
+ *  file the scan skips. */
 export function isSkippedPath(id: string): boolean {
-    return SKIP.test(id);
+    if (SKIP.test(id)) return true;
+    const m = THIRD_PARTY.exec(id);
+    return m !== null && !JVM_ROOT.test(id.slice(0, m.index + 1));
 }
 
 /** True for a test path: a test directory (`test/`, `__tests__/`, `e2e/`, ...) or a test file name (`*.spec.ts`, `*Test.java`,
@@ -139,7 +146,7 @@ export function scan(repoRoot: string, listed: string[] = trackedFiles(repoRoot)
     const files: FileNode[] = [];
     for (const id of listed) {
         const def = LANGS[path.extname(id).slice(1).toLowerCase()];
-        if (!def || SKIP.test(id)) continue;
+        if (!def || isSkippedPath(id)) continue;
         let text: string;
         try { text = readFileSync(path.join(repoRoot, id), 'utf8'); } catch { continue; }
         const f: FileNode = { id, lang: def[0], loc: countLoc(text, def[1]), test: isTestPath(id) };

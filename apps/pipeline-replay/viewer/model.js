@@ -10,11 +10,12 @@
     'use strict';
 
     var COMPONENTS = ['pipeline', 'lint-aggregator', 'depgraph', 'arch-agent', 'arch-reference'];
-    var EDGE_STEPS = ['Java', 'TypeScript', 'HTTP', 'Python', 'Dart', 'other'];
+    var EDGE_STEPS = ['Java', 'TypeScript', 'HTTP', 'Python', 'Dart', 'C/C++', 'other'];
     var TS_LANGS = { TypeScript: 1, JavaScript: 1, Astro: 1, Vue: 1, Svelte: 1, HTML: 1 };
-    var STEP_OF_ACTION = { 'imports.java.resolve': 0, 'imports.typescript': 1, 'imports.http': 2, 'imports.python': 3, 'imports.dart': 4 };
+    var STEP_OF_ACTION = { 'imports.java.resolve': 0, 'imports.typescript': 1, 'imports.http': 2, 'imports.python': 3, 'imports.dart': 4, 'imports.cpp': 5 };
+    var C_LANGS = { C: 1, 'C++': 1, 'Objective-C': 1 };
     /** Smallest on-screen duration (display ms) of a span, so short steps can be seen; ONCE: first occurrence only. */
-    var MIN_DISPLAY = { 'files.discover': 900, 'backend.run': 2200, 'files.scan': 2600, 'imports.java.parse': 1000, 'imports.java.resolve': 1800, 'imports.typescript': 1800, 'imports.http': 900, 'groups.build': 2600, 'clustering.run': 7000, 'cluster.seed': 250, 'rule.check': 500, 'drift.compute': 1500, 'signals.compute': 1500, 'fixfirst.rank': 1800, 'agent-findings.join': 1800, 'dossier.build': 1500, 'rules.check': 1500 };
+    var MIN_DISPLAY = { 'files.discover': 900, 'backend.run': 2200, 'files.scan': 2600, 'imports.java.parse': 1000, 'imports.java.resolve': 1800, 'imports.cpp': 1800, 'imports.typescript': 1800, 'imports.http': 900, 'groups.build': 2600, 'clustering.run': 7000, 'cluster.seed': 250, 'rule.check': 500, 'drift.compute': 1500, 'signals.compute': 1500, 'fixfirst.rank': 1800, 'agent-findings.join': 1800, 'dossier.build': 1500, 'rules.check': 1500 };
     var ONCE = { 'files.scan': 1, 'imports.java.parse': 1, 'imports.java.resolve': 1, 'imports.typescript': 1, 'imports.http': 1, 'groups.build': 1, 'clustering.run': 1, 'cluster.seed': 1, 'drift.compute': 1 };
     /** Gaps longer than this (real ms) are compressed when idle time is skipped; beyond it 2% of the gap remains. */
     var IDLE_CAP = 1200;
@@ -37,7 +38,8 @@
         if (TS_LANGS[lang]) return 1;
         if (lang === 'Python') return 3;
         if (lang === 'Dart') return 4;
-        return 5;
+        if (C_LANGS[lang]) return 5;
+        return 6;
     }
 
     /** graph.json of depgraph -> the compact graph the replay draws. */
@@ -236,7 +238,7 @@
             case 'scan.file': return many ? 'scanned ' + num(count) + ' files' : 'scanned ' + short(e.target);
             case 'imports.resolve': return e.kind === 'start' ? 'resolving imports' : num(r.edges) + ' dependencies, ' + num(r.unresolved) + ' unresolved';
             case 'imports.java.parse': return e.kind === 'start' ? 'parsing ' + num(a.files) + ' Java files (tree-sitter)' : 'Java parsed';
-            case 'imports.java.resolve': case 'imports.typescript': case 'imports.http': case 'imports.python': case 'imports.dart':
+            case 'imports.java.resolve': case 'imports.typescript': case 'imports.http': case 'imports.python': case 'imports.dart': case 'imports.cpp':
                 return e.kind === 'start' ? e.target + ': resolving (' + num(a.files) + ')' : e.target + ': +' + num(r.edges) + ' edges';
             case 'groups.build': return e.kind === 'start' ? 'building feature groups' : num(r.groups) + ' feature groups, ' + num(r.unassigned) + ' files outside, ' + num(r.cycles) + ' group cycles';
             case 'group.formed': return many ? num(count) + ' groups formed' : 'group ' + e.target + ' (' + r.files + ' files)';
@@ -349,7 +351,7 @@
             var ga = g.group[g.edges[e2]], gb = g.group[g.edges[e2 + 1]];
             if (ga < 0 || gb < 0 || ga === gb) continue;
             var key = ga * G + gb, p = pairs.get(key);
-            if (!p) { p = { a: ga, b: gb, total: 0, byStep: [0, 0, 0, 0, 0, 0] }; pairs.set(key, p); }
+            if (!p) { p = { a: ga, b: gb, total: 0, byStep: EDGE_STEPS.map(function () { return 0; }) }; pairs.set(key, p); }
             p.total++; p.byStep[g.edgeStep[e2 / 2]]++;
         }
         var groupPairs = Array.from(pairs.values()).sort(function (x, y) { return y.total - x.total; }).slice(0, 400);
@@ -426,7 +428,7 @@
                 if (e.fi >= 0 && this.scanned[e.fi] < 0) { this.scanned[e.fi] = e.t; c.files++; }
                 this.touch(e.fi, TOUCH.scan, e.t);
                 break;
-            case 'imports.java.resolve': case 'imports.typescript': case 'imports.http': case 'imports.python': case 'imports.dart':
+            case 'imports.java.resolve': case 'imports.typescript': case 'imports.http': case 'imports.python': case 'imports.dart': case 'imports.cpp':
                 if (e.kind === 'end') c.edges += r.edges || 0;
                 break;
             case 'group.formed': c.groups++; this.groupsFormed++; break;
