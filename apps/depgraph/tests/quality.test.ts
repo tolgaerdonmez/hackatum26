@@ -185,6 +185,11 @@ test('dependents of a file or a group, with depth limit', () => {
     assert.equal(g.total, 5); // A1, B1, U1, A2, A1Test
     assert.equal(g.groupsAffected, 3);
     assert.deepEqual(g.groups.map((x: { group: number }) => x.group), [A, B, UN]);
+    // any set of files (a directory or bundle in the viewer) behaves like a group of its own
+    const fl = V.dependentsOf({ files: [F('c/C1.java'), F('c/C2.java')] });
+    assert.equal(fl.seeds, 2);
+    assert.equal(fl.total, g.total);
+    assert.equal(V.dependentsOf({ files: [F('c/C1.java')] }, 1).total, 2);
 });
 
 test('risk ranking combines score and transitive dependents', () => {

@@ -60,7 +60,8 @@
  *                            (SCC condensation + bitsets, cached per edge state, shared by views with the same edge
  *                            state). cycleSize = files in the file's import cycle (1 = not in a cycle); all files of
  *                            one cycle share the same transitive count, so say so when cycleSize is large.
- *   V.dependentsOf(sel, depth)  sel {file: f} | {group: g}; depth 1, 2 or Infinity (default). Files that depend on
+ *   V.dependentsOf(sel, depth)  sel {file: f} | {group: g} | {files: f[]} (a directory or bundle); depth 1, 2 or
+ *                            Infinity (default). Files that depend on
  *                            the selection (the selection's own files excluded) ->
  *                            { seeds, depth, total, files: Int32Array, dist: Int32Array (hops, aligned with files,
  *                              sorted by dist then f), groupsAffected,
@@ -617,6 +618,7 @@
         const own = new Uint8Array(NF);
         if (sel && sel.file != null) { own[sel.file] = 1; if (visible[sel.file]) { dist[sel.file] = 0; queue[qt++] = sel.file; } }
         else if (sel && sel.group != null) for (const f of groupFiles(sel.group)) { own[f] = 1; if (visible[f]) { dist[f] = 0; queue[qt++] = f; } }
+        else if (sel && sel.files) for (const f of sel.files) { if (own[f]) continue; own[f] = 1; if (visible[f]) { dist[f] = 0; queue[qt++] = f; } }
         const seeds = qt;
         while (qh < qt) {
           const v = queue[qh++];
