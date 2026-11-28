@@ -9,6 +9,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Analysis, FileRec } from './analysis.ts';
 import type { Coverage } from './coverage.ts';
+import type { Dossier } from './dossier.ts';
 import type { Registry, RuleResult } from './registry.ts';
 import type { LintFinding } from './tools.ts';
 
@@ -61,6 +62,13 @@ export interface RunState {
     registry?: Registry;
     ruleResults: RuleResult[];
     coverage?: Coverage;
+    /** How reviewers work. dossier: each starts from its unit's candidates (depgraph's signals) and gives a verdict per
+     *  candidate; tools: each explores with the full analysis toolset until the coverage target. Default tools. */
+    interface?: 'dossier' | 'tools';
+    /** depgraph's signals.json (dossier interface). */
+    signals?: any;
+    /** Unit id -> its dossier (dossier interface). */
+    dossiers?: Map<string, Dossier>;
     coverageTarget: number;
     lint?: Map<string, LintFinding[]>;
     /** Reviewer session id -> the unit it covers. */

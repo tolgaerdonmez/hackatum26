@@ -22,6 +22,9 @@ import type { Analysis } from './analysis.ts';
 
 export const ORIGIN_WEIGHT: Record<string, number> = { declared: 1, rubric: 0.6, inferred: 0.4 };
 
+/** A reviewer's finding: a verdict or finding on code the analysis pointed at (review), or one beyond it (agent-discovered). */
+export const isReview = (f: any): boolean => f.origin === 'review' || f.origin === 'agent-discovered';
+
 export interface Impact {
     /** Files that import the location's target (dependency) or the primary file (others). */
     dependents: number;
@@ -76,7 +79,7 @@ export function reviewFileScore(a: Analysis, p: string | undefined): number {
  * highest structural weight, ties by path. Makes the score independent of the order a model listed its locations in.
  */
 export function choosePrimary(a: Analysis, f: any): void {
-    if (f.origin !== 'review' || !f.locations?.length || f.primary_chosen) return;
+    if (!isReview(f) || !f.locations?.length || f.primary_chosen) return;
     const unitModule = typeof f.unit === 'string' ? f.unit.split('/')[0] : null;
     const own = f.locations.filter((l: any) => a.file(l.path)?.module === unitModule);
     const pool = own.length ? own : f.locations;
@@ -137,7 +140,7 @@ export function relate(findings: any[]): void {
         }
     }
     for (const r of findings) {
-        if (r.origin !== 'review') continue;
+        if (!isReview(r)) continue;
         const hits = new Set<any>();
         for (const l of r.locations ?? []) {
             // The import line itself, or any line of a short range (at most 10 lines) that contains it.
@@ -147,6 +150,8 @@ export function relate(findings: any[]): void {
             if (l.target_path) for (const f of byTarget.get(l.target_path) ?? []) hits.add(f);
         }
         r.confirms = [...hits].map((f) => f.id).sort();
+        // A finding that lands on a recorded rule violation was pointed at by the rule check, whatever the reviewer thought.
+        if (r.origin === 'agent-discovered' && r.confirms.length) { r.origin = 'review'; r.pointed_by = 'rule-check'; }
         for (const f of hits) f.confirmed_by.push(r.id);
     }
     for (const f of findings) if (f.origin === 'rule-check') { f.confirmed_by.sort(); if (!f.confirmed_by.length) delete f.confirmed_by; }

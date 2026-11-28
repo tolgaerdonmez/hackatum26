@@ -11,6 +11,7 @@ import { Type } from 'typebox';
 import { getRun, writeJson, type RunState } from './run-state.ts';
 import * as T from './tools.ts';
 import { normalise } from './analysis.ts';
+import { candidateDetail, MAX_RANGE, neighbors, readLimit, signalContext, signalNames, statusLine, type Candidate, type Dossier } from './dossier.ts';
 import { stableId } from './rank.ts';
 import { checkRule, normaliseRule, validateRegistry, validateRule as validateRegistryRule, type RegistryRule } from './registry.ts';
 
@@ -40,6 +41,16 @@ export const ANALYSIS_TOOLS = [
 ];
 export const RULES_TOOLS = [...ANALYSIS_TOOLS, 'list_rule_sources', 'check_rule', 'record_registry'];
 export const REVIEW_TOOLS = [...ANALYSIS_TOOLS, 'rule_hits', 'coverage_status', 'record_finding'];
+/** The dossier interface: the metrics and rule checks arrive combined in the first message, so seven tools remain. */
+export const DOSSIER_TOOLS = ['candidate', 'neighbors', 'read_file', 'search_code', 'ast_search', 'record_verdict', 'record_finding'];
+
+export const FINDING_KINDS = ['forbidden_dependency', 'cycle', 'misplaced_responsibility', 'god_class', 'leaky_boundary', 'design_intent', 'contract_mismatch', 'other'];
+
+/** The dossier of the unit a session reviews (dossier interface), else undefined. */
+function dossierOf(run: RunState, ctx: any): Dossier | undefined {
+    const unit = run.units.get(ctx?.sessionManager?.getSessionId?.());
+    return unit ? run.dossiers?.get(unit.id) : undefined;
+}
 
 const SELECTOR = Type.Object({
     paths: OptStrs('repository-relative globs, e.g. ["src/main/java/de/tum/cit/aet/artemis/**"]'),
@@ -120,10 +131,40 @@ export default function archAgentExtension(pi: ExtensionAPI) {
         "depgraph's Fix-first list: hotspots (churn x complexity), boundary pairs, cheapest cycle cuts, hidden change coupling, grouping drift (intended vs actual structure).",
         Type.Object({ kind: OptStr('hotspot | boundary | cycle | coupling | drift'), module: OptStr('only items in this module'), limit: OptNum('items listed') }),
         (p) => T.hotspots(A(), p));
+    const dossierMode = getRun().interface === 'dossier' && getRun().mode === 'review';
     analysisTool('read_file', 'Read file',
-        'A source file, up to 400 lines per call (continue with start). What you read counts toward review coverage. Architecture tests listed by list_rule_sources are readable too.',
-        Type.Object({ path: Str('repository-relative path'), start: OptNum('first line (default 1)'), lines: OptNum('lines to return (default 400, max 600)') }),
-        (p) => T.readFile(A(), p.path, p.start ?? 1, p.lines ?? 400, onRead));
+        dossierMode
+            ? 'A source file, up to 800 lines per call (continue with start); ask for several files in one turn. Your candidates\' files are free; other files count against the unit\'s reading allowance.'
+            : 'A source file, up to 400 lines per call (continue with start). What you read counts toward review coverage. Architecture tests listed by list_rule_sources are readable too.',
+        Type.Object({ path: Str('repository-relative path'), start: OptNum('first line (default 1)'), lines: OptNum(dossierMode ? 'lines to return (default 800, max 1200)' : 'lines to return (default 400, max 600)') }),
+        (p, ctx) => {
+            const d = dossierOf(getRun(), ctx);
+            if (!d) return T.readFile(A(), p.path, p.start ?? 1, p.lines ?? 400, onRead);
+            const rel = normalise(p.path ?? '');
+            const counts = !d.own.has(rel) && !d.other.has(rel) && A().lineCount(rel) !== undefined;
+            if (counts && d.other.size >= readLimit(d)) {
+                const o = new T.Out();
+                d.refused++;
+                o.push(d.phase === 'verdicts'
+                    ? `not read: the context reading of this unit is used up (${readLimit(d)} files beyond the candidates). ${statusLine(d)} Give the open verdicts from what you have read, then reply; the exploration round comes after.`
+                    : `not read: the reading of this unit is used up (${d.freeReads} files beyond the candidates). Record what you found, then reply.`);
+                return o;
+            }
+            if (counts) d.other.add(rel);
+            return T.readFile(A(), rel, p.start ?? 1, p.lines ?? 800, onRead, 1200);
+        });
+    analysisTool('candidate', 'Candidate evidence',
+        'Everything the static analysis has on one candidate of your dossier: for a file every import with its line (rule-breaking ones marked), the registry violations, the complex functions and lint rules, files that change with it; for a module pair every rule-breaking import with its line. The dossier already shows the most important lines; call this only when you need the rest.',
+        Type.Object({ id: Str('candidate id from the dossier, e.g. "K3"') }),
+        (p, ctx) => {
+            const d = dossierOf(getRun(), ctx);
+            if (!d) { const o = new T.Out(); o.push('no dossier for this session'); return o; }
+            return candidateDetail(getRun(), d, p.id);
+        });
+    analysisTool('neighbors', 'Neighbors of a file',
+        'What a file imports and which files import it, each with module, layer and the import line. Use it to follow a dependency from a candidate (the service a controller should delegate to, the callers of an api).',
+        Type.Object({ path: Str('repository-relative path') }),
+        (p, ctx) => neighbors(getRun(), dossierOf(getRun(), ctx), p.path));
     analysisTool('search_code', 'Search code (grep)',
         'ripgrep regex over the code in the agent scope: match counts by module and layer plus the first matches with file:line. Good for annotations, naming and framework markers.',
         Type.Object({ pattern: Str('ripgrep regex'), path_glob: OptStr('glob to restrict files, e.g. "src/main/java/**/quiz/**"'), limit: OptNum('matches listed (default 25)') }),
@@ -222,42 +263,108 @@ export default function archAgentExtension(pi: ExtensionAPI) {
             return o;
         });
 
+    const LOCATIONS = Type.Array(Type.Object({
+        path: Str('repository-relative path'),
+        start_line: Type.Number(),
+        end_line: Type.Optional(Type.Number()),
+        import_line: OptNum('only for dependency problems, together with target_path: the import line in this file'),
+        target_path: OptStr('for dependency problems: the imported file'),
+    }), { minItems: 1, description: dossierMode ? `the lines that show the problem, the primary location first; at most ${MAX_RANGE} lines per location, never a whole file` : 'the code locations; the primary one first' });
+    const KIND = Type.Union(FINDING_KINDS.map((k) => Type.Literal(k)));
+    const EVIDENCE = Type.Array(Type.String(), { minItems: 1, description: 'evidence ids (E<n>) of the tool results that show it (usually read_file results; the dossier is one too)' });
+
+    /** Validates and stores one reviewer finding; extra carries the candidate link or the agent-discovered origin. */
+    const store = (run: RunState, ctx: any, p: any, extra: Record<string, unknown>) => {
+        const l0 = p.locations[0];
+        // Stable across concurrency order: kind and primary location (a second finding there gets -2, -3, ...).
+        let id = stableId('R', p.kind, normalise(l0.path), l0.start_line);
+        for (let k = 2; run.findings.some((f) => f.id === id); k++) id = `${stableId('R', p.kind, normalise(l0.path), l0.start_line)}-${k}`;
+        const sid = ctx.sessionManager.getSessionId();
+        run.findings.push({
+            id, origin: 'review', ...p, ...extra, locations: p.locations.map((l: any) => ({ ...l, path: normalise(l.path), module: run.analysis.file(l.path)?.module ?? null, layer: run.analysis.file(l.path)?.layer ?? null })),
+            recorded_by: run.sessions.get(sid)?.agent ?? 'unknown', unit: run.units.get(sid)?.id ?? null,
+            evidence_tools: p.evidence.map((e: string) => ({ id: e, tool: run.evidence.get(e)!.tool })),
+        });
+        writeJson(run, 'findings.json', run.findings);
+        return id;
+    };
+    const confirm = (c: Candidate, id: string) => { c.verdict = 'confirmed'; delete c.reason; c.findings.push(id); };
+    const link = (d: Dossier, c: Candidate) => ({ candidate: c.key, verdict: 'confirmed', signals: signalNames(c) });
+
     pi.registerTool({
         name: 'record_finding', label: 'Record finding',
-        description: 'Record one architecture problem you confirmed in the code. The report ranks findings deterministically: record every real problem, without judging its priority. Validated before it is written: evidence ids must exist, every cited path must exist in the scope and appear in a cited tool result, line ranges must be inside the file and overlap lines a cited tool result showed, a target_path must be a file in the scope, an import_line must be a real dependency to target_path, and rule_id (if given) must be a registry rule.',
+        description: dossierMode
+            ? 'Record one architecture problem you confirmed in code that no candidate of the dossier covers: what you found beyond the metrics. (For a problem in a candidate use record_verdict.) Validated before it is written: evidence ids must exist, every cited path must be in the scope and appear in a cited tool result, line ranges must be inside the file, short, and overlap lines a cited tool result showed.'
+            : 'Record one architecture problem you confirmed in the code. The report ranks findings deterministically: record every real problem, without judging its priority. Validated before it is written: evidence ids must exist, every cited path must exist in the scope and appear in a cited tool result, line ranges must be inside the file and overlap lines a cited tool result showed, a target_path must be a file in the scope, an import_line must be a real dependency to target_path, and rule_id (if given) must be a registry rule.',
         parameters: Type.Object({
-            kind: Type.Union(['forbidden_dependency', 'cycle', 'misplaced_responsibility', 'god_class', 'leaky_boundary', 'other'].map((k) => Type.Literal(k))),
+            kind: KIND,
             rule_id: OptStr('registry rule it breaks, when one does (manual rules included)'),
             title: Str('one line'),
             explanation: Str('what is wrong here and what it costs'),
             suggested_fix: Str('the smallest change that fixes it'),
             confidence: Type.Number({ minimum: 0, maximum: 1 }),
-            locations: Type.Array(Type.Object({
-                path: Str('repository-relative path'),
-                start_line: Type.Number(),
-                end_line: Type.Optional(Type.Number()),
-                import_line: OptNum('only for dependency problems, together with target_path: the import line in this file'),
-                target_path: OptStr('for dependency problems: the imported file'),
-            }), { minItems: 1, description: 'the code locations; the primary one first' }),
+            locations: LOCATIONS,
             modules: Type.Array(Type.String(), { description: 'modules involved' }),
-            evidence: Type.Array(Type.String(), { minItems: 1, description: 'evidence ids (E<n>) of the tool results that show it (usually read_file results)' }),
+            evidence: EVIDENCE,
+            ...(dossierMode ? { static_gap: Str('why no metric or rule shows this: what a deterministic check would have to look at to catch it, or "needs reading" when none could') } : {}),
         }),
         execute: async (_id: string, p: any, _s: any, _u: any, ctx: any) => {
             const run = getRun();
-            const errors = validateFinding(run, p);
+            const d = dossierOf(run, ctx);
+            const errors = validateFinding(run, p, d ? MAX_RANGE : undefined);
             if (errors.length) return reject(run, errors, p);
-            // Stable across concurrency order: kind and primary location (a second finding there gets -2, -3, ...).
-            const l0 = p.locations[0];
-            let id = stableId('R', p.kind, normalise(l0.path), l0.start_line);
-            for (let k = 2; run.findings.some((f) => f.id === id); k++) id = `${stableId('R', p.kind, normalise(l0.path), l0.start_line)}-${k}`;
-            const sid = ctx.sessionManager.getSessionId();
-            run.findings.push({
-                id, origin: 'review', ...p, locations: p.locations.map((l: any) => ({ ...l, path: normalise(l.path), module: run.analysis.file(l.path)?.module ?? null, layer: run.analysis.file(l.path)?.layer ?? null })),
-                recorded_by: run.sessions.get(sid)?.agent ?? 'unknown', unit: run.units.get(sid)?.id ?? null,
-                evidence_tools: p.evidence.map((e: string) => ({ id: e, tool: run.evidence.get(e)!.tool })),
-            });
-            writeJson(run, 'findings.json', run.findings);
-            return textResult(`recorded ${id} (${p.kind}${p.rule_id ? `, ${p.rule_id}` : ''})`, { findingId: id });
+            if (!d) return textResult(`recorded ${store(run, ctx, p, {})} (${p.kind}${p.rule_id ? `, ${p.rule_id}` : ''})`);
+            // A problem in a candidate's file answers that candidate; anything else is the reviewer's own discovery.
+            const c = p.locations.map((l: any) => d.byPath.get(normalise(l.path))).find((x: Candidate | undefined) => x && x.verdict !== 'rejected');
+            // Beyond the metrics (agent-discovered) only when no signal names any cited file, at any cut of the dossier;
+            // a file a signal names below the cut was still pointed at by the static analysis.
+            const ctxs = p.locations.map((l: any) => signalContext(run, normalise(l.path)));
+            const named = ctxs.some((x: any) => x.named);
+            const id = c ? store(run, ctx, p, link(d, c)) : store(run, ctx, p, { ...(named ? { pointed_by: 'signal' } : { origin: 'agent-discovered' }), signal_context: ctxs[0] });
+            if (c) confirm(c, id);
+            return textResult(`recorded ${id} (${p.kind}${p.rule_id ? `, ${p.rule_id}` : ''}; ${c ? `counted as a confirmed verdict on ${c.id}` : named ? 'outside the candidates, in a file a signal names' : 'beyond the metrics'}). ${statusLine(d)}`, { findingId: id });
+        },
+    } as any);
+
+    pi.registerTool({
+        name: 'record_verdict', label: 'Record verdict',
+        description: `Your answer to one candidate of the dossier. confirmed: there is an architecture problem; give kind, title, explanation, suggested_fix, confidence, locations (the lines that show it, at most ${MAX_RANGE} per location, at least one in the candidate's file or, for a module pair, in one of the two modules) and evidence. A candidate with several distinct problems gets one confirmed verdict per problem. rejected: the numbers are high but the code is sound or the repository allows it; give the reason. Validated like record_finding.`,
+        parameters: Type.Object({
+            candidate: Str('candidate id from the dossier, e.g. "K3"'),
+            verdict: Type.Union([Type.Literal('confirmed'), Type.Literal('rejected')]),
+            reason: OptStr('rejected: why this is not an architecture problem (the role, rule or exemption that makes it fine), in a sentence or two'),
+            kind: Type.Optional(KIND),
+            rule_id: OptStr('confirmed: registry rule it breaks, when one does (manual rules included)'),
+            title: OptStr('confirmed: one line'),
+            explanation: OptStr('confirmed: what is wrong here and what it costs'),
+            suggested_fix: OptStr('confirmed: the smallest change that fixes it'),
+            confidence: Type.Optional(Type.Number({ minimum: 0, maximum: 1 })),
+            locations: Type.Optional(LOCATIONS),
+            evidence: Type.Optional(EVIDENCE),
+        }),
+        execute: async (_id: string, p: any, _s: any, _u: any, ctx: any) => {
+            const run = getRun();
+            const d = dossierOf(run, ctx);
+            if (!d) return reject(run, ['this session has no dossier'], p);
+            const c = d.candidates.find((x) => x.id.toLowerCase() === String(p.candidate ?? '').trim().toLowerCase());
+            if (!c) return reject(run, [`unknown candidate ${p.candidate}; this unit has ${d.candidates.map((x) => x.id).join(', ') || 'none'}`], p);
+            if (p.verdict === 'rejected') {
+                if (c.findings.length) return reject(run, [`${c.id} already has a confirmed verdict (${c.findings.join(', ')}); it cannot be rejected as well`], p);
+                if (String(p.reason ?? '').trim().length < 20) return reject(run, ['a rejected verdict needs the reason: what makes this code fine although the numbers are high'], p);
+                c.verdict = 'rejected'; c.reason = String(p.reason).trim();
+                return textResult(`${c.id} rejected. ${statusLine(d)}`);
+            }
+            const missing = ['kind', 'title', 'explanation', 'suggested_fix', 'locations', 'evidence'].filter((k) => p[k] === undefined || p[k] === '' || (Array.isArray(p[k]) && !p[k].length));
+            if (missing.length) return reject(run, [`a confirmed verdict needs ${missing.join(', ')}`], p);
+            const errors = validateFinding(run, p, MAX_RANGE);
+            const a = run.analysis;
+            const inside = (l: any) => (c.type === 'file' ? normalise(l.path) === c.path : c.pair!.includes(a.file(l.path)?.module ?? ''));
+            if (!p.locations.some(inside)) errors.push(c.type === 'file' ? `${c.id} is about ${c.path}: cite the lines there that show the problem (a different problem elsewhere goes to record_finding)` : `${c.id} is about modules ${c.pair!.join(' and ')}: cite lines in one of them`);
+            if (errors.length) return reject(run, errors, p);
+            const { candidate: _c, verdict: _v, reason: _r, ...finding } = p;
+            const id = store(run, ctx, { confidence: 0.7, modules: [...new Set(p.locations.map((l: any) => a.file(l.path)?.module).filter(Boolean))], ...finding }, link(d, c));
+            confirm(c, id);
+            return textResult(`recorded ${id} for ${c.id} (confirmed, ${p.kind}${p.rule_id ? `, ${p.rule_id}` : ''}). ${statusLine(d)}`, { findingId: id });
         },
     } as any);
 }
@@ -289,10 +396,16 @@ function shows(locs: Set<string>, rel: string, start: number, end: number): bool
     return false;
 }
 
-export function validateFinding(run: RunState, p: any): string[] {
+export function validateFinding(run: RunState, p: any, maxRange?: number): string[] {
     const a = run.analysis;
     const errors: string[] = [];
-    if (p.rule_id && !(run.registry?.rules ?? []).some((r) => r.id === p.rule_id)) errors.push(`unknown rule_id ${p.rule_id}; leave it out when no registry rule applies`);
+    if (p.rule_id) {
+        // Models name two rules in the one field ("a; b"): the first is the rule, the others are kept as related.
+        const ids = String(p.rule_id).split(/[;,\s]+/).filter(Boolean);
+        const unknown = ids.filter((id) => !(run.registry?.rules ?? []).some((r) => r.id === id));
+        if (unknown.length || !ids.length) errors.push(`unknown rule_id ${unknown.join(', ') || p.rule_id}; leave it out when no registry rule applies`);
+        else { p.rule_id = ids[0]; if (ids.length > 1) p.related_rules = ids.slice(1); }
+    }
     const cited = p.evidence.map((e: string) => run.evidence.get(e));
     p.evidence.forEach((e: string, k: number) => { if (!cited[k]) errors.push(`unknown evidence id ${e}`); });
     const citedPaths = new Set<string>();
@@ -305,11 +418,20 @@ export function validateFinding(run: RunState, p: any): string[] {
         const end = l.end_line ?? l.start_line;
         const inFile = l.start_line >= 1 && end >= l.start_line && end <= n;
         if (!inFile) errors.push(`${rel}: lines ${l.start_line}-${end} are outside the file (1-${n})`);
+        else if (maxRange && end - l.start_line + 1 > maxRange) errors.push(`${rel}:${l.start_line}-${end}: ${end - l.start_line + 1} lines is not evidence; cite the lines that show the problem (at most ${maxRange} per location; several locations are fine)`);
         if (!citedPaths.has(rel)) errors.push(`${rel}: not mentioned in any cited evidence; cite the tool result that shows it`);
         else if (inFile && !shows(citedLocs, rel, l.start_line, end)) {
             errors.push(`${rel}:${l.start_line}${end !== l.start_line ? `-${end}` : ''}: no cited evidence shows any of these lines; cite a read_file result that covers them (or a search, rule or import result listing one of them), or fix the line range`);
         }
         if (l.target_path === '') delete l.target_path;
+        // Models give the imported type by name ("QuizExerciseRepository"), as the dossier and the code show it: when the
+        // citing file imports exactly one file of that name, that file is meant.
+        if (l.target_path !== undefined && !a.file(l.target_path)) {
+            const from = a.file(rel);
+            const name = String(l.target_path).split('/').pop()!.replace(/\.[^.]+$/, '');
+            const named = [...new Set((from ? a.out[from.i] : []).filter((e) => a.className(a.files[e.to]) === name).map((e) => e.to))];
+            if (named.length === 1) l.target_path = a.files[named[0]].path;
+        }
         const target = l.target_path !== undefined ? a.file(l.target_path) : undefined;
         if (l.target_path !== undefined && !target) errors.push(`target_path ${normalise(l.target_path)}: no such file in the scope (missing, ignored or test code); give the imported file's repository-relative path or leave target_path out`);
         // import_line without target_path is no dependency claim: models fill it on non-dependency findings.

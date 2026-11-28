@@ -2,7 +2,7 @@
  * arch-agent: architecture analysis of a repository on top of depgraph's static analysis (pi SDK, traced in Phoenix).
  *
  *   npm run arch-agent -- rules   --graph <depgraph out dir> [--scope server]          derive the rule registry once (LLM)
- *   npm run arch-agent -- analyze --graph <depgraph out dir> [--modules a,b] [--lint F]  check the stored rules (no LLM), then review the code (LLM)
+ *   npm run arch-agent -- analyze --graph <depgraph out dir> [--modules a,b] [--lint F]  check the stored rules and build each unit's dossier (no LLM), then review (LLM)
  *   npm run arch-agent -- eval    --run <run dir> [--run <run dir> ...]                 score runs against the golden sets (no LLM)
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -11,10 +11,11 @@ import { parseArgs } from 'node:util';
 import { context, trace } from '@opentelemetry/api';
 import { Analysis } from './analysis.ts';
 import { Coverage } from './coverage.ts';
+import { buildDossier, DOSSIER_DEFAULTS, dossierText, loadSignals } from './dossier.ts';
 import { checkGolden, evaluate, loadGoldens } from './goldens.ts';
 import { checkRule, defaultRegistryPath, loadRegistry, REPO_ROOT, toYaml } from './registry.ts';
 import { costSummary, fixFirst, fixFirstKey, ownerModules, ruleFindings, writeReport } from './report.ts';
-import { rank } from './rank.ts';
+import { isReview, rank } from './rank.ts';
 import { planUnits, prompt, runReview } from './review.ts';
 import { setRun, type RunState } from './run-state.ts';
 import { APP, modelRuntime, newSession } from './session.ts';
@@ -33,6 +34,7 @@ const { values: args } = parseArgs({
         model: { type: 'string', default: 'hackatum/gpt-6-luna' }, thinking: { type: 'string' },
         coverage: { type: 'string', default: '0.4' }, concurrency: { type: 'string', default: '6' }, 'unit-lines': { type: 'string', default: '12000' },
         'no-review': { type: 'boolean', default: false }, write: { type: 'boolean', default: false },
+        interface: { type: 'string', default: 'dossier' }, candidates: { type: 'string', default: String(DOSSIER_DEFAULTS.files) }, pairs: { type: 'string', default: String(DOSSIER_DEFAULTS.pairs) }, 'free-reads': { type: 'string', default: String(DOSSIER_DEFAULTS.freeReads) },
         'compact-at': { type: 'string', default: '0' }, 'keep-recent': { type: 'string', default: '12000' },
         run: { type: 'string', multiple: true }, goldens: { type: 'string' },
         phoenix: { type: 'string', default: process.env.PHOENIX_COLLECTOR_ENDPOINT ?? 'http://localhost:6006' },
@@ -45,8 +47,9 @@ const USAGE = `usage: npm run arch-agent -- <rules|analyze|eval> [options]
 rules     derive the rule registry once: styles from the rubric, the repository's own rules (its architecture
           tests), rubric rules; each rule tested deterministically. Writes <out>/registry.yml for a person to review;
           --write also stores it as analysis/rules/<repo>.yml
-analyze   check every stored registry rule over the whole scope (no LLM), then review the code: one reviewer per
-          module (or slice of a large module) reads the most important code until the weighted coverage target
+analyze   check every stored registry rule over the whole scope and build a dossier per review unit from depgraph's
+          signals (no LLM), then review: one reviewer per module (or slice of a large module) gives every candidate of
+          its dossier a verdict with the lines, and records what it finds beyond the metrics
 eval      score analyze runs against analysis/goldens/<repo>/ (recall, serious-item recall, non-problem hits, overlap)
 
   --graph DIR          depgraph output (graph.json, architecture.json)          rules, analyze
@@ -56,10 +59,15 @@ eval      score analyze runs against analysis/goldens/<repo>/ (recall, serious-i
   --lint FILE          lint aggregator findings.json, for the lint_findings tool  analyze
   --scope PART         part to analyse: an entry name of the modules file, e.g. server or client (default server)
   --modules a,b        analyze only these modules (default all of the part)
-  --coverage X         weighted coverage target per unit (default 0.4)
+  --interface NAME     how reviewers work: dossier (default; candidates from signals.json, a verdict each, 7 tools) or
+                       tools (the earlier interface: 17 analysis tools, reading until the coverage target)
+  --candidates N       dossier: most file candidates per unit (default 6)
+  --pairs N            dossier: most module-pair candidates per module (default 3)
+  --free-reads N       dossier: files a reviewer may read beyond its candidates (default 6)
+  --coverage X         tools interface: weighted coverage target per unit (default 0.4)
   --concurrency N      reviewers at a time (default 6)
   --unit-lines N       largest unit in code lines before a module is split (default 12000)
-  --no-review          analyze: deterministic checks only
+  --no-review          analyze: deterministic checks and dossiers only
   --compact-at N       compact a session's context once it passes N tokens, with Jev deciding what to drop
                        (fast-jev-compaction-pi; needs TYPESAFE_API_KEY, else pi's summary on the same model); 0 = off (default)
   --keep-recent N      tokens of the newest context a compaction keeps untouched (default 12000)
@@ -82,6 +90,8 @@ const num = (name: string, min: number, max = Infinity) => {
     return v;
 };
 const opts = { budgetUsd: num('budget-usd', 0.0001), budgetTokens: num('budget-tokens', 1), coverage: num('coverage', 0, 1), concurrency: Math.floor(num('concurrency', 1)), unitLines: num('unit-lines', 100) };
+if (!['dossier', 'tools'].includes(args.interface!)) { console.error(`--interface must be dossier or tools, got ${args.interface}`); process.exit(2); }
+const dossierOpts = { files: Math.floor(num('candidates', 0)), pairs: Math.floor(num('pairs', 0)), freeReads: Math.floor(num('free-reads', 0)) };
 
 if (command === 'eval') { runEval(); process.exit(0); }
 if (!args.graph) { console.log(USAGE); process.exit(2); }
@@ -98,6 +108,7 @@ const run: RunState = {
     budget: { usd: opts.budgetUsd, tokens: opts.budgetTokens },
     evidence: new Map(), findings: [], rejected: [], llmCalls: [], sessions: new Map(), openSubagentSpans: [],
     ruleResults: [], coverageTarget: opts.coverage, units: new Map(), parentSpans: new Map(), compactions: [],
+    interface: args.interface as 'dossier' | 'tools', dossiers: new Map(),
 };
 const compaction = { compactAt: Number(args['compact-at']), keepRecent: Number(args['keep-recent']) };
 if (compaction.compactAt > 0 && !process.env.TYPESAFE_API_KEY) console.log("warning: --compact-at without TYPESAFE_API_KEY: compactions use pi's built-in summary on the session model");
@@ -165,17 +176,32 @@ async function analyze() {
     run.findings.push(...ruleFindings(run, run.ruleResults));
     console.log(`rule checks (${Date.now() - t0} ms): ${run.ruleResults.map((r) => `${r.rule.id} ${r.rule.kind === 'manual' ? 'manual' : r.violations.length}`).join(', ')}`);
     extra.ruleCheckMs = Date.now() - t0;
-    if (args['no-review']) return;
-    // 2. Review: units of the scope, reviewers until the weighted coverage target.
+    extra.interface = run.interface;
     if (args.lint) run.lint = loadLint(args.lint);
-    run.coverage = new Coverage(analysis);
     const units = planUnits(analysis, args.scope!, modules, opts.unitLines);
+    // 2. Dossiers (deterministic): per unit the candidates depgraph's signals name, with their evidence.
+    // Without reviewers a graph built before signals.json existed still gets its rule checks.
+    if (run.interface === 'dossier' && args['no-review'] && !existsSync(path.join(analysis.graphDir, 'signals.json'))) {
+        console.log('note: no signals.json in the graph directory, so no dossiers were built (rebuild the graph with the current depgraph)');
+    } else if (run.interface === 'dossier') {
+        run.signals = loadSignals(analysis.graphDir);
+        if (run.signals.commit && run.signals.commit !== analysis.commit) console.log(`warning: signals.json is for commit ${run.signals.commit}, the graph for ${analysis.commit}`);
+        const text: string[] = [];
+        for (const u of units) { const d = buildDossier(run, u, dossierOpts); run.dossiers!.set(u.id, d); text.push(dossierText(run, u, d).text(), '', '---', ''); }
+        writeFileSync(path.join(outDir, 'dossiers.md'), text.join('\n'));
+        const ds = [...run.dossiers!.values()];
+        extra.dossier = { ...dossierOpts, candidates: ds.reduce((s, d) => s + d.candidates.length, 0) };
+        console.log(`dossiers: ${ds.reduce((s, d) => s + d.candidates.filter((c) => c.type === 'file').length, 0)} file and ${ds.reduce((s, d) => s + d.candidates.filter((c) => c.type === 'pair').length, 0)} module-pair candidates in ${units.length} units (dossiers.md)`);
+    }
+    if (args['no-review']) return;
+    // 3. Review: one reviewer per unit, until every candidate has a verdict (dossier) or the coverage target (tools).
+    run.coverage = new Coverage(analysis);
     if (!units.length) throw new Error(`no files of part ${args.scope}${modules ? ` in modules ${modules.join(', ')}` : ''}`);
     for (const u of units) run.units.set(`planned:${u.id}`, u);
-    console.log(`review: ${units.length} units, ${units.reduce((s, u) => s + u.files.length, 0)} files, ${units.reduce((s, u) => s + u.lines, 0)} lines; target ${(run.coverageTarget * 100).toFixed(0)}% weighted`);
+    console.log(`review (${run.interface}): ${units.length} units, ${units.reduce((s, u) => s + u.files.length, 0)} files, ${units.reduce((s, u) => s + u.lines, 0)} lines${run.interface === 'tools' ? `; target ${(run.coverageTarget * 100).toFixed(0)}% weighted` : ''}`);
     const { runtime, model } = await modelRuntime(args.model!);
     const registryText = run.registry.rules.map((r) => `- ${r.id} [${r.kind}, ${r.origin}]: ${r.statement}${r.review ? ` Review: ${r.review}` : ''}${r.except_from?.length ? ` Exempt: ${r.except_from.join(', ')}` : ''}`).join('\n');
-    const system = prompt('reviewer.md').replaceAll('{{repo}}', analysis.repoName).replaceAll('{{registry}}', `Styles: ${run.registry.styles.map((s) => `${s.name} (${s.part})`).join('; ')}\n\n${registryText}`);
+    const system = prompt(run.interface === 'dossier' ? 'reviewer-dossier.md' : 'reviewer.md').replaceAll('{{repo}}', analysis.repoName).replaceAll('{{registry}}', `Styles: ${run.registry.styles.map((s) => `${s.name} (${s.part})`).join('; ')}\n\n${registryText}`);
     extra.review = await runReview(run, units, { runtime, model, thinking: args.thinking ?? 'medium', concurrency: opts.concurrency, systemPrompt: system, compaction });
     for (const k of [...run.units.keys()]) if (k.startsWith('planned:') && [...run.units.values()].filter((u) => u.id === run.units.get(k)!.id).length > 1) run.units.delete(k);
 }
@@ -219,7 +245,7 @@ function runEval() {
     };
     const results = runs.map((dir) => {
         const fs = JSON.parse(readFileSync(path.join(dir, 'findings.json'), 'utf8'));
-        const conv = (only?: string) => fs.filter((f: any) => !only || f.origin === only).map((f: any) => ({ id: f.id, title: f.title, kind: f.kind, locations: f.locations.map((l: any) => ({ path: l.path, start: l.start_line, end: l.end_line ?? l.start_line })) }));
+        const conv = (only?: string) => fs.filter((f: any) => !only || (only === 'review' ? isReview(f) : f.origin === only)).map((f: any) => ({ id: f.id, title: f.title, kind: f.kind, locations: f.locations.map((l: any) => ({ path: l.path, start: l.start_line, end: l.end_line ?? l.start_line })) }));
         const all = evaluate(goldens, conv(), (p) => a.file(p)?.module ?? null);
         const reviewOnly = evaluate(goldens, conv('review'), (p) => a.file(p)?.module ?? null);
         const serious = all.modules.flatMap((m) => m.detail.filter((d) => impact(goldens.find((g) => g.module === m.module)!.items.find((i) => i.id === d.id)).serious));
@@ -228,12 +254,14 @@ function runEval() {
         return {
             run: path.basename(dir), recall: all.recall, recallReviewOnly: reviewOnly.recall,
             seriousRecall: serious.length ? +(serious.filter((d) => d.found).length / serious.length).toFixed(3) : null, seriousItems: serious.length,
-            nonProblemHits: all.modules.flatMap((m) => m.nonProblemHits).length, reviewFindings: fs.filter((f: any) => f.origin === 'review').length,
+            nonProblemHits: all.modules.flatMap((m) => m.nonProblemHits).length, reviewFindings: fs.filter(isReview).length,
+            discovered: fs.filter((f: any) => f.origin === 'agent-discovered').length, verdicts: fs.filter((f: any) => isReview(f) && f.candidate).length,
+            llmCalls: cost.total.calls, tokens: cost.total.totalTokens, toolCalls: Object.entries(cost.toolCalls ?? {}).reduce((s, [k, v]) => s + (k === 'dossier' ? 0 : (v as number)), 0),
             weightedCoverage: cov?.total?.weighted ?? null, lineCoverage: cov?.total?.lineShare ?? null, cost: +cost.total.cost.toFixed(4), seconds: cost.wallSeconds,
             // Fix first of the run, recomputed with the current formula so that runs of older code compare on the same list:
             // rule-check ids are stable across runs, a review entry is keyed by its primary file.
             top10: fixFirstOf(fs, dir),
-            modules: all.modules, reviewKeys: new Set<string>(fs.filter((f: any) => f.origin === 'review').map((f: any) => `${f.locations[0].path}|${f.kind}`)),
+            modules: all.modules, reviewKeys: new Set<string>(fs.filter(isReview).map((f: any) => `${f.locations[0].path}|${f.kind}`)),
         };
     });
     const jac = (x: Set<string>, y: Set<string>) => { const i = [...x].filter((k) => y.has(k)).length; const u = new Set([...x, ...y]).size; return u ? +(i / u).toFixed(3) : 1; };
@@ -244,8 +272,8 @@ function runEval() {
     const out = { goldens: goldens.map((g) => ({ module: g.module, items: g.items.length, nonProblems: g.non_problems.length })), runs: results.map(({ reviewKeys, top10, ...r }) => ({ ...r, top10: top10 ? [...top10] : null })), overlap, goldenOverlap, items };
     const dest = path.join(runs[0], '..', `eval-${runs.map((r) => path.basename(r)).join('+').slice(0, 120)}.json`);
     writeFileSync(dest, JSON.stringify(out, null, 2) + '\n');
-    console.log('run recall (all / review only / serious) | non-problem hits | review findings | coverage weighted/lines | cost');
-    for (const r of results) console.log(`${r.run}: ${r.recall} / ${r.recallReviewOnly} / ${r.seriousRecall} (${r.seriousItems} serious) | ${r.nonProblemHits} | ${r.reviewFindings} | ${r.weightedCoverage}/${r.lineCoverage} | $${r.cost}`);
+    console.log('run recall (all / review only / serious) | non-problem hits | review findings (beyond the metrics) | coverage weighted/lines | tool calls | cost');
+    for (const r of results) console.log(`${r.run}: ${r.recall} / ${r.recallReviewOnly} / ${r.seriousRecall} (${r.seriousItems} serious) | ${r.nonProblemHits} | ${r.reviewFindings} (${r.discovered}) | ${r.weightedCoverage}/${r.lineCoverage} | ${r.toolCalls} | $${r.cost}`);
     for (const o of overlap) console.log(`overlap ${o.a} ~ ${o.b}: review findings Jaccard ${o.reviewFindingJaccard}, Fix first shared ${o.top10Shared === null ? 'n/a (a run from before findings were grouped and ranked)' : `${o.top10Shared}/${o.top10Size}`}`);
     for (const o of goldenOverlap) console.log(`overlap ${o.a} ~ ${o.b}: golden items found Jaccard ${o.foundItemsJaccard}`);
     console.log(`written: ${dest}`);
