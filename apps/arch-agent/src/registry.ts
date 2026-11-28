@@ -66,8 +66,40 @@ export interface RuleResult { rule: RegistryRule; checked: number; checkedFiles:
 export const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
 export const defaultRegistryPath = (repo: string) => path.join(REPO_ROOT, 'analysis', 'rules', `${repo.toLowerCase()}.yml`);
 
+/** Fields each rule kind uses; the rest is dropped by normaliseRule. */
+const KIND_FIELDS: Record<string, string[]> = {
+    dependency: ['from', 'to', 'allow', 'relation', 'except_from', 'except_to', 'edge_kinds'],
+    content: ['files', 'forbid', 'require', 'except_from'],
+    cycle: ['files', 'level', 'except_from'],
+    manual: ['review'],
+};
+const COMMON = ['id', 'style', 'origin', 'source', 'statement', 'rationale', 'kind'];
+const empty = (v: unknown) => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);
+
+function normaliseSelector(s: any): any {
+    if (!isObj(s)) return s;
+    return Object.fromEntries(Object.entries(s).filter(([, v]) => !empty(v)));
+}
+
+/** Drops empty values and the fields the rule's kind does not use (models tend to fill every optional field). */
+export function normaliseRule(r: any): any {
+    if (!isObj(r)) return r;
+    const keep = [...COMMON, ...(KIND_FIELDS[r.kind] ?? [])];
+    const out: any = {};
+    for (const k of keep) {
+        let v = r[k];
+        if (['from', 'to', 'files'].includes(k)) v = normaliseSelector(v);
+        if (k === 'allow' && Array.isArray(v)) v = v.map(normaliseSelector).filter((x: any) => isObj(x) && Object.keys(x).length);
+        if (k === 'relation' && v === 'any') continue;
+        if (k === 'edge_kinds' && Array.isArray(v) && v.length === 1 && v[0] === 'import') continue;
+        if (!empty(v) && !(isObj(v) && !Object.keys(v).length && k !== 'from' && k !== 'to' && k !== 'files')) out[k] = v;
+    }
+    return out;
+}
+
 export function loadRegistry(file: string): Registry {
     const raw = parseYaml(readFileSync(file, 'utf8'));
+    if (Array.isArray(raw?.rules)) raw.rules = raw.rules.map(normaliseRule);
     const errors = validateRegistry(raw);
     if (errors.length) throw new Error(`${path.basename(file)}:\n- ${errors.join('\n- ')}`);
     return raw as Registry;
@@ -221,7 +253,7 @@ export function checkRule(a: Analysis, r: RegistryRule): RuleResult {
             res.checkedFiles = units.size;
         } else if (r.kind === 'content') {
             const sel = selectorMatcher(a, r.files!), ex = globsRe(r.except_from);
-            const re = new RegExp(r.forbid ?? r.require!);
+            const re = new RegExp(r.forbid || r.require!);
             for (const f of a.visibleFiles()) {
                 if (!sel(f) || ex?.test(f.path)) continue;
                 const n = a.lineCount(f.path);

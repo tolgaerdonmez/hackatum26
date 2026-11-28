@@ -11,7 +11,7 @@ import { Type } from 'typebox';
 import { getRun, writeJson, type RunState } from './run-state.ts';
 import * as T from './tools.ts';
 import { normalise } from './analysis.ts';
-import { checkRule, validateRegistry, validateRule as validateRegistryRule, type RegistryRule } from './registry.ts';
+import { checkRule, normaliseRule, validateRegistry, validateRule as validateRegistryRule, type RegistryRule } from './registry.ts';
 
 type Exec = (params: any, ctx: any) => T.Out;
 
@@ -153,6 +153,7 @@ export default function archAgentExtension(pi: ExtensionAPI) {
         'Runs one draft registry rule deterministically over the whole scope: dependencies (or lines, or module pairs) checked, violations, the first violations with file:line. Use it to test a rule before recording it; a rule that checks nothing selects the wrong files.',
         Type.Object({ rule: RULE, limit: OptNum('violations listed (default 15)') }), (p) => {
             const o = new T.Out();
+            p.rule = normaliseRule(p.rule);
             const errs = validateRule(p.rule);
             if (errs.length) { o.push(`invalid rule:\n- ${errs.join('\n- ')}`); return o; }
             describeResult(o, checkRule(A(), p.rule), p.limit ?? 15);
@@ -173,6 +174,7 @@ export default function archAgentExtension(pi: ExtensionAPI) {
         execute: async (_id: string, p: any) => {
             const run = getRun();
             const a = run.analysis;
+            p.rules = p.rules.map(normaliseRule);
             const reg = { version: 1 as const, repo: a.repoName, commit: a.commit.slice(0, 10), derived_by: 'arch-agent rules', reviewed: false, notes: p.notes, styles: p.styles, rules: p.rules };
             const errors = validateRegistry(reg);
             const results = errors.length ? [] : p.rules.map((r: RegistryRule) => checkRule(a, r));

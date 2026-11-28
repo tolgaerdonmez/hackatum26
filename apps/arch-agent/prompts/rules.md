@@ -13,7 +13,7 @@ Method:
    - content: files selector plus forbid or require regex (annotation or naming rules);
    - cycle: files selector and level module or package (mutual dependencies);
    - manual: rules that need judgement (business logic in controllers, god classes, responsibilities in the wrong module), with review saying what a reviewer looks for.
-   Test every non-manual rule with check_rule before recording it. A rule that checks 0 dependencies selects the wrong files; a rule with an implausible number of violations probably misses an exemption the repository makes. Fix the selectors rather than dropping the rule.
+   Test every non-manual rule with check_rule before recording it. A rule that checks 0 dependencies selects the wrong files. A declared rule whose test runs in the repository's CI should show close to 0 violations: hundreds mean the selector, the regex or an exemption is wrong (look at the first violations it lists and read one). Fix the selectors rather than dropping the rule; when the mechanical check cannot match the test's semantics, make the rule manual.
 6. Call record_registry with all styles and rules (typically 10 to 30 rules for a large repository). If it rejects, fix exactly what it lists. Then reply with a short summary: styles, rules by origin, what you left out and why.
 
 Evidence: cite real paths and lines only; never invent a source line. The statement says in plain words what the rule forbids or requires and where it applies.
