@@ -13,7 +13,8 @@ import { Analysis } from './analysis.ts';
 import { Coverage } from './coverage.ts';
 import { checkGolden, evaluate, loadGoldens } from './goldens.ts';
 import { checkRule, defaultRegistryPath, loadRegistry, REPO_ROOT, toYaml } from './registry.ts';
-import { costSummary, ruleFindings, writeReport } from './report.ts';
+import { costSummary, fixFirst, fixFirstKey, ownerModules, ruleFindings, writeReport } from './report.ts';
+import { rank } from './rank.ts';
 import { planUnits, prompt, runReview } from './review.ts';
 import { setRun, type RunState } from './run-state.ts';
 import { APP, modelRuntime, newSession } from './session.ts';
@@ -208,6 +209,14 @@ function runEval() {
         const loc = files[0]?.loc ?? 0;
         return { dependents: dependents.size, modules: mods.size, primaryLoc: loc, serious: mods.size >= 2 || dependents.size >= 20 || loc >= 800 || it.kind === 'cycle' };
     };
+    const fixFirstOf = (fs: any[], dir: string) => {
+        const m = JSON.parse(readFileSync(path.join(dir, 'run.json'), 'utf8'));
+        const mods: string[] | null = m.modules ?? (/ modules (.+)$/.exec(m.scope ?? '')?.[1].split(',').map((x: string) => x.trim()) ?? null);
+        // Runs made before findings were grouped per fix (cycle findings without a pair) cannot be re-ranked.
+        if (fs.some((f: any) => f.origin === 'rule-check' && f.kind === 'cycle' && !f.pair)) return null;
+        rank(a, fs);
+        return new Set<string>(fixFirst(fs, mods, (f) => ownerModules({ analysis: a } as any, f)).picked.map(fixFirstKey));
+    };
     const results = runs.map((dir) => {
         const fs = JSON.parse(readFileSync(path.join(dir, 'findings.json'), 'utf8'));
         const conv = (only?: string) => fs.filter((f: any) => !only || f.origin === only).map((f: any) => ({ id: f.id, title: f.title, kind: f.kind, locations: f.locations.map((l: any) => ({ path: l.path, start: l.start_line, end: l.end_line ?? l.start_line })) }));
@@ -221,23 +230,23 @@ function runEval() {
             seriousRecall: serious.length ? +(serious.filter((d) => d.found).length / serious.length).toFixed(3) : null, seriousItems: serious.length,
             nonProblemHits: all.modules.flatMap((m) => m.nonProblemHits).length, reviewFindings: fs.filter((f: any) => f.origin === 'review').length,
             weightedCoverage: cov?.total?.weighted ?? null, lineCoverage: cov?.total?.lineShare ?? null, cost: +cost.total.cost.toFixed(4), seconds: cost.wallSeconds,
-            // Top 10 by rank: rule-check ids are stable across runs; a review finding is keyed by its primary file and kind.
-            ranked: fs.some((f: any) => typeof f.rank === 'number'),
-            top10: new Set<string>([...fs].sort((x: any, y: any) => (x.rank ?? 1e9) - (y.rank ?? 1e9)).slice(0, 10).map((f: any) => (f.origin === 'review' ? `review|${f.locations[0].path}|${f.kind}` : f.id))),
+            // Fix first of the run, recomputed with the current formula so that runs of older code compare on the same list:
+            // rule-check ids are stable across runs, a review entry is keyed by its primary file.
+            top10: fixFirstOf(fs, dir),
             modules: all.modules, reviewKeys: new Set<string>(fs.filter((f: any) => f.origin === 'review').map((f: any) => `${f.locations[0].path}|${f.kind}`)),
         };
     });
     const jac = (x: Set<string>, y: Set<string>) => { const i = [...x].filter((k) => y.has(k)).length; const u = new Set([...x, ...y]).size; return u ? +(i / u).toFixed(3) : 1; };
-    const overlap = results.flatMap((r, i) => results.slice(i + 1).map((s) => ({ a: r.run, b: s.run, reviewFindingJaccard: jac(r.reviewKeys, s.reviewKeys), top10Shared: r.ranked && s.ranked ? [...r.top10].filter((k) => s.top10.has(k)).length : null })));
+    const overlap = results.flatMap((r, i) => results.slice(i + 1).map((s) => ({ a: r.run, b: s.run, reviewFindingJaccard: jac(r.reviewKeys, s.reviewKeys), top10Shared: r.top10 && s.top10 ? [...r.top10].filter((k) => s.top10!.has(k)).length : null, top10Size: Math.max(r.top10?.size ?? 0, s.top10?.size ?? 0) })));
     const found = (r: any) => new Set<string>(r.modules.flatMap((m: any) => m.detail.filter((d: any) => d.found).map((d: any) => d.id)));
     const goldenOverlap = results.flatMap((r, i) => results.slice(i + 1).map((s) => ({ a: r.run, b: s.run, foundItemsJaccard: jac(found(r), found(s)) })));
     const items = goldens.flatMap((g) => g.items.map((it) => ({ id: it.id, kind: it.kind, summary: it.summary, ...impact(it), foundIn: results.filter((r) => found(r).has(it.id)).map((r) => r.run) })));
-    const out = { goldens: goldens.map((g) => ({ module: g.module, items: g.items.length, nonProblems: g.non_problems.length })), runs: results.map(({ reviewKeys, top10, ...r }) => ({ ...r, top10: [...top10] })), overlap, goldenOverlap, items };
+    const out = { goldens: goldens.map((g) => ({ module: g.module, items: g.items.length, nonProblems: g.non_problems.length })), runs: results.map(({ reviewKeys, top10, ...r }) => ({ ...r, top10: top10 ? [...top10] : null })), overlap, goldenOverlap, items };
     const dest = path.join(runs[0], '..', `eval-${runs.map((r) => path.basename(r)).join('+').slice(0, 120)}.json`);
     writeFileSync(dest, JSON.stringify(out, null, 2) + '\n');
     console.log('run recall (all / review only / serious) | non-problem hits | review findings | coverage weighted/lines | cost');
     for (const r of results) console.log(`${r.run}: ${r.recall} / ${r.recallReviewOnly} / ${r.seriousRecall} (${r.seriousItems} serious) | ${r.nonProblemHits} | ${r.reviewFindings} | ${r.weightedCoverage}/${r.lineCoverage} | $${r.cost}`);
-    for (const o of overlap) console.log(`overlap ${o.a} ~ ${o.b}: review findings Jaccard ${o.reviewFindingJaccard}, top 10 shared ${o.top10Shared === null ? 'n/a (a run without ranks, made before ranking existed)' : `${o.top10Shared}/10`}`);
+    for (const o of overlap) console.log(`overlap ${o.a} ~ ${o.b}: review findings Jaccard ${o.reviewFindingJaccard}, Fix first shared ${o.top10Shared === null ? 'n/a (a run from before findings were grouped and ranked)' : `${o.top10Shared}/${o.top10Size}`}`);
     for (const o of goldenOverlap) console.log(`overlap ${o.a} ~ ${o.b}: golden items found Jaccard ${o.foundItemsJaccard}`);
     console.log(`written: ${dest}`);
 }

@@ -6,14 +6,15 @@
  *   dependency (one finding per forbidden target file):  w x log2(1 + importing files) x (1 + hotspot(target))
  *   cycle (one finding per unit pair):                   w x level x log2(1 + imports kept) x (1 + 1 / imports to cut)
  *   content (one finding per file):                      w x log2(1 + matching lines) x (1 + hotspot(file))
- *   review (a reviewer's confirmed problem):             c x log2(2 + fan-in + fan-out of primary) x (1 + hotspot(primary)) x (1 + 0.25 x min(4, modules depending on primary - 1))
+ *   review (a reviewer's confirmed problem):             log2(2 + fan-in + fan-out of primary) x (1 + hotspot(primary)) x (1 + 0.25 x min(4, modules depending on primary - 1))
  *
  * w is the weight of the rule's origin (declared 1, rubric 0.6, inferred 0.4), level is 1 for module cycles and 0.5 for
- * package cycles, hotspot is depgraph's 0..1 churn x complexity score, and c the reviewer's confidence in three buckets
- * (>= 0.8: 1, >= 0.6: 0.8, else 0.6) so that small differences in a model's confidence do not reorder findings.
- * A rule-check finding a reviewer confirmed in the code (same import lines or target) is worth x 1.25 and lists the review
- * finding; that review finding is then shown under it instead of being ranked a second time.
- * Imports used only in comments (Javadoc {@link}) do not count. Ties are broken by id.
+ * package cycles, hotspot is depgraph's 0..1 churn x complexity score. A review finding's primary file is the cited file
+ * of the reviewed module with the highest structural weight, not the model's first location, and the model's confidence
+ * is shown but not scored: what a reviewer reports changes between runs, how a file ranks does not.
+ * A review finding that cites the same import line or forbidden target as a rule-check finding "confirms" it; both stay
+ * ranked on their own scores and point at each other. Imports used only in comments (Javadoc {@link}) do not count.
+ * Ties are broken by id.
  */
 import { createHash } from 'node:crypto';
 import path from 'node:path';
@@ -61,8 +62,28 @@ function fileImpact(a: Analysis, primary: string | undefined, paths: string[]) {
     };
 }
 
-/** Impact and score of one finding (rule-check or review); sets finding.impact and finding.score. */
-const confidenceBucket = (c: number | undefined) => ((c ?? 0.5) >= 0.8 ? 1 : (c ?? 0.5) >= 0.6 ? 0.8 : 0.6);
+/** Structural weight of a review finding's primary file: what fixing a problem there is worth. */
+export function reviewFileScore(a: Analysis, p: string | undefined): number {
+    const f = p ? a.file(p) : undefined;
+    if (!f) return 0;
+    const fanIn = new Set(a.inc[f.i].map((e) => e.from)).size, fanOut = new Set(a.out[f.i].map((e) => e.to)).size;
+    const depMods = new Set([f.module, ...a.inc[f.i].map((e) => a.files[e.from].module)].filter(Boolean)).size;
+    return Math.log2(2 + fanIn + fanOut) * (1 + +(a.metric('hotspot', f.i) ?? 0)) * (1 + 0.25 * Math.min(4, Math.max(0, depMods - 1)));
+}
+
+/**
+ * Puts a review finding's primary location first: the cited file of the reviewed module (else any cited file) with the
+ * highest structural weight, ties by path. Makes the score independent of the order a model listed its locations in.
+ */
+export function choosePrimary(a: Analysis, f: any): void {
+    if (f.origin !== 'review' || !f.locations?.length || f.primary_chosen) return;
+    const unitModule = typeof f.unit === 'string' ? f.unit.split('/')[0] : null;
+    const own = f.locations.filter((l: any) => a.file(l.path)?.module === unitModule);
+    const pool = own.length ? own : f.locations;
+    const best = [...pool].sort((x: any, y: any) => reviewFileScore(a, y.path) - reviewFileScore(a, x.path) || x.path.localeCompare(y.path) || x.start_line - y.start_line)[0];
+    f.locations = [best, ...f.locations.filter((l: any) => l !== best)];
+    f.primary_chosen = true;
+}
 
 /** Impact and score of one finding (rule-check or review); sets finding.impact and finding.score. */
 export function scoreFinding(a: Analysis, f: any): void {
@@ -74,8 +95,9 @@ export function scoreFinding(a: Analysis, f: any): void {
     if (f.origin === 'rule-check' && f.kind === 'cycle') {
         const p = f.pair;
         const fi = fileImpact(a, all[0]?.target_path ?? all[0]?.path, paths);
-        impact = { ...fi, modules: f.level === 'package' ? fi.modules : 2, effort: p.cutCount };
-        score = w * (f.level === 'package' ? 0.5 : 1) * Math.log2(1 + p.keepCount) * (1 + 1 / p.cutCount);
+        const cut = p.codeCutCount ?? p.cutCount;
+        impact = { ...fi, modules: f.level === 'package' ? fi.modules : 2, effort: cut };
+        score = cut ? w * (f.level === 'package' ? 0.5 : 1) * Math.log2(1 + p.keepCount) * (1 + 1 / cut) : 0;
     } else if (f.origin === 'rule-check' && f.kind === 'forbidden_dependency') {
         const target = all[0]?.target_path;
         const fi = fileImpact(a, target, paths);
@@ -89,13 +111,11 @@ export function scoreFinding(a: Analysis, f: any): void {
     } else {
         const fi = fileImpact(a, all[0]?.path, paths);
         const pf = all[0] ? a.file(all[0].path) : undefined;
-        const fanOut = pf ? new Set(a.out[pf.i].map((e) => e.to)).size : 0;
         // Modules that depend on the primary file, from the graph (not the modules a model chose to cite).
         const depMods = pf ? new Set([pf.module, ...a.inc[pf.i].map((e) => a.files[e.from].module)].filter(Boolean)).size : 1;
         impact = { ...fi, modules: Math.max(fi.modules, depMods), effort: all.length };
-        score = confidenceBucket(f.confidence) * Math.log2(2 + fi.dependents + fanOut) * (1 + fi.hotspot) * (1 + 0.25 * Math.min(4, Math.max(0, depMods - 1)));
+        score = reviewFileScore(a, all[0]?.path);
     }
-    if (f.confirmed_by?.length) score *= 1.25;
     if (f.comment_only) score = 0;
     f.impact = { ...impact, hotspot: r3(impact.hotspot) };
     f.score = r3(score);
@@ -120,7 +140,10 @@ export function relate(findings: any[]): void {
         if (r.origin !== 'review') continue;
         const hits = new Set<any>();
         for (const l of r.locations ?? []) {
-            for (const k of [l.import_line, l.start_line]) for (const f of byLine.get(`${l.path}:${k}`) ?? []) if (!l.target_path || f.locations.some((x: any) => x.target_path === l.target_path)) hits.add(f);
+            // The import line itself, or any line of a short range (at most 10 lines) that contains it.
+            const end = l.end_line ?? l.start_line;
+            const ks = l.import_line !== undefined ? [l.import_line] : end - l.start_line <= 10 ? Array.from({ length: end - l.start_line + 1 }, (_, k) => l.start_line + k) : [l.start_line];
+            for (const k of ks) for (const f of byLine.get(`${l.path}:${k}`) ?? []) if (!l.target_path || f.locations.some((x: any) => x.target_path === l.target_path)) hits.add(f);
             if (l.target_path) for (const f of byTarget.get(l.target_path) ?? []) hits.add(f);
         }
         r.confirms = [...hits].map((f) => f.id).sort();
@@ -131,6 +154,7 @@ export function relate(findings: any[]): void {
 
 /** Ranks findings in place by score (then id) and sets finding.rank (1-based). */
 export function rank(a: Analysis, findings: any[]): any[] {
+    for (const f of findings) choosePrimary(a, f);
     relate(findings);
     for (const f of findings) scoreFinding(a, f);
     findings.sort((x, y) => y.score - x.score || x.id.localeCompare(y.id));

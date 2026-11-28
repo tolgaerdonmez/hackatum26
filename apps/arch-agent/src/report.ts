@@ -93,13 +93,18 @@ export function ruleFindings(run: RunState, results: RuleResult[]) {
     for (const r of results) {
         if (r.rule.kind === 'cycle') {
             for (const v of r.violations) {
-                const p = v.pair!;
+                const locations = v.cut!.map((c) => ({ path: c.path, start_line: c.line, end_line: c.line, target_path: c.target, import_line: c.line, ...(commentOnly(c.path, c.target) ? { comment_only: true } : {}) }));
+                const code = locations.filter((l) => !l.comment_only).length;
+                const p = { ...v.pair!, codeCutCount: code };
+                const docs = p.cutCount - code;
+                const cutText = `${plural(code, 'import')} ${p.cut[0]} → ${p.cut[1]}`;
                 out.push({
                     id: stableId('C', r.rule.id, ...p.units), ...base(r), level: r.rule.level ?? 'module', pair: p,
-                    title: v.text,
-                    explanation: `${p.units[0]} and ${p.units[1]} depend on each other: ${plural(p.keepCount, 'import')} ${p.keep[0]} → ${p.keep[1]} and ${plural(p.cutCount, 'import')} ${p.cut[0]} → ${p.cut[1]}. Either can no longer change or be tested without the other.`,
-                    suggested_fix: `Remove the ${plural(p.cutCount, 'import')} ${p.cut[0]} → ${p.cut[1]} (move the used type into ${p.cut[1]}'s api/dto or invert the dependency with an interface or event).`,
-                    locations: v.cut!.map((c) => ({ path: c.path, start_line: c.line, end_line: c.line, target_path: c.target, import_line: c.line, ...(commentOnly(c.path, c.target) ? { comment_only: true } : {}) })),
+                    ...(code === 0 ? { comment_only: true } : {}),
+                    title: code === 0 ? `${p.cut[0]} → ${p.cut[1]} imports used only in comments close a cycle with ${p.cut[1]} (${p.keepCount} imports the other way)` : `Cut ${cutText} (${p.keepCount} the other way)`,
+                    explanation: `${p.units[0]} and ${p.units[1]} depend on each other: ${plural(p.keepCount, 'import')} ${p.keep[0]} → ${p.keep[1]} and ${plural(p.cutCount, 'import')} ${p.cut[0]} → ${p.cut[1]}${docs ? `, of which ${docs} ${docs === 1 ? 'is' : 'are'} used only in comments` : ''}. Either can no longer change or be tested without the other.`,
+                    suggested_fix: code === 0 ? `Remove the imports used only in Javadoc (or use fully qualified {@link} references).` : `Remove the ${cutText} (move the used type into ${p.cut[1]}'s api/dto or invert the dependency with an interface or event)${docs ? ` and the ${docs} only used in comments` : ''}.`,
+                    locations,
                     modules: [...new Set(v.cut!.flatMap((c) => [mod(c.path), mod(c.target)]).filter(Boolean))],
                 });
             }
@@ -107,20 +112,23 @@ export function ruleFindings(run: RunState, results: RuleResult[]) {
             const byTarget = new Map<string, Violation[]>();
             for (const v of r.violations) (byTarget.get(v.target!) ?? byTarget.set(v.target!, []).get(v.target!)!).push(v);
             for (const [t, vs] of byTarget) {
-                const importers = [...new Set(vs.map((v) => v.path))];
                 const tm = mod(t);
+                const locations = [...vs].sort((x, y) => x.path.localeCompare(y.path) || x.line - y.line).map((v) => ({ path: v.path, start_line: v.line, end_line: v.line, target_path: t, import_line: v.line, ...(commentOnly(v.path, t) ? { comment_only: true } : {}) }));
+                const onlyComments = locations.every((l) => l.comment_only);
+                // Count the importers that use the target in code; all of them when every import is comment-only.
+                const counted = onlyComments ? locations : locations.filter((l) => !l.comment_only);
+                const importers = [...new Set(counted.map((l) => l.path))];
+                const docFiles = new Set(locations.filter((l) => l.comment_only).map((l) => l.path)).size;
                 const from = [...new Set(importers.map(mod).filter(Boolean))].sort();
                 const who = `${plural(importers.length, 'file')}${from.length && !from.includes(tm!) ? ` in ${from.length === 1 ? from[0] : plural(from.length, 'other module')}` : ''}`;
                 const verb = importers.length === 1 ? 'imports' : 'import';
-                const locations = [...vs].sort((x, y) => x.path.localeCompare(y.path) || x.line - y.line).map((v) => ({ path: v.path, start_line: v.line, end_line: v.line, target_path: t, import_line: v.line, ...(commentOnly(v.path, t) ? { comment_only: true } : {}) }));
-                const onlyComments = locations.every((l) => l.comment_only);
                 out.push({
                     id: stableId('D', r.rule.id, t), ...base(r),
                     title: r.rule.relation === 'cross_module' && tm
                         ? `${who} ${verb} ${tm}'s internal ${path.basename(t)} instead of its api`
                         : `${who} ${verb} ${path.basename(t)}${tm ? ` (${tm})` : ''}, which ${r.rule.id} forbids`,
                     ...(onlyComments ? { comment_only: true } : {}),
-                    explanation: `${r.rule.statement} ${path.basename(t)} is imported ${plural(vs.length, 'time')} by ${plural(importers.length, 'file')}${from.length ? ` in ${from.join(', ')}` : ''}.${onlyComments ? ' Every one of these imports is used only in comments (Javadoc), so this is likely a false positive: remove the imports or use fully qualified {@link} references.' : locations.some((l) => l.comment_only) ? ` ${locations.filter((l) => l.comment_only).length} of them are used only in comments and do not count.` : ''}`,
+                    explanation: `${r.rule.statement} ${path.basename(t)} is imported in code by ${plural(importers.length, 'file')}${from.length ? ` in ${from.join(', ')}` : ''}.${onlyComments ? ' Every one of these imports is used only in comments (Javadoc), so this is likely a false positive: remove the imports or use fully qualified {@link} references.' : docFiles ? ` ${plural(docFiles, 'more file imports', 'more files import')} it only for comments; ${docFiles === 1 ? 'it does' : 'they do'} not count.` : ''}`,
                     suggested_fix: `Make ${path.basename(t)} reachable the allowed way (for module boundaries: an api or dto type of ${tm ?? 'its module'}), then switch the importers to it.`,
                     locations,
                     modules: [...new Set([tm, ...from].filter(Boolean))],
@@ -171,13 +179,13 @@ export function writeReport(run: RunState, extra: Record<string, unknown> = {}):
     writeJson(run, 'evidence.json', [...run.evidence.values()].map((e) => ({ id: e.id, tool: e.tool, args: e.args, session: run.sessions.get(e.sessionId)?.agent ?? e.sessionId, paths: e.paths.size, locations: e.lines.size, chars: e.chars })));
     writeJson(run, 'rejected.json', run.rejected);
     writeJson(run, 'run.json', {
-        runId: run.runId, mode: run.mode, repo: run.analysis.repoName, commit: run.analysis.commit, scope: run.scope,
+        runId: run.runId, mode: run.mode, repo: run.analysis.repoName, commit: run.analysis.commit, scope: run.scope, part: run.part, modules: run.modules,
         // Relative to this run directory, so a moved checkout of this repository can still be scored.
         graphDir: path.relative(run.outDir, run.analysis.graphDir).split(path.sep).join('/'),
         ignore: run.analysis.ignore?.source ?? null, registry: run.registry ? `${run.registry.repo} (${run.registry.rules.length} rules)` : null,
         budgetExceeded: run.budgetExceeded ?? null, ...extra,
         counts: { findings: run.findings.length, ruleCheckFindings: run.findings.filter((f) => f.origin === 'rule-check').length, ruleViolations: run.ruleResults.reduce((s, r) => s + r.violations.length, 0), reviewFindings: run.findings.filter((f) => f.origin === 'review').length, rejectedWrites: run.rejected.length, evidence: run.evidence.size },
-        top10: fixFirst(run).picked.map((f) => f.id),
+        top10: fixFirst(run.findings, run.modules, (f) => ownerModules(run, f)).picked.map(fixFirstKey),
     });
     writeFileSync(path.join(run.outDir, 'findings.md'), markdown(run, cov, extra));
 }
@@ -203,22 +211,26 @@ function locList(f: any, max: number): string[] {
 
 function impactText(f: any) {
     const i = f.impact ?? {};
-    if (f.kind === 'cycle' && f.pair) return `cut ${plural(f.pair.cutCount, 'import')}, ${f.pair.keepCount} the other way`;
+    if (f.kind === 'cycle' && f.pair) return `cut ${plural(f.pair.codeCutCount ?? f.pair.cutCount, 'import')}, ${f.pair.keepCount} the other way`;
     const parts = [];
-    if (f.kind === 'forbidden_dependency') parts.push(`${plural(i.effort, 'importing file')}`, `${i.dependents} dependents of the target`);
-    else parts.push(`${i.dependents} dependents`, `${i.loc} LOC`);
+    if (f.kind === 'forbidden_dependency') parts.push(`${plural(i.effort, 'importing file')}`, `${plural(i.dependents, 'dependent')} of the target`);
+    else parts.push(plural(i.dependents, 'dependent'), `${i.loc} LOC`);
     if (i.modules > 1) parts.push(`${i.modules} modules`);
     if (i.hotspot > 0) parts.push(`hotspot ${i.hotspot.toFixed(2)}`);
     return parts.join(', ');
 }
 
-function findingBlock(run: RunState, f: any, maxLocs: number): string[] {
-    const L = [`#### ${f.rank}. ${esc(f.title)}`, ''];
-    L.push(`\`${f.id}\` · ${f.origin} · ${f.kind}${f.rule_id ? ` · rule \`${f.rule_id}\`${f.rule_origin ? ` (${f.rule_origin})` : ''}` : ''} · score ${f.score} (${impactText(f)})${f.origin === 'review' ? ` · confidence ${f.confidence}` : ''}`, '');
+function findingBlock(run: RunState, f: any, maxLocs: number, position?: number): string[] {
+    const L = [`#### ${position ? `${position}. ` : `${f.rank}. `}${esc(f.title)}`, ''];
+    L.push(`\`${f.id}\` · overall rank ${f.rank} of ${run.findings.length} · ${f.origin} · ${f.kind}${f.rule_id ? ` · rule \`${f.rule_id}\`${f.rule_origin ? ` (${f.rule_origin})` : ''}` : ''} · score ${f.score} (${impactText(f)})${f.origin === 'review' ? ` · reviewer confidence ${f.confidence}` : ''}`, '');
     L.push(f.explanation, '', ...locList(f, maxLocs), '', `**Fix:** ${f.suggested_fix}`, '');
     for (const id of f.confirmed_by ?? []) {
         const r = run.findings.find((x) => x.id === id);
-        if (r) L.push(`**Confirmed in the code by a reviewer** (\`${r.id}\`, confidence ${r.confidence}): ${esc(r.title)}. ${r.explanation}`, '', ...locList(r, 3), '');
+        if (r) L.push(`**Confirmed in the code by a reviewer** (\`${r.id}\`, overall rank ${r.rank}, confidence ${r.confidence}): ${esc(r.title)}. ${r.explanation}`, '', ...locList(r, 3), '');
+    }
+    for (const id of f.confirms ?? []) {
+        const x = run.findings.find((y) => y.id === id);
+        if (x) L.push(`Confirms the rule-check finding \`${x.id}\` (overall rank ${x.rank}): ${esc(x.title)}.`, '');
     }
     return L;
 }
@@ -249,22 +261,38 @@ function moduleRows(run: RunState) {
     });
 }
 
-/** Fix first: the highest-ranked findings, at most three per rule, review findings already shown under a rule finding left out. */
-function fixFirst(run: RunState, n = 10) {
-    const scope = run.modules ? new Set(run.modules) : null;
-    const perRule = new Map<string, number>();
-    const picked: any[] = [], capped = new Map<string, number>();
-    for (const f of run.findings) {
-        if (f.comment_only || f.confirms?.length) continue;
-        if (scope && !(f.modules ?? []).some((m: string) => scope.has(m))) continue;
-        const key = f.rule_id && f.origin === 'rule-check' ? f.rule_id : null;
-        if (key && (perRule.get(key) ?? 0) >= 3) { if (picked.length < n) capped.set(key, (capped.get(key) ?? 0) + 1); continue; }
-        if (picked.length >= n) break;
-        picked.push(f);
-        if (key) perRule.set(key, (perRule.get(key) ?? 0) + 1);
+/**
+ * Fix first: half from the rule checks (deterministic, at most three per rule), half from the review (one per primary
+ * file, so the same problem area keeps its slot when a reviewer words it differently). A run without review findings
+ * fills every slot from the rule checks. Comment-only findings are left out; with --modules only findings that involve
+ * those modules count.
+ */
+export function fixFirst(findings: any[], modules: string[] | null, owners: (f: any) => string[] = () => [], n = 10) {
+    const scope = modules ? new Set(modules) : null;
+    const inScope = (f: any) => !scope || [...(f.modules ?? []), ...owners(f)].some((m: string) => scope.has(m));
+    const reviewPool: any[] = [], seenFiles = new Set<string>();
+    for (const f of findings) {
+        if (f.origin !== 'review' || !inScope(f)) continue;
+        const key = f.locations?.[0]?.path ?? f.id;
+        if (seenFiles.has(key)) continue;
+        seenFiles.add(key); reviewPool.push(f);
     }
-    return { picked, capped };
+    const perRule = new Map<string, number>(), capped = new Map<string, number>();
+    const rulePool: any[] = [];
+    for (const f of findings) {
+        if (f.origin !== 'rule-check' || f.comment_only || !inScope(f)) continue;
+        const k = f.rule_id;
+        if ((perRule.get(k) ?? 0) >= 3) { if (rulePool.length < n) capped.set(k, (capped.get(k) ?? 0) + 1); continue; }
+        if (rulePool.length >= n) break;
+        rulePool.push(f); perRule.set(k, (perRule.get(k) ?? 0) + 1);
+    }
+    const nReview = Math.min(reviewPool.length, Math.floor(n / 2));
+    const rules = rulePool.slice(0, n - nReview);
+    return { rules, review: reviewPool.slice(0, nReview), picked: [...rules, ...reviewPool.slice(0, nReview)], capped };
 }
+
+/** Key of a Fix-first entry that stays comparable across runs: a rule-check id, or a review finding's primary file. */
+export const fixFirstKey = (f: any) => (f.origin === 'review' ? `review|${f.locations?.[0]?.path}` : f.id);
 
 function markdown(run: RunState, cov: ReturnType<typeof coverageSummary>, extra: Record<string, any>): string {
     const a = run.analysis;
@@ -278,28 +306,33 @@ function markdown(run: RunState, cov: ReturnType<typeof coverageSummary>, extra:
     const status = String(extra.status ?? 'finished');
     L.push(`# Architecture findings: ${a.repoName} @ ${a.commit.slice(0, 10)}`, '');
     L.push(`Run \`${run.runId}\`. Rule checks: the whole ${run.part} part. Review: ${reviewed ? (run.modules ? `modules ${run.modules.join(', ')}` : `every ${run.part} module`) : 'skipped'}. **${run.findings.length} findings**: ${checks.length} from the rule registry (grouping ${violations} rule violations into one finding per forbidden target file, per cycle pair and per file for content rules) and ${reviewed ? `${review.length} from the code review` : 'none from the code review'}. LLM calls ${c.calls}, ${c.totalTokens} tokens, $${c.cost.toFixed(4)} (catalog price).`);
-    L.push('', `Findings are ranked deterministically from depgraph's metrics (rule origin, importing files, cycle cut size, fan-in and fan-out, hotspot; formula in \`src/rank.ts\`). Reviewers only report problems and a confidence; they do not order them. Every location links to the code at ${a.commit.slice(0, 10)} and to the file in depgraph's viewer.`);
+    L.push('', `Findings are ranked deterministically from depgraph's metrics (rule origin, importing files, cycle cut size, fan-in and fan-out, hotspot; formula in \`src/rank.ts\`). Reviewers report problems; their order comes from the structural weight of the file a problem sits in (fan-in, fan-out, hotspot, depending modules), not from the model, and the model's confidence is shown but not scored. Every location links to the code at ${a.commit.slice(0, 10)} and to the file in depgraph's viewer.`);
     if (status !== 'finished') L.push('', `**Run status: ${status}.** The findings below are what was recorded before it stopped.`);
     const failed = ((extra.review ?? []) as any[]).filter((r) => r.status !== 'done');
     if (failed.length) L.push('', `**Units not reviewed completely:** ${failed.map((r) => `${r.unit} (${r.status})`).join(', ')}.`);
 
-    const { picked, capped } = fixFirst(run);
-    L.push('', '## Fix first', '', `The ${picked.length} highest-ranked findings${run.modules ? ` that involve ${run.modules.join(', ')}` : ''}, at most three per rule.`, '', '| # | Finding | Kind | Impact | Where |', '| ---: | --- | --- | --- | --- |');
-    for (const f of picked) {
+    const { picked, rules: ruleRows, review: reviewRows, capped } = fixFirst(run.findings, run.modules, (f) => ownerModules(run, f));
+    const pos = new Map(picked.map((f, k) => [f.id, k + 1]));
+    const row = (f: any) => {
         // A forbidden dependency is fixed at its target; everything else at its primary location.
         const l0 = f.locations?.[0];
         const dep = f.kind === 'forbidden_dependency' && l0?.target_path;
         const l = dep ? { path: l0.target_path, ...links(a, run.outDir, { path: l0.target_path }) } : l0;
         const label = l ? `${l.path.split('/').pop()}${dep ? '' : `:${l.start_line}`}` : '';
-        L.push(`| ${f.rank} | ${esc(f.title)} (\`${f.id}\`)${f.confirmed_by?.length ? ' ✔ confirmed by review' : ''} | ${f.origin === 'review' ? 'review: ' : ''}${f.kind} | ${esc(impactText(f))} | ${l ? `[${esc(label)}](${l.code_url ?? l.graph_url}) · [graph](${l.graph_url})` : '-'} |`);
-    }
-    for (const [rule, k] of capped) L.push(`| | … ${plural(k, 'more finding')} of \`${rule}\` in this range, see its section below | | | |`);
+        const badge = f.confirmed_by?.length ? ' ✔ confirmed by review' : f.confirms?.length ? ` (confirms ${f.confirms.map((x: string) => `\`${x}\``).join(', ')})` : '';
+        return `| ${pos.get(f.id)} | ${esc(f.title)} (\`${f.id}\`)${badge} | ${f.kind} | ${esc(impactText(f))}${f.origin === 'review' ? `; confidence ${f.confidence}` : ''} | ${l ? `[${esc(label)}](${l.code_url ?? l.graph_url}) · [graph](${l.graph_url})` : '-'} |`;
+    };
+    const head = ['| # | Finding | Kind | Impact | Where |', '| ---: | --- | --- | --- | --- |'];
+    L.push('', '## Fix first', '', `${picked.length} findings${run.modules ? ` that involve ${run.modules.join(', ')}` : ''}: the highest-ranked rule-check findings (at most three per rule)${reviewRows.length ? ', then the highest-ranked review findings (one per file)' : ''}. Entries are ordered by the deterministic score; the overall rank among all ${run.findings.length} findings is in each entry below.`);
+    L.push('', '### From the rule checks (deterministic)', '', ...head, ...ruleRows.map(row));
+    for (const [rule, k] of capped) L.push(`| | … ${plural(k, 'more finding')} of \`${rule}\` ranked in between, see its section below | | | |`);
+    if (reviewRows.length) L.push('', '### From the code review (confirmed by reading the code)', '', ...head, ...reviewRows.map(row));
     L.push('');
-    for (const f of picked) L.push(...findingBlock(run, f, 5));
+    for (const f of picked) L.push(...findingBlock(run, f, 5, pos.get(f.id)));
 
     const rows = moduleRows(run);
     if (rows.length) {
-        L.push(`## Modules in scope (${run.part})`, '', `Size and imports count ${run.part} files only (static imports, Angular templates, matched HTTP calls). A finding belongs to the module of its forbidden target, to both modules of a cycle, else to the module of its primary location; "Best" is the rank of the module's highest finding. The module link selects its most depended-on file in depgraph's viewer.`, '');
+        L.push(`## Modules in scope (${run.part})`, '', `Size and imports count ${run.part} files only (static imports, Angular templates, matched HTTP calls). A finding belongs to the module of its forbidden target, to both modules of a cycle, else to the module of its primary location; "Best" is the overall rank of the module's highest finding (likely false positives left out). The module link selects its most depended-on file in depgraph's viewer.`, '');
         L.push('| Module | Files | LOC | Depends on: modules (top 3, imports) | Used by: modules (top 3, imports) | Module cycles | Rule findings | Review findings | Best |', '| --- | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: |');
         for (const r of rows) L.push(`| ${r.link ? `[${r.module}](${r.link})` : r.module} | ${r.files} | ${r.loc} | ${r.dependsOn}: ${r.topOut} | ${r.usedBy}: ${r.topIn} | ${r.cycles} | ${r.ruleFindings} | ${r.reviewFindings} | ${r.best ?? '-'} |`);
         L.push('');
@@ -307,10 +340,9 @@ function markdown(run: RunState, cov: ReturnType<typeof coverageSummary>, extra:
 
     if (reviewed) {
         const shown = new Set(picked.map((f) => f.id));
-        L.push('## Review findings, ranked', '', `${review.length} problems reviewers confirmed in the code, ranked by the same deterministic score. Findings already in Fix first, or shown under the rule-check finding they confirm, are listed in one line.`, '');
+        L.push('## Review findings, ranked', '', `${review.length} problems reviewers confirmed in the code, ranked by the same deterministic score. Headings and bullets give the overall rank; findings already in Fix first are listed in one line.`, '');
         for (const f of review.slice(0, 40)) {
             if (shown.has(f.id)) L.push(`- **${f.rank}.** ${esc(f.title)} (\`${f.id}\`): in Fix first above`, '');
-            else if (f.confirms?.length) L.push(`- **${f.rank}.** ${esc(f.title)} (\`${f.id}\`): confirms ${f.confirms.map((id: string) => { const x = run.findings.find((y) => y.id === id); return `\`${id}\` (rank ${x?.rank ?? '?'})`; }).join(', ')} · ${loc(f.locations[0])}`, '');
             else L.push(...findingBlock(run, f, 6));
         }
         if (review.length > 40) L.push(`… ${review.length - 40} more in findings.json.`, '');

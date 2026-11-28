@@ -239,12 +239,21 @@ test('rule findings are grouped per fix, ranked deterministically and written as
     const order = (xs: any[]) => rank(a, xs).map((f) => f.id);
     assert.deepEqual(order(ruleFindings(run, run.ruleResults)), order(ruleFindings(run, run.ruleResults)));
     run.findings.push(...fs);
+    // A review finding on the forbidden import line confirms the rule-check finding; it must stay visible in the report.
+    const imp = toLecture.locations[0];
+    run.findings.push({ id: 'R-test', origin: 'review', kind: 'leaky_boundary', title: 'Exam reaches into lecture internals', explanation: 'REVIEW-EXPLANATION-MARKER', suggested_fix: 'Add a lecture api method.', confidence: 0.55, unit: 'exam', modules: ['exam'], locations: [{ path: imp.path, start_line: imp.import_line, end_line: imp.import_line + 2 }] });
     writeReport(run, { status: 'finished' });
     const md = readFileSync(path.join(outDir, 'findings.md'), 'utf8');
+    const review = run.findings.find((f: any) => f.id === 'R-test');
+    assert.deepEqual(review.confirms, [toLecture.id], 'a review finding on the same import line confirms the rule-check finding');
+    assert.equal(md.split('REVIEW-EXPLANATION-MARKER').length - 1 >= 1, true, 'the confirming review finding is shown');
+    const nums = [...md.split('## Modules in scope')[0].matchAll(/^\| (\d+) \|/gm)].map((m) => Number(m[1]));
+    assert.deepEqual(nums, nums.map((_, k) => k + 1), 'Fix first is numbered 1..n');
     assert.match(md, /^## Fix first$/m);
     assert.match(md, /\| \[exam\]\(.*index\.html#lens=arch&sel=f:src\/main\/java\/app\/exam\//, 'module rows link to a file of the module');
     assert.match(md, /\| `module-api` \| dependency \| declared \| .* \| 2 \| 2 \| 0 \|/, 'registry counts violations, rule-check and review findings separately');
     const runJson = JSON.parse(readFileSync(path.join(outDir, 'run.json'), 'utf8'));
-    assert.equal(runJson.top10.length, 3);
+    assert.equal(runJson.top10.length, 4);
+    assert.ok(runJson.top10.includes(`review|${imp.path}`), 'review entries are keyed by primary file');
     assert.ok(!path.isAbsolute(runJson.graphDir), 'graphDir is stored relative to the run directory');
 });
