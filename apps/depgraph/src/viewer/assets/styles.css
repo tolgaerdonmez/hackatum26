@@ -650,3 +650,22 @@ button.ghost.on { color: var(--text); border-color: var(--accent); box-shadow: i
 .clmatrix td.best { box-shadow: inset 0 0 0 1.5px #f2f4f7; }
 .clmatrix td.z { background: transparent; }
 table.cltab td.l { text-align: left; }
+/* ---------- regrouped graph: one pane or several side by side (boxes.js) ---------- */
+.boxstage { position: absolute; left: 0; right: 0; bottom: 0; top: 0; display: flex; background: var(--stage); }
+.boxstage[hidden] { display: none; }
+.bpane { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
+.boxstage.split .bpane + .bpane { border-left: 1px solid var(--line-2); }
+.bphead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 12px; min-height: 38px; border-bottom: 1px solid var(--line); background: rgba(18, 21, 26, 0.7); }
+.bphead .seg.clseg { margin: 0; }
+.bphead .seg.clseg button { padding: 2px 9px; font-size: 12px; }
+.bpcrumb { display: flex; align-items: baseline; gap: 7px; min-width: 0; font-size: 13px; }
+.bpcrumb b { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 380px; }
+.bpcrumb a { color: var(--muted); cursor: pointer; white-space: nowrap; }
+.bpcrumb a:hover { color: var(--text); }
+.bpcrumb .sep { color: var(--faint); }
+.bpcrumb .m { color: var(--faint); font-size: 12px; white-space: nowrap; }
+.bpx { margin-left: auto; background: none; border: 1px solid var(--line-2); border-radius: 5px; color: var(--muted); cursor: pointer; width: 22px; height: 22px; line-height: 18px; padding: 0; }
+.bpx:hover { color: var(--text); border-color: var(--muted); }
+.bpcy { flex: 1; min-height: 0; position: relative; }
+.clhint { color: var(--text); background: var(--accent-soft); border-radius: 6px; padding: 6px 10px; margin: 8px 0 4px; font-size: 12.5px; }
+.switch.clswitch { margin: 12px 0 2px; }
