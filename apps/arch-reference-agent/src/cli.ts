@@ -1,0 +1,296 @@
+/**
+ * arch-reference-agent: a swarm of code-reading agents designs the reference (optimal) architecture of a repository,
+ * then a final agent ranks fixes against arch-agent's findings (pi SDK, traced in Phoenix).
+ *
+ *   npm run arch-reference -- run     --graph <depgraph out> --arch-run <arch-agent run> [--out <run dir>]   all four phases
+ *   npm run arch-reference -- map     --graph <depgraph out> --out <run dir>     orchestrator + min(#modules, 15) map subagents -> notes/
+ *   npm run arch-reference -- filter  --out <run dir>                           Jev keep/drop per note item -> filtered/
+ *   npm run arch-reference -- reduce  --out <run dir>                           clean architect agent -> reference.json, reference.md
+ *   npm run arch-reference -- compare --out <run dir> --arch-run <dir>           -> ranked.json, ranked.md
+ *   npm run arch-reference -- eval    --out <run dir> [--arch-run <dir>]         golden-set location match
+ */
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { env } from 'node:process';
+import { parseArgs } from 'node:util';
+import { context, trace, SpanStatusCode } from '@opentelemetry/api';
+import { Analysis } from '../../arch-agent/src/analysis.ts';
+import { defaultRegistryPath, loadRegistry } from '../../arch-agent/src/registry.ts';
+import { costSummary } from '../../arch-agent/src/report.ts';
+import { checkBudget, setRun } from '../../arch-agent/src/run-state.ts';
+import { modelRuntime, newSession } from '../../arch-agent/src/session.ts';
+import { initTracing } from '../../arch-agent/src/tracing.ts';
+import arcRefExtension from './extension.ts';
+import { groupCount, groupId, graphText, moduleGraph, partition, readAllowance, sliceText } from './graph.ts';
+import { allItems, itemLine, writeNotes, type NoteItem } from './notes.ts';
+import { loadNotes, runFilter } from './filter.ts';
+import { forbiddenCurrentDeps, referenceMarkdown, type Reference } from './reference.ts';
+import { archLine, gapLine, loadArchRun, rankedMarkdown, rankItems, selectArch, toDepgraph } from './compare.ts';
+import { evalRun } from './eval.ts';
+import { score } from './score.ts';
+import { newSessionState, ROLE_TOOLS, type Ack, type Group, type RefRun, type Role } from './state.ts';
+
+const APP = path.resolve(import.meta.dirname, '..');
+const REPO_ROOT = path.resolve(APP, '..', '..');
+const [command, ...argv] = process.argv.slice(2);
+const { values: args } = parseArgs({
+    args: argv,
+    options: {
+        graph: { type: 'string' }, repo: { type: 'string' }, ignore: { type: 'string' }, registry: { type: 'string' },
+        scope: { type: 'string', default: 'server' }, out: { type: 'string' }, 'arch-run': { type: 'string' }, goldens: { type: 'string' }, truth: { type: 'string' }, matches: { type: 'string' },
+        'max-groups': { type: 'string', default: '15' }, reads: { type: 'string', default: '20' }, searches: { type: 'string', default: '12' },
+        concurrency: { type: 'string', default: '15' }, 'keep-min': { type: 'string', default: '0.5' }, 'jev-concurrency': { type: 'string', default: '8' },
+        model: { type: 'string', default: 'hackatum/gpt-6-luna' }, 'map-model': { type: 'string' }, 'reduce-model': { type: 'string' }, 'compare-model': { type: 'string' },
+        'budget-usd': { type: 'string', default: '5' }, phoenix: { type: 'string', default: env.PHOENIX_COLLECTOR_ENDPOINT ?? 'http://localhost:6006' },
+        'no-orchestrator': { type: 'boolean', default: false }, help: { type: 'boolean', default: false },
+    },
+});
+const USAGE = 'usage: npm run arch-reference -- <run|map|filter|reduce|compare|eval|score> --graph <depgraph out dir> --out <run dir> [--arch-run <arch-agent run dir>]\n' +
+    '  score --out <run dir> --truth <ground truth.json> --matches <judge matching.json>: dataset scores of reference.json\n' +
+    '  --scope PART (server) --max-groups N (15) --reads N (20, scaled per group) --searches N (12) --concurrency N (15)\n' +
+    '  --keep-min P (0.5) --jev-concurrency N (8) --model P/ID (hackatum/gpt-6-luna) --map-model/--reduce-model/--compare-model\n' +
+    '  --budget-usd N (5, for all phases of the run directory together) --no-orchestrator (dispatch the deterministic partition)\n' +
+    '  --registry FILE (analysis/rules/<repo>.yml) --goldens DIR (analysis/goldens/<repo>) --phoenix URL';
+const PHASES = ['map', 'filter', 'reduce', 'compare'];
+if (args.help || ![...PHASES, 'run', 'eval', 'score'].includes(command)) { console.log(USAGE); process.exit(args.help ? 0 : 2); }
+const num = (k: string, min: number) => { const v = Number((args as any)[k]); if (!Number.isFinite(v) || v < min) { console.error('--' + k + ' must be a number >= ' + min); process.exit(2); } return v; };
+
+const meta0 = args.out && existsSync(path.join(args.out, 'run.json')) ? JSON.parse(readFileSync(path.join(args.out, 'run.json'), 'utf8')) : null;
+const graphDir = args.graph ?? meta0?.graphDir;
+if (!graphDir) { console.log(USAGE); process.exit(2); }
+const analysis = new Analysis({ graphDir, repoDir: args.repo, ignoreFile: args.ignore });
+const outDir = path.resolve(args.out ?? path.join(APP, 'out', analysis.repoName, 'ref-' + new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)));
+mkdirSync(outDir, { recursive: true });
+const part = args.scope ?? meta0?.part ?? 'server';
+const graph = moduleGraph(analysis, part);
+const tracing = initTracing({ endpoint: args.phoenix, project: 'arch-reference-agent', service: 'arch-reference-agent' });
+const prompt = (name: string, vars: Record<string, string | number>) => Object.entries(vars).reduce((s, [k, v]) => s.replaceAll('{{' + k + '}}', String(v)), readFileSync(path.join(APP, 'prompts', name + '.md'), 'utf8'));
+const tracer = trace.getTracer('arch-reference-agent');
+
+const runMeta = (): any => (existsSync(path.join(outDir, 'run.json')) ? JSON.parse(readFileSync(path.join(outDir, 'run.json'), 'utf8')) : { repo: analysis.repoName, commit: analysis.commit, graphDir: path.resolve(graphDir), part, phases: {} });
+const spentBefore = (phase: string) => readdirSync(outDir).filter((f) => /^cost-.+\.json$/.test(f) && f !== 'cost-' + phase + '.json').reduce((s, f) => s + (JSON.parse(readFileSync(path.join(outDir, f), 'utf8')).total?.cost ?? 0), 0);
+
+/** One phase: a fresh run state (cost, budget, sessions), a root span, cost-<phase>.json and run.json. */
+async function phase(name: string, fn: (run: RefRun, span: any) => Promise<Record<string, unknown>>) {
+    const spent = spentBefore(name);
+    const budget = num('budget-usd', 0.0001) - spent;
+    if (budget <= 0) throw new Error('budget of $' + args['budget-usd'] + ' used up by earlier phases ($' + spent.toFixed(4) + ')');
+    const run: RefRun = {
+        mode: 'review', runId: path.basename(outDir) + ':' + name, outDir, analysis, scope: part, part, modules: null, budget: { usd: budget, tokens: 1e9 }, startedAt: Date.now(),
+        evidence: new Map(), findings: [], ruleResults: [], coverageTarget: 0, units: new Map(), compactions: [], parentSpans: new Map(), rejected: [], llmCalls: [],
+        sessions: new Map(), openSubagentSpans: [], ref: { graph, dir: outDir, sessions: new Map() },
+    } as any;
+    setRun(run);
+    const root = tracer.startSpan('arch-reference ' + name + ' ' + analysis.repoName, { attributes: { 'openinference.span.kind': 'CHAIN', 'session.id': run.runId, 'input.value': name + ' ' + analysis.repoName + '@' + analysis.commit.slice(0, 10) + ', ' + outDir } });
+    run.rootSpan = root;
+    console.log('phase ' + name + ': trace id ' + root.spanContext().traceId + ', budget left $' + budget.toFixed(3));
+    let status = 'finished', extra: Record<string, unknown> = {};
+    try { extra = await context.with(trace.setSpan(context.active(), root), () => fn(run, root)); }
+    catch (e) { status = 'error: ' + (e as Error).message; console.error(e); root.setStatus({ code: SpanStatusCode.ERROR, message: status }); }
+    if (run.budgetExceeded) status = 'stopped: ' + run.budgetExceeded;
+    const c = costSummary(run);
+    writeFileSync(path.join(outDir, 'cost-' + name + '.json'), JSON.stringify(c, null, 2) + '\n');
+    const m = runMeta();
+    m.phases[name] = { status, seconds: c.wallSeconds, cost: +c.total.cost.toFixed(5), tokens: c.total.totalTokens, llmCalls: c.total.calls, rejected: run.rejected.length, traceId: root.spanContext().traceId, at: new Date().toISOString(), ...extra };
+    writeFileSync(path.join(outDir, 'run.json'), JSON.stringify(m, null, 2) + '\n');
+    if (run.rejected.length) writeFileSync(path.join(outDir, 'rejected-' + name + '.json'), JSON.stringify(run.rejected, null, 2) + '\n');
+    root.setAttributes({ 'output.value': status, 'arch.cost_total': c.total.cost, 'arch.tokens_total': c.total.totalTokens, 'arch.llm_calls': c.total.calls });
+    root.end();
+    console.log(name + ' ' + status + ': ' + c.total.calls + ' calls, ' + c.total.totalTokens + ' tokens, $' + c.total.cost.toFixed(4) + ', ' + c.wallSeconds + ' s');
+    if (status !== 'finished') { process.exitCode = 1; throw new Error(name + ' ' + status); }
+}
+
+async function session(run: RefRun, role: Role, label: string, modelId: string, thinking: string, system: string, parent: any, st: Partial<ReturnType<typeof newSessionState>> = {}) {
+    const { runtime, model } = await modelRuntime(modelId);
+    const s = await newSession({ runtime, model, thinking, systemPrompt: system, tools: ROLE_TOOLS[role], extensions: [arcRefExtension] });
+    run.ref.sessions.set(s.sessionId, newSessionState(role, st));
+    run.sessions.set(s.sessionId, { agent: label });
+    run.parentSpans.set(s.sessionId, parent);
+    s.subscribe((e: any) => { if (e.type === 'tool_execution_start' && /^(record|dispatch)/.test(e.toolName)) console.log('  [' + label + '] ' + e.toolName); });
+    return { s, model };
+}
+
+// ---- map --------------------------------------------------------------------------------------------
+async function map(run: RefRun, root: any) {
+    const max = num('max-groups', 1);
+    const n = groupCount(graph, max);
+    const suggested = partition(graph, max);
+    run.ref.expectedGroups = n;
+    const notesDir = path.join(outDir, 'notes');
+    run.ref.dir = notesDir;
+    const modelId = args['map-model'] ?? args.model!;
+    const base = num('reads', 2), searches = num('searches', 0), conc = Math.floor(num('concurrency', 1));
+    const span = tracer.startSpan('phase:map', { attributes: { 'openinference.span.kind': 'CHAIN', 'session.id': run.runId, 'input.value': graph.modules.length + ' modules, ' + n + ' groups' } }, trace.setSpan(context.active(), root));
+    const locOf = new Map(graph.modules.map((m) => [m.name, m]));
+    const groupsInfo: Group[] = [];
+    run.ref.dispatch = async (gs) => {
+        const groups: Group[] = gs.map((g) => {
+            const mods = [...g.modules];
+            const loc = mods.reduce((s, m) => s + (locOf.get(m)?.loc ?? 0), 0);
+            return { id: g.id && /^[\w+.-]{1,60}$/.test(g.id) ? g.id : groupId(mods), modules: mods, files: mods.reduce((s, m) => s + (locOf.get(m)?.files ?? 0), 0), loc, brief: g.brief, reads: 0 };
+        });
+        const ids = new Set<string>();
+        for (const g of groups) { while (ids.has(g.id)) g.id += '_'; ids.add(g.id); }
+        const mean = groups.reduce((s, g) => s + g.loc, 0) / groups.length;
+        for (const g of groups) g.reads = readAllowance(g.loc, mean, base);
+        groupsInfo.push(...groups);
+        writeFileSync(path.join(outDir, 'groups.json'), JSON.stringify({ suggested, groups }, null, 2) + '\n');
+        console.log('map: ' + groups.length + ' groups: ' + groups.map((g) => g.id + ' (' + g.loc + ' LOC, ' + g.reads + ' reads)').join(', '));
+        const queue = [...groups];
+        const acks: Ack[] = [];
+        const worker = async () => {
+            for (let g = queue.shift(); g; g = queue.shift()) {
+                const label = 'mapper:' + g.id;
+                if (run.budgetExceeded) { acks.push({ group: g.id, notes: '-', status: 'skipped: budget' }); continue; }
+                let status = 'done';
+                const { s } = await session(run, 'mapper', label, modelId, 'medium', prompt('mapper', { repo: analysis.repoName, reads: g.reads, searches }), span, { group: g, readLimit: g.reads, searchLimit: searches });
+                const st = run.ref.sessions.get(s.sessionId)!;
+                try {
+                    await s.prompt(['Your group ' + g.id + ': modules ' + g.modules.join(', ') + ' (' + g.files + ' files, ' + g.loc + ' LOC). Reading allowance ' + g.reads + ' files, ' + searches + ' searches.', '', 'Brief from the orchestrator: ' + g.brief, '', sliceText(graph, g.modules), '', 'Start with list_files for your modules.'].join('\n'));
+                    for (let k = 0; k < 2 && !run.budgetExceeded; k++) {
+                        const open = g.modules.filter((m) => !st.proposals.some((p) => p.module === m));
+                        if (!open.length && st.items.length >= 3) break;
+                        await s.prompt((st.items.length < 3 ? 'You have recorded only ' + st.items.length + ' notes; record what you found with record_notes. ' : '') + (open.length ? 'Record a proposal for ' + open.join(', ') + ' with record_proposal. ' : '') + 'Then reply with one line.');
+                    }
+                } catch (e) { status = 'error: ' + (e as Error).message; }
+                if (run.budgetExceeded) status = 'stopped: ' + run.budgetExceeded;
+                const file = writeNotes(notesDir, g, st);
+                console.log('  ' + label + ': ' + status + ', ' + st.items.length + ' notes, ' + st.proposals.length + ' proposals, ' + st.reads.size + '/' + g.reads + ' files, ' + st.searches + ' searches');
+                acks.push({ group: g.id, notes: path.relative(outDir, file), status });
+                s.dispose();
+            }
+        };
+        await Promise.all(Array.from({ length: Math.min(conc, groups.length) }, worker));
+        return acks.sort((x, y) => x.group.localeCompare(y.group));
+    };
+    let orchestrator = 'llm';
+    if (!args['no-orchestrator']) {
+        const { s } = await session(run, 'orchestrator', 'orchestrator', modelId, 'low', prompt('orchestrator', { repo: analysis.repoName, n }), span);
+        run.rootSessionId = s.sessionId;
+        const sug = suggested.map((g, k) => '- group ' + (k + 1) + ': ' + g.join(', ') + ' (' + g.reduce((t, m) => t + (locOf.get(m)?.loc ?? 0), 0) + ' LOC)').join('\n');
+        await s.prompt(graphText(graph) + '\n\nSuggested partition into ' + n + ' groups:\n' + sug + '\n\nDispatch the ' + n + ' map subagents.');
+        if (!run.ref.dispatched && !run.budgetExceeded) await s.prompt('Call dispatch_mappers with the ' + n + ' groups and their briefs now.');
+        s.dispose();
+    }
+    if (!run.ref.dispatched) {
+        orchestrator = args['no-orchestrator'] ? 'fixed' : 'fallback';
+        run.ref.dispatched = true;
+        await run.ref.dispatch(suggested.map((g) => ({ modules: g, brief: 'Review these modules and how they connect to the rest; the slice of the module graph shows their strongest dependencies.' })));
+    }
+    const notes = loadNotes(notesDir);
+    const items = notes.reduce((s, x) => s + x.items.length, 0), proposals = notes.reduce((s, x) => s + x.proposals.length, 0);
+    const changed = JSON.stringify(groupsInfo.map((g) => [...g.modules].sort()).sort()) !== JSON.stringify(suggested.map((g) => [...g].sort()).sort());
+    span.setAttribute('output.value', notes.length + ' notes files, ' + items + ' items, ' + proposals + ' proposals');
+    span.end();
+    return { modules: graph.modules.length, groups: groupsInfo.length, orchestrator, partitionChanged: changed, items, proposals, reads: groupsInfo.map((g) => g.reads) };
+}
+
+// ---- filter -----------------------------------------------------------------------------------------
+async function filter(run: RefRun, root: any) {
+    const span = tracer.startSpan('phase:filter', { attributes: { 'openinference.span.kind': 'CHAIN', 'session.id': run.runId } }, trace.setSpan(context.active(), root));
+    const min = num('keep-min', 0);
+    const res = await runFilter(path.join(outDir, 'notes'), path.join(outDir, 'filtered'), {
+        min, concurrency: Math.floor(num('jev-concurrency', 1)),
+        onCall: (it, a, ms, err) => {
+            const s = tracer.startSpan('jev:' + it.id, { attributes: { 'openinference.span.kind': 'LLM', 'llm.model_name': 'jev-latest', 'llm.provider': 'typesafe', 'session.id': run.runId, 'input.value': it.title, 'output.value': a ? 'relevant ' + a.relevant.toFixed(3) + ', ' + a.why : 'failed: ' + err, 'llm.token_count.prompt': a?.input ?? 0, 'llm.cost.total': a?.cost ?? 0, 'arch.cached': !!a?.cached } }, trace.setSpan(context.active(), span));
+            if (!a) s.setStatus({ code: SpanStatusCode.ERROR, message: err ?? 'failed' });
+            s.end();
+            if (a) { run.llmCalls.push({ sessionId: 'jev', agent: 'jev-filter', model: 'typesafe/jev-latest', input: a.input, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, totalTokens: a.input, cost: a.cost, ms, at: new Date().toISOString() }); checkBudget(run); }
+        },
+    });
+    span.setAttribute('output.value', res.before + ' -> ' + res.after + ' items');
+    span.end();
+    console.log('filter: ' + res.before + ' items, ' + res.after + ' kept, ' + res.dropped + ' dropped, ' + res.failed + ' failed; Jev $' + res.cost);
+    return { ...res };
+}
+
+// ---- reduce -----------------------------------------------------------------------------------------
+function registryText(): string {
+    const file = args.registry ?? defaultRegistryPath(analysis.repoName);
+    if (!existsSync(file)) return 'No rule registry exists for this repository (no recorded paradigm or rules); infer the paradigm from the notes.';
+    const reg = loadRegistry(file);
+    const rules = (o: string) => reg.rules.filter((r) => r.origin === o).map((r) => '- ' + r.id + ' [' + r.kind + ']: ' + r.statement + (r.review ? ' Review: ' + r.review : '') + (r.except_from?.length ? ' Exempt: ' + r.except_from.join(', ') : '')).join('\n');
+    return ['Architecture paradigm recorded by the rule deriver:', ...reg.styles.map((s) => '- ' + s.name + ' (' + s.part + '): ' + s.description), '', "The repository's own rules (declared in its architecture tests):", rules('declared') || '- none', '', 'Rules the rule deriver added (style rubric and observed conventions):', rules('rubric') || '- none', rules('inferred')].join('\n');
+}
+
+async function reduce(run: RefRun, root: any) {
+    const span = tracer.startSpan('phase:reduce', { attributes: { 'openinference.span.kind': 'CHAIN', 'session.id': run.runId } }, trace.setSpan(context.active(), root));
+    const notes = loadNotes(path.join(outDir, 'filtered'));
+    const items = notes.flatMap(allItems);
+    run.ref.notes = new Map(items.map((i) => [i.id, i]));
+    const current = graph.modules.map((m) => m.name);
+    const byModule = new Map<string, NoteItem[]>();
+    for (const it of items) (byModule.get(it.module) ?? byModule.set(it.module, []).get(it.module)!).push(it);
+    const notesText = [...byModule].sort((x, y) => x[0].localeCompare(y[0])).map(([m, xs]) => '### ' + m + '\n' + xs.map(itemLine).join('\n')).join('\n\n');
+    const modelId = args['reduce-model'] ?? args.model!;
+    const reads = 10;
+    const { s, model } = await session(run, 'reducer', 'reducer', modelId, 'high', prompt('reducer', { repo: analysis.repoName, current: current.join(', '), reads }), span, { readLimit: reads, searchLimit: 6 });
+    await s.prompt([registryText(), '', graphText(graph, 120), '', '## Filtered notes of the map subagents (' + items.length + ')', '', notesText, '', 'Design the reference architecture and record it with record_reference.'].join('\n'));
+    for (let k = 0; k < 3 && !run.ref.reference && !run.budgetExceeded; k++) await s.prompt('The reference architecture is not recorded yet. Call record_reference with the complete design (fix what the last rejection named), then reply.');
+    s.dispose();
+    if (!run.ref.reference) throw new Error('no reference architecture was recorded');
+    const ref = run.ref.reference as Reference;
+    const forbidden = forbiddenCurrentDeps(ref, graph.edges);
+    writeFileSync(path.join(outDir, 'reference.json'), JSON.stringify({ repo: analysis.repoName, commit: analysis.commit, model: model.provider + '/' + model.id, notes: items.length, ...ref, forbiddenCurrentDependencies: forbidden }, null, 2) + '\n');
+    writeFileSync(path.join(outDir, 'reference.md'), referenceMarkdown(ref, { repo: analysis.repoName, commit: analysis.commit, model: model.provider + '/' + model.id }, forbidden));
+    span.end();
+    return { notesIn: items.length, targetModules: ref.modules.length, gaps: ref.gaps.length, rules: ref.rules.length, forbiddenCurrentDependencies: forbidden.length };
+}
+
+// ---- compare ----------------------------------------------------------------------------------------
+async function compare(run: RefRun, root: any) {
+    const dir = args['arch-run'] ?? runMeta().archRun;
+    if (!dir) throw new Error('compare needs --arch-run <arch-agent run directory>');
+    const span = tracer.startSpan('phase:compare', { attributes: { 'openinference.span.kind': 'CHAIN', 'session.id': run.runId } }, trace.setSpan(context.active(), root));
+    const arch = loadArchRun(path.resolve(dir));
+    const ref = JSON.parse(readFileSync(path.join(outDir, 'reference.json'), 'utf8'));
+    const sel = selectArch(arch.findings);
+    run.ref.archFindings = new Map(sel.map((f) => [f.id, f]));
+    run.ref.requiredArch = sel.slice(0, 30).map((f) => f.id);
+    run.ref.reference = ref;
+    const must = new Set(run.ref.requiredArch);
+    const rejected = (arch.verdicts?.candidates ?? arch.verdicts?.verdicts ?? []).filter((v: any) => v.verdict === 'rejected').slice(0, 40)
+        .map((v: any) => '- ' + (v.path ?? (v.pair ?? []).join(' ~ ')) + ': ' + String(v.reason ?? '').replace(/\s+/g, ' ').slice(0, 200));
+    const modelId = args['compare-model'] ?? args.model!;
+    const reads = 6;
+    const { s, model } = await session(run, 'comparer', 'comparer', modelId, 'medium', prompt('comparer', { repo: analysis.repoName, reads }), span, { readLimit: reads, searchLimit: 4 });
+    await s.prompt([
+        '## Reference architecture', '', 'Paradigm: ' + ref.paradigm, ref.summary, '', 'Target modules:', ...ref.modules.map((m: any) => '- ' + m.name + ' (' + m.kind + '): ' + m.responsibility + ' May depend on: ' + (m.may_depend_on.join(', ') || 'nothing')),
+        '', 'Rules:', ...ref.rules.map((r: any) => '- ' + r.id + ': ' + r.statement), '', '## Reference gaps (' + ref.gaps.length + ', all must be answered)', ...ref.gaps.map(gapLine),
+        '', '## arch-agent findings (' + sel.length + ' of ' + arch.findings.length + ': the review findings and the best rule-check findings, by rank)', ...sel.map((f) => archLine(f) + (must.has(f.id) ? ' [must answer]' : '')),
+        ...(rejected.length ? ['', 'Candidates the arch-agent reviewers rejected as no problem (for reference):', ...rejected] : []),
+        '', 'Curate the ranked list and record it with record_ranking.',
+    ].join('\n'));
+    for (let k = 0; k < 3 && !run.ref.ranking && !run.budgetExceeded; k++) await s.prompt('The ranking is not recorded yet. Call record_ranking with all items and dropped entries (fix what the last rejection named), then reply.');
+    s.dispose();
+    if (!run.ref.ranking) throw new Error('no ranking was recorded');
+    const cur = rankItems(run.ref.ranking.items, run.ref.archFindings, ref.gaps);
+    writeFileSync(path.join(outDir, 'ranked.json'), JSON.stringify(toDepgraph(cur, run.ref.archFindings), null, 2) + '\n');
+    writeFileSync(path.join(outDir, 'ranking-input.json'), JSON.stringify(run.ref.ranking, null, 2) + '\n');
+    writeFileSync(path.join(outDir, 'ranked.md'), rankedMarkdown(cur, run.ref.ranking.dropped, { repo: analysis.repoName, commit: analysis.commit, model: model.provider + '/' + model.id, archRun: path.basename(dir) }));
+    const m = runMeta(); m.archRun = path.resolve(dir); writeFileSync(path.join(outDir, 'run.json'), JSON.stringify(m, null, 2) + '\n');
+    span.end();
+    const by = (x: string) => cur.filter((c) => c.source === x).length;
+    return { archFindings: arch.findings.length, archShown: sel.length, gaps: ref.gaps.length, ranked: cur.length, both: by('both'), archOnly: by('arch-agent'), referenceOnly: by('reference'), dropped: run.ref.ranking.dropped.length };
+}
+
+const fns: Record<string, (run: RefRun, root: any) => Promise<Record<string, unknown>>> = { map, filter, reduce, compare };
+try {
+    if (command === 'score') {
+        if (!args.truth || !args.matches) throw new Error('score needs --truth and --matches');
+        const truth = JSON.parse(readFileSync(args.truth, 'utf8')), matches = JSON.parse(readFileSync(args.matches, 'utf8'));
+        const ref = JSON.parse(readFileSync(path.join(outDir, 'reference.json'), 'utf8'));
+        const res = { truth: path.resolve(args.truth), matches: path.resolve(args.matches), inScope: score(truth, ref, matches), all: score(truth, ref, matches, false) };
+        writeFileSync(path.join(outDir, 'score.json'), JSON.stringify(res, null, 2) + '\n');
+        console.log(JSON.stringify(res.inScope, null, 2));
+    } else if (command === 'eval') {
+        const res = evalRun(analysis, outDir, args['arch-run'] ?? runMeta().archRun, args.goldens ?? path.join(REPO_ROOT, 'analysis', 'goldens', analysis.repoName));
+        writeFileSync(path.join(outDir, 'eval.json'), JSON.stringify(res, null, 2) + '\n');
+        console.log(JSON.stringify(res.summary, null, 2));
+    } else {
+        const todo = command === 'run' ? PHASES.filter((p) => p !== 'compare' || args['arch-run']) : [command];
+        for (const p of todo) await phase(p, fns[p]);
+        console.log('output: ' + outDir);
+    }
+} catch (e) { if (!process.exitCode) process.exitCode = 1; console.error((e as Error).message); }
+finally { await tracing.shutdown(); }
