@@ -73,7 +73,7 @@ Known limits of the score: Java is covered by three backends and TypeScript by t
 ## Pipeline trace
 
 With `PIPELINE_TRACE_FILE` set, `scan` appends its steps to that JSONL event log (the [pipeline trace](../pipeline-replay/README.md#event-log), written by every component of a run): the scan, file discovery, each backend run (tool, languages, files, findings, duration, status), one `file.findings` event per file with findings of each run, the merge and the report.
-The [pipeline runner](../pipeline-replay/README.md) sets it; `PIPELINE_TRACE=0` turns it off. Tracing writes only to the log: `findings.json` stays byte-identical (`tests/test_trace.py`).
+[`analyze.py --trace`](../pipeline/README.md) sets it for each stage; `PIPELINE_TRACE=0` turns it off. Tracing writes only to the log: `findings.json` stays byte-identical (`tests/test_trace.py`).
 
 ## Adding a backend
 

@@ -5,46 +5,38 @@ It is a demo and debugging aid for the [CHECK24 challenge](../../docs/project/ch
 
 ## Usage
 
-Needs Node.js with npm, Python 3, Java (as for the [lint aggregator](../lint-aggregator/README.md)), `npm ci` in `apps/depgraph`, `apps/arch-agent` and here, cylinder with the `hackatum26-llm` profile for the reviewers ([arch-agent setup](../arch-agent/README.md#setup)) and optionally Phoenix (`apps/arch-agent/scripts/phoenix.sh start`).
+The [one-command analysis](../pipeline/README.md) runs the pipeline; `--trace` records it and `--review` adds arch-agent's reviewers (LLM):
+
+```sh
+(cd apps/depgraph && npm ci) && (cd apps/arch-agent && npm ci) && (cd apps/pipeline-replay && npm ci)
+apps/arch-agent/scripts/phoenix.sh start                       # optional: http://localhost:6006
+ARTEMIS=/path/to/artemis   # the Artemis checkout listed in .references, see REFERENCE.md
+python3 apps/pipeline/analyze.py "$ARTEMIS" --trace                                   # no LLM
+python3 apps/pipeline/analyze.py "$ARTEMIS" --trace --review --budget-usd 2           # with the reviewers, whole server part
+python3 apps/pipeline/analyze.py "$ARTEMIS" --trace --review --modules quiz,lecture,plagiarism
+open apps/pipeline/out/artemis/replay/index.html
+```
+
+Under one run id and one trace it runs the profile, the lint aggregator, depgraph, arch-agent (rule checks and dossiers; with `--review` the reviewers, under a new cylinder grant of profile `hackatum26-llm` that hands the CHECK24 key to that process only) and depgraph again with the agent's findings; then `npm run pipeline -- finish` here checks the log against the schema, sends its spans to Phoenix and packs the replay page.
+The output directory gets `trace.jsonl` and `replay/index.html` (opens from disk) next to the analysis results.
+
+This app's own commands work on any event log:
 
 ```sh
 cd apps/pipeline-replay
-npm ci
-ARTEMIS=/path/to/artemis   # the Artemis checkout listed in .references, see REFERENCE.md
-npm run pipeline -- run "$ARTEMIS"                                        # whole server part, LLM budget $1
-npm run pipeline -- run "$ARTEMIS" --modules quiz,lecture,plagiarism      # the three golden modules only
-npm run pipeline -- run "$ARTEMIS" --no-review                            # no LLM: rule checks and dossiers only
-open out/artemis/<run id>/replay/index.html
+npm run pipeline -- finish   --trace T.jsonl --graph GRAPH_DIR [--out DIR]   # validate, export, pack
+npm run pipeline -- pack     --trace T.jsonl --graph GRAPH_DIR [--out DIR]   # GRAPH_DIR: depgraph's output (or its graph.json)
+npm run pipeline -- export   --trace T.jsonl [--phoenix URL] [--project NAME]
+npm run pipeline -- validate --trace T.jsonl
 ```
 
-`run` executes, under one run id and one trace:
-
-1. `lint-aggregator scan` (baseline and repo rulesets) into `lint/`;
-2. `depgraph` with the lint findings into `depgraph/`;
-3. `arch-agent analyze` into `arch-agent/`, under a new cylinder grant (`cy grant … --profile hackatum26-llm`, then `cy run --grant <id> --end-on-exit -- …`): the CHECK24 key goes to that process only, the runner never reads or prints it;
-4. `depgraph --agent-findings` again, so Fix first and the viewer carry the agent's findings;
-5. the schema check of the log, the export to Phoenix and the replay page.
-
-The output directory (default `out/<repo>/<run id>/`, git-ignored) holds `trace.jsonl`, each stage's output and log, `run.json` (stages, exit codes, durations, schema check, Phoenix trace id) and `replay/index.html`, which opens from disk.
-
-| Option | Meaning |
-| --- | --- |
-| `--modules a,b`, `--scope PART` | What arch-agent reviews (default: every module of the server part) |
-| `--budget-usd N`, `--model P/ID`, `--concurrency N` | arch-agent's LLM budget (default 1), model and reviewers at a time |
-| `--no-review`, `--no-agent`, `--no-join` | arch-agent without reviewers (no LLM, no grant); stop after depgraph; skip the final depgraph build |
-| `--backends`, `--rulesets` | Passed to the lint aggregator |
-| `--grant ID` | Run arch-agent under an existing grant instead of a new one |
-| `--phoenix URL`, `--no-phoenix`, `--project NAME` | Phoenix collector (default `http://localhost:6006`), no export, project (default `hackatum26-pipeline`) |
-| `--out DIR`, `--run-id ID` | Output directory and run id |
-
-Other commands: `pack --trace F --graph DIR` makes a replay page for any log (`--graph` is depgraph's output directory or its `graph.json`), `export --trace F` sends a log's spans to Phoenix, `validate --trace F` checks a log against the schema.
 Each component also traces when it runs on its own: set `PIPELINE_TRACE_FILE` (and optionally `PIPELINE_RUN_ID`) for `lintagg scan`, `depgraph` or `arch-agent`.
 
 ## Event log
 
 `trace.jsonl`: one JSON object per line, appended by every component while it runs, in the order things happen.
-A component traces only when `PIPELINE_TRACE_FILE` is set; `PIPELINE_TRACE=0` turns it off. The runner sets `PIPELINE_TRACE_FILE`, `PIPELINE_RUN_ID`, `PIPELINE_TRACE_ID` and, per stage, `PIPELINE_PARENT_SPAN_ID` (the stage's span), so each component's root span hangs below its stage.
-The writers: [lint-aggregator](../lint-aggregator/src/lintagg/trace.py), [depgraph](../depgraph/src/trace.ts), [arch-agent](../arch-agent/src/pipeline-trace.ts), the runner ([src/events.ts](src/events.ts), which also validates).
+A component traces only when `PIPELINE_TRACE_FILE` is set; `PIPELINE_TRACE=0` turns it off. `analyze.py --trace` sets `PIPELINE_TRACE_FILE`, `PIPELINE_RUN_ID`, `PIPELINE_TRACE_ID` and, per stage, `PIPELINE_PARENT_SPAN_ID` (the stage's span), so each component's root span hangs below its stage.
+The writers: [lint-aggregator](../lint-aggregator/src/lintagg/trace.py) (also used by [the one-command analysis](../pipeline/analyze.py) for the run and its stages), [depgraph](../depgraph/src/trace.ts), [arch-agent](../arch-agent/src/pipeline-trace.ts); [src/events.ts](src/events.ts) reads and validates a log and has a writer for further components.
 
 | Field | On | Meaning |
 | --- | --- | --- |
@@ -68,7 +60,7 @@ Actions per component:
 
 | Component | Spans | Points |
 | --- | --- | --- |
-| `pipeline` | `pipeline.run`, `stage.run` per stage (exit code, seconds, log) | |
+| `pipeline` | `pipeline.run`, `stage.run` per stage (`lint-aggregator`, `depgraph`, `arch-agent`, `depgraph-join`; exit code) | `profile.languages` (languages, linters, ignore file), `coverage.write` |
 | `lint-aggregator` | `lintagg.scan`, `files.discover`, `backend.run` per backend and ruleset (tool, languages, files, findings, version, reason), `findings.merge`, `report.render` | `file.findings` per file with findings of a run (by severity), `findings.write` |
 | `depgraph` | `depgraph.build`, `files.scan`, `imports.resolve` with `imports.java.parse`, `imports.java.resolve`, `imports.typescript`, `imports.http`, `imports.python`, `imports.dart` (edges added), `groups.build`, `clustering.run` with `cluster.seed` per algorithm and seed, `findings.join`, `history.read`, `arch.build` with `arch.declarations`, `arch.metrics`, `arch.rules` (`rule.check` per rule), `arch.history`, `arch.classlevel`, `drift.compute`, `agent-findings.join`, `fixfirst.rank`; `signals.compute`, `viewer.emit` | `scan.file` per file, `group.formed`, `files.ignored`, `cluster.run` (modularity, NMI, ARI per run), `cluster.reference`, `rule.violation` per violating import, `agent.finding` per joined finding, `fixfirst.item` (top 25), `signal.file` (strongest 150), `signal.pair` (40), `output.write` |
 | `arch-agent` | `arch-agent.run`, `rules.check`, `dossier.build`, `review.run`, `report.write`; `agent.session` per session prompt, `llm.call` per model request, `tool.call` per tool call | `rule.check` per registry rule, `rule.violation` (first 3,000), `finding` per rule-check finding and per reviewer finding, `unit.plan`, `dossier` per unit (its candidates), `verdict` per recorded verdict (candidate, confirmed or rejected, title or reason, signals), `unit.done`, `registry.recorded` |
@@ -80,7 +72,7 @@ Overhead and outputs: the writers append one line per event with one `write` cal
 
 ## Phoenix
 
-arch-agent exports its own spans (run, phases, agents, LLM and tool calls) to Phoenix while it runs; with the runner's `PIPELINE_TRACE_ID` and `PIPELINE_PARENT_SPAN_ID` its root span is a child of the pipeline's arch-agent stage.
+arch-agent exports its own spans (run, phases, agents, LLM and tool calls) to Phoenix while it runs; with `PIPELINE_TRACE_ID` and `PIPELINE_PARENT_SPAN_ID` its root span is a child of the pipeline's arch-agent stage.
 After the run, [src/otel.ts](src/otel.ts) turns the spans of the other components (pipeline, lint-aggregator, depgraph) into OTLP spans with the log's own trace and span ids, start and end times and `args` / `result` as input and output; points become span events (64 per span at most, the span counts all of them).
 So Phoenix (project `hackatum26-pipeline`) shows the whole run as one trace, the deterministic steps next to the LLM calls. On the golden-modules run of Artemis that trace holds 310 spans: 5 of the pipeline, 15 of the lint aggregator, 89 of depgraph and 201 of arch-agent (run, 4 phases, 10 agent sessions, 45 LLM calls, 141 tool calls).
 
@@ -106,7 +98,7 @@ ARTEMIS_RESULTS
 - The lint backends run as whole-repository batch tools, so their per-file events arrive when the backend finishes; the replay shows the backend's languages pulsing while it runs and the files with findings lighting up at its end.
 - depgraph's import resolution reports per language step, not per file: the replay grows the dependency bundles over each step's duration and samples file edges for the flicker.
 - Points are not OpenTelemetry spans; Phoenix shows at most 64 per span as events.
-- The runner rebuilds depgraph with the agent's findings (step 4), which repeats the whole build; the replay shows it as a second, faster pass.
+- The analysis rebuilds depgraph with the agent's findings, which repeats the whole build; the replay shows it as a second pass.
 - Verdicts on module-pair candidates have no single file; they are drawn between the two modules' centres.
 - The final stage's depgraph output replaces the first build's in `depgraph/`, which is what the packed replay draws.
 
@@ -117,5 +109,5 @@ npm run typecheck
 npm test
 ```
 
-`tests/events.test.ts` covers the schema check (errors, an unended span, a component root under an outside span) and the runner's writer; `tests/replay.test.ts` the compact graph, the replay clock (monotonic, idle gaps compressed, short steps stretched), the replay state at the end and after seeking back, the merged action log, the OpenTelemetry spans (ids kept, arch-agent left out, points as events, an unended span as an error), the OTLP export to a local server and the packed page. Both use `tests/fixture.ts`, a run with every component and the reserved arch-reference phases.
-The components' own tests cover their writers: `apps/lint-aggregator/tests/test_trace.py` and `apps/depgraph/tests/trace.test.ts` (both check that outputs are byte-identical with tracing on).
+`tests/events.test.ts` covers the schema check (errors, an unended span, a component root under an outside span) and the writer; `tests/replay.test.ts` the compact graph, the replay clock (monotonic, idle gaps compressed, short steps stretched), the replay state at the end and after seeking back, the merged action log, the OpenTelemetry spans (ids kept, arch-agent left out, points as events, an unended span as an error), the OTLP export to a local server and the packed page. Both use `tests/fixture.ts`, a run with every component and the reserved arch-reference phases.
+The components' own tests cover their writers: `apps/lint-aggregator/tests/test_trace.py` and `apps/depgraph/tests/trace.test.ts` (both check that outputs are byte-identical with tracing on), `apps/arch-agent/tests/pipeline-trace.test.ts`, and `apps/pipeline/tests/test_analyze.py` the run and stage spans.

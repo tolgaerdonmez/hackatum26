@@ -355,7 +355,7 @@ When `findings.target.commit` differs from the checkout, a warning stays in the 
 ## Pipeline trace
 
 With `PIPELINE_TRACE_FILE` set, a build appends its steps to that JSONL event log (the [pipeline trace](../pipeline-replay/README.md#event-log), written by every component of a run; `src/trace.ts`): the build, the scan with one event per scanned file, each import resolver step with the edges it added, the feature groups, every clustering seed and run, the findings join, history, the architecture layer (declarations, metrics, each rule with one event per violating import, history metrics, class level, drift, the agent-findings join with one event per finding, Fix first with its top 25), the signals with the strongest files and pairs, the viewer and every output file.
-The [pipeline runner](../pipeline-replay/README.md) sets it; `PIPELINE_TRACE=0` turns it off. Tracing only appends to the log, so the outputs stay byte-identical with tracing on (`tests/trace.test.ts` builds a fixture repository both ways and compares every file).
+[`analyze.py --trace`](../pipeline/README.md) sets it for each stage; `PIPELINE_TRACE=0` turns it off. Tracing only appends to the log, so the outputs stay byte-identical with tracing on (`tests/trace.test.ts` builds a fixture repository both ways and compares every file).
 
 ## Known limits
 

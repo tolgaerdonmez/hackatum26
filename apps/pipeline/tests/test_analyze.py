@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -67,6 +68,35 @@ class CoverageTest(unittest.TestCase):
                          "nobody reviewed", "Shallow clone"):
             self.assertIn(expected, text)
         self.assertNotIn("no PMD ruleset", text)
+
+
+
+class TraceTest(unittest.TestCase):
+    def test_off_switches_the_stages_off_too(self):
+        trace = analyze.Trace(None)
+        with trace.stage("lint-aggregator", "lint-aggregator") as span:
+            env = trace.child_env(span, {"PIPELINE_TRACE_FILE": "/elsewhere.jsonl"})
+        self.assertEqual(env["PIPELINE_TRACE"], "0")
+
+    def test_stages_hang_below_the_run_and_hand_their_span_to_the_process(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "trace.jsonl"
+            trace = analyze.Trace(path)
+            with trace.tracer.span("pipeline", "pipeline.run", target="shop", target_kind="repo", root=True) as root:
+                with trace.stage("depgraph", "depgraph", {"findings": True}) as span:
+                    env = trace.child_env(span, {"PIPELINE_TRACE": "0"})
+                    span.result = {"exit_code": 0}
+            trace.tracer.close()
+            events = [json.loads(line) for line in path.read_text().splitlines()]
+        self.assertEqual([(e["kind"], e["action"]) for e in events],
+                         [("start", "pipeline.run"), ("start", "stage.run"), ("end", "stage.run"), ("end", "pipeline.run")])
+        self.assertTrue(all(e["component"] == "pipeline" and e["run_id"] == trace.run_id for e in events))
+        self.assertEqual(events[0]["trace_id"], trace.trace_id)
+        self.assertEqual(events[1]["parent_id"], root.id)
+        self.assertEqual(events[2]["result"], {"exit_code": 0})
+        self.assertNotIn("PIPELINE_TRACE", env)
+        self.assertEqual((env["PIPELINE_PARENT_SPAN_ID"], env["PIPELINE_TRACE_ID"], env["PIPELINE_RUN_ID"], env["PIPELINE_TRACE_FILE"]),
+                         (span.id, trace.trace_id, trace.run_id, str(path)))
 
 
 if __name__ == "__main__":

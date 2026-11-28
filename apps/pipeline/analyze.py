@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from collections import Counter
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -21,9 +22,11 @@ ROOT = APP.parents[1]
 LINT = ROOT / "apps" / "lint-aggregator"
 DEPGRAPH = ROOT / "apps" / "depgraph"
 AGENT = ROOT / "apps" / "arch-agent"
+REPLAY = ROOT / "apps" / "pipeline-replay"
 sys.path.insert(0, str(LINT / "src"))
 
 from lintagg import ignore as ignore_file  # noqa: E402
+from lintagg import trace as pipeline_trace  # noqa: E402
 from lintagg.backends import REGISTRY, get_backends  # noqa: E402
 from lintagg.detect import detect, render  # noqa: E402
 from lintagg.files import LANGUAGE_BY_EXT, discover_with_ignored, is_excluded  # noqa: E402
@@ -47,6 +50,66 @@ UNSAFE_CATEGORIES = frozenset({"tooling"})
 MARKER = ".pipeline-output"
 # Program a backend needs on PATH when the repository has files of its language.
 REQUIRED_PROGRAMS = {"eslint": ("npm",), "pmd": ("java",), "checkstyle": ("java",), "ruff": ("uvx",), "dart": ("dart",)}
+
+
+class Trace:
+    """The run's pipeline trace (apps/pipeline-replay/README.md, "Event log"), off unless --trace.
+
+    The run is the root span (component pipeline), each stage a span below it; a stage's process gets
+    PIPELINE_PARENT_SPAN_ID set to its span, so the lint aggregator's, depgraph's and arch-agent's own events hang below
+    it in the same log, under one run id and one trace id.
+    """
+
+    def __init__(self, path: Optional[Path], project: str = "hackatum26-pipeline"):
+        self.path = path
+        self.run_id = "pipeline-" + time.strftime("%Y-%m-%dT%H-%M-%S", time.gmtime())
+        self.trace_id = pipeline_trace.new_trace_id()
+        self.project = project
+        self.tracer = pipeline_trace.Tracer(str(path) if path else None, self.run_id, None, self.trace_id, component="pipeline")
+
+    def stage(self, name: str, component: str, args: Optional[dict] = None):
+        return self.tracer.span(name, "stage.run", target=component, target_kind="component", args=args)
+
+    def child_env(self, span, base: Optional[dict] = None) -> dict:
+        """The environment of a stage's process: the trace variables, or tracing switched off."""
+        env = dict(base if base is not None else os.environ)
+        if not self.tracer.enabled:
+            env["PIPELINE_TRACE"] = "0"
+            return env
+        env.pop("PIPELINE_TRACE", None)
+        env.update(PIPELINE_TRACE_FILE=str(self.path), PIPELINE_RUN_ID=self.run_id, PIPELINE_TRACE_ID=self.trace_id,
+                   PIPELINE_PARENT_SPAN_ID=span.id, PHOENIX_PROJECT_NAME=self.project)
+        return env
+
+
+def new_grant(subject: str) -> str:
+    """A cylinder grant with the CHECK24 key (profile hackatum26-llm) for arch-agent's reviewers. Only the grant id is
+    read from cy's answer; the key reaches the reviewers' process only, through cy run."""
+    if not shutil.which("cy"):
+        raise PipelineError("--review needs cylinder (cy) with the hackatum26-llm profile; see apps/arch-agent/README.md")
+    r = subprocess.run(["cy", "grant", subject, "--profile", "hackatum26-llm", "--max-ttl", "4h", "--json"],
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+    if r.returncode:
+        raise PipelineError("cy grant failed: %s" % (r.stderr or r.stdout).strip()[:300])
+    grant = json.loads(r.stdout)
+    if grant.get("state") not in (None, "active"):
+        raise PipelineError("grant %s is %s: approve it (cy approve), run cy grant resume %s and pass --grant %s"
+                            % (grant.get("grant"), grant.get("state"), grant.get("grant"), grant.get("grant")))
+    return grant["grant"]
+
+
+def finish_trace(trace: Trace, out: Path, phoenix: Optional[str]) -> None:
+    """Checks the event log, exports its non-LLM spans to Phoenix and packs the replay page (apps/pipeline-replay)."""
+    tsx = REPLAY / "node_modules" / ".bin" / "tsx"
+    if not tsx.is_file():
+        log("trace: %s written; for the replay page and the Phoenix export run npm ci in %s, then "
+            "npm run pipeline -- finish --trace %s --graph %s" % (trace.path, REPLAY, trace.path, out / "graph"))
+        return
+    command = [str(tsx), "src/cli.ts", "finish", "--trace", str(trace.path), "--graph", str(out / "graph"),
+               "--out", str(out / "replay"), "--project", trace.project] + (["--phoenix", phoenix] if phoenix else ["--no-phoenix"])
+    result = subprocess.run(command, cwd=str(REPLAY), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+    for line in result.stdout.strip().splitlines():
+        log(line)
 
 
 class PipelineError(Exception):
@@ -205,7 +268,8 @@ def prepare_output(out: Path) -> None:
     (out / MARKER).write_text("Written by apps/pipeline; the next run replaces these results.\n", encoding="utf-8")
     for stale in ("profile", "lint", "graph", "agent", "logs"):
         shutil.rmtree(str(out / stale), ignore_errors=True)
-    for name in ("coverage.md", "manifest.json"):
+    shutil.rmtree(str(out / "replay"), ignore_errors=True)
+    for name in ("coverage.md", "manifest.json", "trace.jsonl"):
         if (out / name).exists():
             (out / name).unlink()
     for name in ("profile", "logs"):
@@ -225,6 +289,20 @@ def analyse(args) -> int:
     slug = slug_of(root, args.name)
     out = Path(args.out or APP / "out" / slug).resolve()
     prepare_output(out)
+    trace = Trace(out / "trace.jsonl" if args.trace else None, args.project)
+    phoenix = None if args.no_phoenix else args.phoenix
+    with trace.tracer.span("pipeline", "pipeline.run", target=slug, target_kind="repo", root=True,
+                           args={"repo": str(root), "commit": target.commit, "review": bool(args.review), "modules": args.modules,
+                                 "budget_usd": args.budget_usd if args.review else None}) as span:
+        code = run_stages(args, root, target, slug, out, trace, phoenix)
+        span.result = {"exit_code": code}
+    trace.tracer.close()
+    if args.trace:
+        finish_trace(trace, out, phoenix)
+    return code
+
+
+def run_stages(args, root: Path, target, slug: str, out: Path, trace: Trace, phoenix: Optional[str]) -> int:
     config = configuration(slug)
     log("repository %s @ %s" % (slug, target.commit[:10]))
 
@@ -250,6 +328,9 @@ def analyse(args) -> int:
         log("WARNING: %s cannot run, `%s` is not on PATH" % (backend, program))
     if absent and args.strict:
         raise PipelineError("--strict: install %s" % ", ".join(sorted(set(absent.values()))))
+    trace.tracer.point("profile", "profile.languages", target=slug, target_kind="repo",
+                       result={"languages": dict(sorted(languages.items())), "backends": backends, "ignore": "generated" if generated else str(ignore),
+                               "ignored_files": len(ignored), "missing_programs": absent or None})
     (out / "profile" / "profile.json").write_text(json.dumps({
         "repo": slug, "commit": target.commit, "languages": dict(sorted(languages.items())), "backends": backends,
         "ignored_files": len(ignored),
@@ -258,9 +339,11 @@ def analyse(args) -> int:
     # 2. Linters.
     log("[1/3] linting")
     lint_log = out / "logs" / "lint.log"
-    env = dict(os.environ, PYTHONPATH=str(LINT / "src"))
-    code = run([sys.executable, "-m", "lintagg", "scan", str(root), "--name", slug, "--backends", ",".join(backends),
-                "--rulesets", "baseline,repo", "--ignore", str(ignore), "--out", str(out / "lint")], LINT, lint_log, env)
+    with trace.stage("lint-aggregator", "lint-aggregator", {"backends": backends, "rulesets": "baseline,repo"}) as span:
+        env = trace.child_env(span, dict(os.environ, PYTHONPATH=str(LINT / "src")))
+        code = run([sys.executable, "-m", "lintagg", "scan", str(root), "--name", slug, "--backends", ",".join(backends),
+                    "--rulesets", "baseline,repo", "--ignore", str(ignore), "--out", str(out / "lint")], LINT, lint_log, env)
+        span.result = {"exit_code": code}
     findings_file = out / "lint" / "findings.json"
     if not findings_file.is_file() or code not in (0, 1):
         raise PipelineError("the lint aggregator failed (%s):\n%s" % (lint_log, tail(lint_log)))
@@ -280,7 +363,10 @@ def analyse(args) -> int:
             # Relative to depgraph, as in a manual run, so that graph.json holds no path of this machine.
             command += ["--" + key, config[key].relative_to(DEPGRAPH).as_posix()]
     graph_log = out / "logs" / "depgraph.log"
-    if run(command, DEPGRAPH, graph_log):
+    with trace.stage("depgraph", "depgraph", {"findings": True}) as span:
+        failed = run(command, DEPGRAPH, graph_log, trace.child_env(span))
+        span.result = {"exit_code": failed}
+    if failed:
         raise PipelineError("depgraph failed (%s):\n%s" % (graph_log, tail(graph_log)))
 
     # 4. Deterministic rule checks, then the viewer again with their findings.
@@ -291,13 +377,30 @@ def analyse(args) -> int:
     elif not (AGENT / "node_modules").is_dir():
         agent_gap = "arch-agent is not installed (`npm ci` in apps/arch-agent): rule checks did not run."
     else:
-        log("[3/3] checking the architecture rules")
+        log("[3/3] checking the architecture rules" + (" and reviewing them (LLM)" if args.review else ""))
         agent_log = out / "logs" / "arch-agent.log"
-        if run(["npm", "run", "arch-agent", "--", "analyze", "--graph", str(out / "graph"), "--lint", str(findings_file),
-                "--ignore", str(ignore), "--registry", str(config["registry"]), "--no-review", "--run-id", "pipeline",
-                "--out", str(out / "agent")], AGENT, agent_log):
+        agent = ["npm", "run", "arch-agent", "--", "analyze", "--graph", str(out / "graph"), "--lint", str(findings_file),
+                 "--ignore", str(ignore), "--registry", str(config["registry"]), "--run-id", "pipeline", "--out", str(out / "agent")]
+        if args.review:
+            # The reviewers (LLM) run under a cylinder grant, which hands the CHECK24 key to that process only.
+            agent += ["--budget-usd", str(args.budget_usd)] + (["--modules", args.modules] if args.modules else [])                 + (["--concurrency", str(args.concurrency)] if args.concurrency else []) + (["--model", args.model] if args.model else [])                 + (["--phoenix", phoenix] if phoenix else [])
+            grant = args.grant or new_grant("pipeline-%s" % slug)
+            agent = ["cy", "run", "--grant", grant] + ([] if args.grant else ["--end-on-exit"]) + ["--"] + agent
+        else:
+            agent.append("--no-review")
+        shown = {"review": bool(args.review), "modules": args.modules, "budget_usd": args.budget_usd if args.review else None}
+        with trace.stage("arch-agent", "arch-agent", shown) as span:
+            code = run(agent, AGENT, agent_log, trace.child_env(span))
+            span.result = {"exit_code": code}
+        # A review that stopped early or left a unit unreviewed still wrote its findings: the gap is reported.
+        if code and not (args.review and (out / "agent" / "findings.json").is_file()):
             raise PipelineError("arch-agent failed (%s):\n%s" % (agent_log, tail(agent_log)))
-        if run(command + ["--agent-findings", str(out / "agent" / "findings.json")], DEPGRAPH, graph_log):
+        if code:
+            agent_gap = "The arch-agent review is incomplete (budget reached or a unit not reviewed): see %s." % agent_log
+        with trace.stage("depgraph-join", "depgraph", {"agent_findings": True}) as span:
+            failed = run(command + ["--agent-findings", str(out / "agent" / "findings.json")], DEPGRAPH, graph_log, trace.child_env(span))
+            span.result = {"exit_code": failed}
+        if failed:
             raise PipelineError("depgraph failed (%s):\n%s" % (graph_log, tail(graph_log)))
 
     # 5. Coverage and manifest.
@@ -330,6 +433,7 @@ def analyse(args) -> int:
     log("done. %d lint findings, %d files, %d dependencies" % (len(findings["findings"]), len(graph["files"]), len(graph["edges"])))
     log("viewer:   %s" % (out / "graph" / "index.html"))
     log("coverage: %s (%d gaps)" % (out / "coverage.md", len(missing)))
+    trace.tracer.point("coverage", "coverage.write", target="coverage.md", target_kind="output", result={"gaps": len(missing)})
     for line in missing:
         log("  - %s" % line)
     return 0
@@ -343,6 +447,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--name", help="repository name that picks the configuration (default: from the origin remote)")
     parser.add_argument("--strict", action="store_true", help="stop when a linter of a detected language cannot run")
     parser.add_argument("--allow-partial", action="store_true", help="continue when a linter fails")
+    parser.add_argument("--review", action="store_true",
+                        help="also run arch-agent's reviewers (LLM, CHECK24 key through a cylinder grant, profile hackatum26-llm)")
+    parser.add_argument("--modules", help="--review: review only these modules (a,b; default every module of the server part)")
+    parser.add_argument("--budget-usd", type=float, default=1.0, help="--review: LLM budget in dollars (default 1)")
+    parser.add_argument("--concurrency", type=int, help="--review: reviewers at a time")
+    parser.add_argument("--model", help="--review: model (default arch-agent's)")
+    parser.add_argument("--grant", help="--review: an existing cylinder grant (default: a new one, ended when the review ends)")
+    parser.add_argument("--trace", action="store_true",
+                        help="write the pipeline trace (trace.jsonl), export it to Phoenix and pack the replay page (apps/pipeline-replay)")
+    parser.add_argument("--phoenix", default="http://localhost:6006", help="--trace: Phoenix collector (default http://localhost:6006)")
+    parser.add_argument("--no-phoenix", action="store_true", help="--trace: no Phoenix export")
+    parser.add_argument("--project", default="hackatum26-pipeline", help="--trace: Phoenix project (default hackatum26-pipeline)")
     try:
         return analyse(parser.parse_args(argv))
     except (PipelineError, ignore_file.IgnoreError) as exc:

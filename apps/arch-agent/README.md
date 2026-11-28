@@ -226,7 +226,7 @@ The console prints the Phoenix trace id; open Phoenix, project `arch-agent`, to 
 ## Pipeline trace
 
 With `PIPELINE_TRACE_FILE` set, a run also appends its steps to that JSONL event log (the [pipeline trace](../pipeline-replay/README.md#event-log); `src/pipeline-trace.ts`): the run, the deterministic phases (rule checks with every rule and up to 3,000 violations, unit plan, dossiers with their candidates, report), the review phase, and from `src/tracing-extension.ts` every agent session, model call (tokens and cost), tool call (with the file or candidate it is about) and every verdict and finding a reviewer records.
-Each event of a span carries that span's OpenTelemetry span id, and the phases are Phoenix spans too. With `PIPELINE_TRACE_ID` and `PIPELINE_PARENT_SPAN_ID` (set by the [pipeline runner](../pipeline-replay/README.md)) the run's root span is a child of the pipeline's span, so Phoenix shows the whole pipeline as one trace. `PIPELINE_TRACE=0` turns the event log off; the Phoenix spans are written either way.
+Each event of a span carries that span's OpenTelemetry span id, and the phases are Phoenix spans too. With `PIPELINE_TRACE_ID` and `PIPELINE_PARENT_SPAN_ID` (set by [`analyze.py --trace`](../pipeline/README.md)) the run's root span is a child of the pipeline's span, so Phoenix shows the whole pipeline as one trace. `PIPELINE_TRACE=0` turns the event log off; the Phoenix spans are written either way.
 
 ## Known limits
 

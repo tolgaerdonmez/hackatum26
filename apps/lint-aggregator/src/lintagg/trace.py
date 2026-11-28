@@ -27,6 +27,10 @@ def new_span_id() -> str:
     return secrets.token_hex(8)
 
 
+def new_trace_id() -> str:
+    return secrets.token_hex(16)
+
+
 class Span:
     """An open span: set ``result`` (and ``status``) before it ends."""
 
@@ -39,8 +43,9 @@ class Span:
 
 class Tracer:
     def __init__(self, path: Optional[str] = None, run_id: Optional[str] = None, parent: Optional[str] = None,
-                 trace_id: Optional[str] = None):
+                 trace_id: Optional[str] = None, component: str = COMPONENT):
         self.path = path
+        self.component = component
         self.run_id = run_id or "run-%d" % int(time.time())
         self.root_parent = parent
         self.trace_id = trace_id
@@ -72,7 +77,7 @@ class Tracer:
             self._file.flush()
 
     def _base(self, kind: str, phase: str, action: str, target: Optional[str], target_kind: Optional[str]) -> Dict[str, Any]:
-        return {"v": SCHEMA_VERSION, "ts": _now(), "run_id": self.run_id, "kind": kind, "component": COMPONENT,
+        return {"v": SCHEMA_VERSION, "ts": _now(), "run_id": self.run_id, "kind": kind, "component": self.component,
                 "phase": phase, "action": action, "target": target, "target_kind": target_kind}
 
     @contextmanager
