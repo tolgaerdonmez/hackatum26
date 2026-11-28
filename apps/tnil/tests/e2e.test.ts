@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -63,7 +63,8 @@ function tnil(args: string[], opts: { onStderr?: (chunk: string, child: ReturnTy
 
 describe('tnil end to end', { skip, timeout: 180_000 }, () => {
     before(() => {
-        tmp = mkdtempSync(path.join(tmpdir(), 'tnil-e2e-'));
+        // realpath: on macOS the temporary directory is behind a symlink (/var -> /private/var) and tnil reports the real path.
+        tmp = realpathSync(mkdtempSync(path.join(tmpdir(), 'tnil-e2e-')));
         env = { ...process.env, XDG_CACHE_HOME: path.join(tmp, 'cache'), NO_COLOR: '1' };
         delete env.CI;
         makeRepo();

@@ -1,14 +1,15 @@
 /**
- * runAnalysis: resolves the checkout, runs the lint aggregator (--lint), depgraph and arch-agent (--llm) as child
- * processes with their own app directory as working directory, and reads depgraph's Fix-first list.
+ * runAnalysis: resolves the checkout and runs the team's one-command analysis, apps/pipeline/analyze.py, as a child
+ * process: it profiles the languages, picks the configuration files, runs the lint aggregator (--lint), depgraph,
+ * arch-agent (its rule checks when the repository has a rule registry, its reviewers with --llm) and the
+ * arch-reference-agent swarm (--reference). tnil then reads the pipeline's manifest.json and depgraph's Fix-first list.
  *
- * depgraph is a top-level script that calls process.exit, so it can only be spawned. Its configuration defaults are
- * relative to its working directory and named after the checkout directory, which breaks in worktrees and renamed
- * clones; every configuration file is therefore found here and passed explicitly.
+ * Keeping one pipeline means a stage, a language or a configuration file is added in one place; tnil maps its flags
+ * onto the pipeline's and turns the result into recommendations.
  */
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import type { ArchResult } from '../../../depgraph/src/arch/types.ts';
@@ -20,7 +21,8 @@ import { toRecommendations } from './recommend.ts';
 export const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..', '..', '..');
 const DEPGRAPH = path.join(REPO_ROOT, 'apps', 'depgraph');
 const ARCH_AGENT = path.join(REPO_ROOT, 'apps', 'arch-agent');
-const LINTAGG_SRC = path.join(REPO_ROOT, 'apps', 'lint-aggregator', 'src');
+const ARCH_REFERENCE = path.join(REPO_ROOT, 'apps', 'arch-reference-agent');
+const PIPELINE = path.join(REPO_ROOT, 'apps', 'pipeline', 'analyze.py');
 const CHECK24_ENV = 'CHECK24_LLM_API_KEY';
 const TAIL_LINES = 20;
 
@@ -88,9 +90,9 @@ export async function resolveTarget(o: Pick<AnalysisOptions, 'directory' | 'name
     };
 }
 
-// ---- child processes ----
+// ---- the pipeline as a child process ----
 
-interface Run { code: number | null; signal: NodeJS.Signals | null; tail: string[]; /** Last line that matched the tool's error pattern. */ error?: string }
+interface Run { code: number | null; signal: NodeJS.Signals | null; tail: string[]; /** Last line that matched the error pattern. */ error?: string }
 
 function abortError(signal: AbortSignal): Error {
     if (signal.reason instanceof Error) return signal.reason;
@@ -100,20 +102,23 @@ function abortError(signal: AbortSignal): Error {
 }
 
 /**
- * Spawns a tool with both streams captured; the last lines are kept for the error report, and the last line matching
- * `errorLine` too (depgraph prints its usage after the error, which would push the error out of the tail).
+ * Spawns the pipeline in its own process group, so that aborting stops the tools it runs too. Both streams are
+ * captured: the last lines are kept for the error report, every line goes through `line`.
  */
-function runTool(tool: string, cmd: string, args: string[], cwd: string, o: AnalysisOptions, x: { env?: NodeJS.ProcessEnv; errorLine?: RegExp } = {}): Promise<Run> {
+function runPipeline(args: string[], o: AnalysisOptions, line: (l: string) => void): Promise<Run> {
     if (o.signal?.aborted) return Promise.reject(abortError(o.signal));
+    const python = process.env.TNIL_PYTHON || 'python3';
     return new Promise((resolve, reject) => {
-        const child = spawn(cmd, args, { cwd, env: x.env ?? process.env, stdio: ['ignore', 'pipe', 'pipe'], ...(o.signal ? { signal: o.signal } : {}) });
+        const child = spawn(python, [PIPELINE, ...args], { cwd: REPO_ROOT, env: process.env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+        const kill = (): void => { try { if (child.pid) process.kill(-child.pid, 'SIGTERM'); } catch { /* already gone */ } };
+        o.signal?.addEventListener('abort', kill, { once: true });
         const tail: string[] = [];
         let error: string | undefined;
-        const line = (l: string): void => {
-            if (x.errorLine?.test(l)) error = l;
+        const each = (l: string): void => {
+            if (/^error: /.test(l)) error = l;
             tail.push(l);
             if (tail.length > TAIL_LINES) tail.shift();
-            if (o.verbose) o.log(`[${tool}] ${l}`);
+            line(l);
         };
         for (const stream of [child.stdout, child.stderr]) {
             let rest = '';
@@ -121,40 +126,43 @@ function runTool(tool: string, cmd: string, args: string[], cwd: string, o: Anal
             stream.on('data', (d: string) => {
                 const parts = (rest + d).split('\n');
                 rest = parts.pop()!;
-                parts.forEach(line);
+                parts.forEach(each);
             });
-            stream.on('end', () => { if (rest) line(rest); rest = ''; });
+            stream.on('end', () => { if (rest) each(rest); rest = ''; });
         }
         child.on('error', (e: NodeJS.ErrnoException) => {
-            if (e.name === 'AbortError' && o.signal) reject(abortError(o.signal));
-            else if (e.code === 'ENOENT') reject(new TnilError(`${tool}: ${cmd} not found`));
-            else reject(new TnilError(`${tool}: ${e.message}`));
+            o.signal?.removeEventListener('abort', kill);
+            if (e.code === 'ENOENT') reject(new TnilError(`${python} not found: tnil runs apps/pipeline/analyze.py with Python 3.9 or newer (set TNIL_PYTHON to another interpreter)`));
+            else reject(new TnilError(`pipeline: ${e.message}`));
         });
         child.on('close', (code, signal) => {
+            o.signal?.removeEventListener('abort', kill);
             if (o.signal?.aborted) reject(abortError(o.signal));
             else resolve({ code, signal, tail, ...(error !== undefined ? { error } : {}) });
         });
     });
 }
 
-function failed(tool: string, r: Run, o: AnalysisOptions): TnilError {
-    if (!o.verbose && r.tail.length) {
-        o.log(`${tool} output (last ${r.tail.length} lines):`);
-        for (const l of r.tail) o.log(`  ${l}`);
-    }
-    return new TnilError(`${tool} failed (${r.signal ? `signal ${r.signal}` : `exit code ${r.code}`})${r.error ? `: ${r.error}` : ''}`);
+/** The pipeline's arguments for tnil's options. */
+export function pipelineArgs(t: Pick<Resolved, 'root' | 'name' | 'workDir'>, o: AnalysisOptions): string[] {
+    return [
+        t.root, '--name', t.name, '--out', path.join(t.workDir, 'pipeline'), '--history-months', String(o.historyMonths), '--allow-partial',
+        ...(o.lintFindings ? ['--lint-findings', path.resolve(o.lintFindings)] : o.lint ? [] : ['--no-lint']),
+        ...(o.viewer ? [] : ['--no-viewer']),
+        ...(o.llm ? ['--review', '--model', o.model, '--budget-usd', String(o.budgetUsd), '--scope', o.scope] : []),
+        ...(o.reference ? ['--reference'] : []),
+        ...(o.verbose ? ['--verbose'] : []),
+    ];
 }
 
 const readJson = <T>(file: string): T => JSON.parse(readFileSync(file, 'utf8')) as T;
 
-// ---- stages ----
-
 interface LintRuns { runs?: { backend: string; ruleset?: string; status: string }[] }
 
 /** Stage info and warning from the backend runs of a lint findings.json. */
-function lintStage(file: string, o: AnalysisOptions, warnings: string[], detail: string): StageInfo {
+function lintStage(file: string, warnings: string[], detail: string): StageInfo {
     let runs: NonNullable<LintRuns['runs']> = [];
-    try { runs = readJson<LintRuns>(file).runs ?? []; } catch (e) { throw new TnilError(`lint findings ${file}: ${(e as Error).message}`, o.lintFindings ? 2 : 1); }
+    try { runs = readJson<LintRuns>(file).runs ?? []; } catch (e) { throw new TnilError(`lint findings ${file}: ${(e as Error).message}`); }
     const names = (status: string): string[] => [...new Set(runs.filter((r) => r.status === status).map((r) => r.backend))].sort();
     const bad = names('failed'), skipped = names('skipped');
     if (bad.length) warnings.push(`lint backends failed: ${bad.join(', ')}; their findings are missing from the ranking`);
@@ -162,99 +170,63 @@ function lintStage(file: string, o: AnalysisOptions, warnings: string[], detail:
     return { name: 'lint', status: bad.length ? 'partial' : 'ok', detail: parts.join('; ') };
 }
 
-async function runLint(t: Resolved, o: AnalysisOptions): Promise<string> {
-    const out = path.join(t.workDir, 'lint');
-    rmSync(out, { recursive: true, force: true });
-    const python = process.env.TNIL_PYTHON || 'python3';
-    o.log(`lint: scanning ${t.root} with the lint aggregator`);
-    const r = await runTool('lint', python, [
-        '-m', 'lintagg', 'scan', t.root, '--out', out, '--no-report', '--quiet', '--name', t.name,
-        ...(t.config.ignore ? ['--ignore', t.config.ignore] : ['--no-ignore']),
-    ], REPO_ROOT, o, { env: { ...process.env, PYTHONPATH: LINTAGG_SRC }, errorLine: /^lintagg: error: / });
-    const file = path.join(out, 'findings.json');
-    if (r.code === 0 || (r.code === 1 && existsSync(file))) return file;
-    if (r.tail.some((l) => /No module named lintagg/.test(l))) throw new TnilError(`--lint needs Python 3.9 or newer and ${LINTAGG_SRC}`);
-    throw failed('lint aggregator', r, o);
+interface Manifest {
+    stages: { name: string; status: 'ok' | 'partial'; detail: string; file?: string }[];
+    gaps: string[];
+    outputs: { graph: string; agent_findings: string | null; coverage: string };
 }
 
-async function runDepgraph(t: Resolved, o: AnalysisOptions, x: { viewer: boolean; lint?: string; agent?: string }): Promise<string> {
-    const out = path.join(t.workDir, 'depgraph');
-    rmSync(out, { recursive: true, force: true });
-    const c = t.config;
-    o.log(`depgraph: analysing ${t.root}${x.agent ? ' with the arch-agent findings' : ''}`);
-    const r = await runTool('depgraph', process.execPath, [
-        '--import', 'tsx', 'src/cli.ts', t.root, '--out', out, '--history-months', String(o.historyMonths),
-        ...(c.features ? ['--features', c.features] : []),
-        ...(c.modules ? ['--modules', c.modules] : []),
-        ...(c.rules ? ['--rules', c.rules] : []),
-        ...(c.ignore ? ['--ignore', c.ignore] : ['--no-ignore']),
-        ...(x.lint ? ['--findings', x.lint] : []),
-        ...(x.agent ? ['--agent-findings', x.agent] : []),
-        ...(x.viewer ? [] : ['--no-viewer']),
-    ], DEPGRAPH, o, { errorLine: /^depgraph: / });
-    if (r.code !== 0 || !existsSync(path.join(out, 'architecture.json'))) throw failed('depgraph', r, o);
-    return out;
-}
-
-async function runAgent(t: Resolved, o: AnalysisOptions, graphDir: string, lint: string | undefined, warnings: string[]): Promise<{ file: string; stage: StageInfo }> {
-    const out = path.join(t.workDir, 'agent');
-    rmSync(out, { recursive: true, force: true });
-    o.log(`arch-agent: reviewing part ${o.scope} with ${o.model} (budget $${o.budgetUsd})`);
-    const r = await runTool('arch-agent', process.execPath, [
-        '--import', 'tsx', 'src/cli.ts', 'analyze', '--graph', graphDir, '--repo', t.root, '--registry', t.config.registry!,
-        '--out', out, '--scope', o.scope, '--model', o.model, '--budget-usd', String(o.budgetUsd),
-        ...(t.config.ignore ? ['--ignore', t.config.ignore] : []),
-        ...(lint ? ['--lint', lint] : []),
-    ], ARCH_AGENT, o);
-    const file = path.join(out, 'findings.json');
-    if (!(r.code === 0 || (r.code === 1 && existsSync(file)))) throw failed('arch-agent', r, o);
-    let count = 0;
-    try { count = readJson<unknown[]>(file).length; } catch (e) { throw new TnilError(`arch-agent findings ${file}: ${(e as Error).message}`); }
-    if (r.code === 1) warnings.push('the review stopped early or left a unit unreviewed (arch-agent exit code 1); its findings are partial');
-    return { file, stage: { name: 'agent', status: r.code === 0 ? 'ok' : 'partial', detail: `${count} findings, part ${o.scope}, model ${o.model}` } };
-}
-
-// ---- the pipeline ----
+// ---- the analysis ----
 
 function checkPreconditions(t: Resolved, o: AnalysisOptions): void {
     if (!existsSync(path.join(DEPGRAPH, 'node_modules'))) {
         throw new TnilError(`depgraph's dependencies are not installed. Run:\n  cd ${DEPGRAPH} && npm ci\n  cd ${path.join(REPO_ROOT, 'apps', 'tnil')} && npm ci && npm link`);
     }
     if (o.lintFindings && !existsSync(path.resolve(o.lintFindings))) throw new TnilError(`lint findings file not found: ${path.resolve(o.lintFindings)}`, 2);
+    if (o.reference && !o.llm) throw new TnilError('--reference needs --llm: the swarm ranks its gaps together with the reviewers\' findings', 2);
     if (o.llm) {
         if (!t.config.registry) throw new TnilError(`--llm needs a rule registry at ${path.join(REPO_ROOT, 'analysis', 'rules', `${t.name}.yml`)} (derive one with arch-agent's rules command, or pass --name)`, 2);
         if (o.model.split('/')[0].startsWith('hackatum') && !process.env[CHECK24_ENV]) throw new TnilError(`--llm with ${o.model} needs ${CHECK24_ENV} in the environment`, 2);
         if (!existsSync(path.join(ARCH_AGENT, 'node_modules'))) throw new TnilError(`--llm needs arch-agent's dependencies. Run:\n  cd ${ARCH_AGENT} && npm ci`);
     }
+    if (o.reference && !existsSync(path.join(ARCH_REFERENCE, 'node_modules'))) throw new TnilError(`--reference needs arch-reference-agent's dependencies. Run:\n  cd ${ARCH_REFERENCE} && npm ci`);
 }
 
 export async function runAnalysis(o: AnalysisOptions): Promise<Analysis> {
     const t = await resolveTarget(o);
     checkPreconditions(t, o);
     try { mkdirSync(t.workDir, { recursive: true }); } catch (e) { throw new TnilError(`cannot use ${t.workDir} as the working directory: ${(e as Error).message}`); }
-    const stages: StageInfo[] = [];
+    if (o.reference && !process.env.TYPESAFE_API_KEY) o.log('tnil: warning: TYPESAFE_API_KEY is not set; the swarm\'s Jev filter phase needs it unless jev-axi is logged in');
     const warnings: string[] = [];
 
-    let lint: string | undefined;
-    if (o.lintFindings) {
-        lint = path.resolve(o.lintFindings);
-        stages.push(lintStage(lint, o, warnings, 'from --lint-findings'));
-    } else if (o.lint) {
-        lint = await runLint(t, o);
-        stages.push(lintStage(lint, o, warnings, ''));
+    o.log(`pipeline: analysing ${t.root}${o.lint ? ' with the linters' : ''}${o.llm ? ` with arch-agent's reviewers (${o.model}, part ${o.scope}, budget $${o.budgetUsd})` : ''}${o.reference ? ' and the reference architecture swarm' : ''}`);
+    // Without --verbose only the pipeline's progress lines are shown, up to its summary; the gap list is in coverage.md.
+    let summary = false;
+    const r = await runPipeline(pipelineArgs(t, o), o, (l) => {
+        if (o.verbose) { o.log(l); return; }
+        if (l.startsWith('done. ')) summary = true;
+        if (l.trim() && (!summary || l.startsWith('coverage: '))) o.log(`pipeline: ${l}`);
+    });
+    const manifestFile = path.join(t.workDir, 'pipeline', 'manifest.json');
+    if (r.code !== 0 || !existsSync(manifestFile)) {
+        if (!o.verbose && r.tail.length) {
+            o.log(`pipeline output (last ${r.tail.length} lines):`);
+            for (const l of r.tail) o.log(`  ${l}`);
+        }
+        throw new TnilError(`the analysis pipeline failed (${r.signal ? `signal ${r.signal}` : `exit code ${r.code}`})${r.error ? `: ${r.error}` : ''}`, r.code === 2 ? 2 : 1);
     }
 
-    let graphDir: string;
-    if (o.llm) {
-        const first = await runDepgraph(t, o, { viewer: false, lint });
-        const agent = await runAgent(t, o, first, lint, warnings);
-        graphDir = await runDepgraph(t, o, { viewer: o.viewer, lint, agent: agent.file });
-        stages.push({ name: 'depgraph', status: 'ok', detail: '' }, agent.stage);
-    } else {
-        graphDir = await runDepgraph(t, o, { viewer: o.viewer, lint });
-        stages.push({ name: 'depgraph', status: 'ok', detail: '' });
+    const manifest = readJson<Manifest>(manifestFile);
+    const stages: StageInfo[] = [];
+    for (const s of manifest.stages) {
+        if (s.name === 'lint') stages.push(lintStage(s.file!, warnings, o.lintFindings ? 'from --lint-findings' : ''));
+        else if (s.name === 'depgraph' || s.name === 'agent' || s.name === 'reference') stages.push({ name: s.name, status: s.status, detail: s.detail });
+    }
+    if (manifest.stages.some((s) => s.name === 'agent' && s.status === 'partial')) {
+        warnings.push('the review stopped early or left a unit unreviewed (arch-agent exit code 1); its findings are partial');
     }
 
+    const graphDir = manifest.outputs.graph;
     const arch = readJson<ArchResult>(path.join(graphDir, 'architecture.json'));
     const graph = readJson<Graph>(path.join(graphDir, 'graph.json'));
     const history = arch.history ? { months: arch.history.months, commits: arch.history.commits, truncated: arch.history.truncated } : null;

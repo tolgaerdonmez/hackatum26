@@ -31,7 +31,7 @@ export interface Recommendation {
 }
 
 export interface Target { name: string; root: string; scope: string; commit: string | null; sourceBase: string | null }
-export interface StageInfo { name: 'lint' | 'depgraph' | 'agent'; status: 'ok' | 'partial'; detail: string }
+export interface StageInfo { name: 'lint' | 'depgraph' | 'agent' | 'reference'; status: 'ok' | 'partial'; detail: string }
 
 export interface Analysis {
     target: Target;
@@ -53,6 +53,8 @@ export interface AnalysisOptions {
     lint: boolean;
     lintFindings?: string;
     llm: boolean;
+    /** The arch-reference-agent swarm after the review (needs llm); its ranked list feeds Fix first. */
+    reference?: boolean;
     model: string;
     scope: string;
     budgetUsd: number;
@@ -69,7 +71,7 @@ export interface Selection { shown: Recommendation[]; eligible: number; ranked: 
 export interface CheckReport {
     schemaVersion: 1;
     target: Target;
-    options: { top: number | 'all'; minScore: number; lint: boolean; llm: boolean; historyMonths: number };
+    options: { top: number | 'all'; minScore: number; lint: boolean; llm: boolean; reference: boolean; historyMonths: number };
     totals: Analysis['totals'];
     history: Analysis['history'];
     stages: StageInfo[];

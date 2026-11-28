@@ -139,7 +139,7 @@ describe('options', () => {
         const r = await run([]);
         assert.equal(r.code, 0);
         assert.deepEqual(r.selectArgs, { top: 1, minScore: 0.5, scope: '' });
-        assert.deepEqual(r.reportOptions, { top: 1, minScore: 0.5, lint: false, llm: false, historyMonths: 12 });
+        assert.deepEqual(r.reportOptions, { top: 1, minScore: 0.5, lint: false, llm: false, reference: false, historyMonths: 12 });
         const a = r.analysis!;
         assert.equal(a.directory, tmp);
         assert.equal(a.model, 'hackatum/gpt-6-luna');
@@ -148,6 +148,7 @@ describe('options', () => {
         assert.equal(a.historyMonths, 12);
         assert.equal(a.lint, false);
         assert.equal(a.llm, false);
+        assert.equal(a.reference, false);
         assert.equal(a.workDir, undefined);
         assert.equal(a.name, undefined);
         assert.ok(a.signal instanceof AbortSignal);
@@ -170,8 +171,15 @@ describe('options', () => {
         assert.equal(r.analysis!.scope, 'client');
         assert.equal(r.analysis!.llm, true);
         assert.equal(r.analysis!.verbose, true);
-        assert.deepEqual(r.reportOptions, { top: 'all', minScore: 0, lint: true, llm: true, historyMonths: 0 });
+        assert.deepEqual(r.reportOptions, { top: 'all', minScore: 0, lint: true, llm: true, reference: false, historyMonths: 0 });
         assert.equal(r.stdout, 'TEXT 1,2,3 -\n');
+    });
+
+    test('--reference with --llm is passed on and reported', async () => {
+        const r = await run(['--llm', '--reference']);
+        assert.equal(r.code, 0);
+        assert.equal(r.analysis!.reference, true);
+        assert.deepEqual(r.reportOptions, { top: 1, minScore: 0.5, lint: false, llm: true, reference: true, historyMonths: 12 });
     });
 
     test('--top 3 and --min-score', async () => {
@@ -200,6 +208,7 @@ describe('options', () => {
         ['empty host', ['--host', '']],
         ['--preview with --no-preview', ['--preview', '--no-preview']],
         ['--lint with --lint-findings', ['--lint', '--lint-findings', 'x.json']],
+        ['--reference without --llm', ['--reference']],
         ['missing lint findings file', ['--lint-findings', 'nope.json']],
         ['missing directory', ['does-not-exist']],
         ['value for a boolean', ['--json=yes']],

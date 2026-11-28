@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { defaultWorkDir, nameFromRemote, NO_HISTORY_WARNING, REPO_ROOT, resolveTarget, runAnalysis } from '../src/analysis/pipeline.ts';
+import { defaultWorkDir, nameFromRemote, NO_HISTORY_WARNING, pipelineArgs, REPO_ROOT, resolveTarget, runAnalysis } from '../src/analysis/pipeline.ts';
 import { select } from '../src/analysis/recommend.ts';
 import { buildReport, renderJson } from '../src/analysis/render.ts';
 import { TnilError, type AnalysisOptions } from '../src/contract.ts';
@@ -105,7 +105,7 @@ test('with the viewer: viewerDir holds index.html', { skip }, async () => {
 test('two runs give the same JSON report, also from different working directories', { skip }, async () => {
     const json = async (): Promise<string> => {
         const a = await runAnalysis(options());
-        const opts = { top: 'all' as const, minScore: 0, lint: false, llm: false, historyMonths: 12 };
+        const opts = { top: 'all' as const, minScore: 0, lint: false, llm: false, reference: false, historyMonths: 12 };
         return renderJson(buildReport(a, select(a.recommendations, { top: 'all', minScore: 0, scope: '' }), opts, null));
     };
     assert.equal(await json(), await json());
@@ -175,8 +175,8 @@ test('a failing tool rejects with exit code 1 and its last output lines in the l
     writeFileSync(bad, JSON.stringify({ runs: [] }));
     const lines: string[] = [];
     await assert.rejects(runAnalysis(options({ lintFindings: bad, log: (l) => lines.push(l) })),
-        (e) => e instanceof TnilError && e.exitCode === 1 && /^depgraph failed \(exit code 2\): depgraph: findings\.json: /.test(e.message));
-    assert.match(lines.join('\n'), /depgraph output \(last 20 lines\):\n/);
+        (e) => e instanceof TnilError && e.exitCode === 1 && /^the analysis pipeline failed \(exit code 1\): error: lint findings .*bad-lint\.json/.test(e.message));
+    assert.match(lines.join('\n'), /pipeline output \(last \d+ lines\):\n/);
     const file = path.join(tmp, 'a-file');
     writeFileSync(file, '');
     await assert.rejects(runAnalysis(options({ workDir: path.join(file, 'work') })), (e) => e instanceof TnilError && e.exitCode === 1 && /working directory/.test(e.message));
@@ -191,6 +191,20 @@ test('--llm preconditions are usage errors', { skip }, async () => {
     } finally { if (key !== undefined) process.env.CHECK24_LLM_API_KEY = key; }
 });
 
+test('--reference needs --llm', { skip }, async () => {
+    await assert.rejects(runAnalysis(options({ reference: true, name: 'artemis' })), (e) => e instanceof TnilError && e.exitCode === 2 && /--reference needs --llm/.test(e.message));
+});
+
+test("tnil's options map onto the pipeline's", () => {
+    const t = { root: '/src/shop', name: 'shop', workDir: '/w' };
+    const base = ['/src/shop', '--name', 'shop', '--out', path.join('/w', 'pipeline'), '--history-months', '12', '--allow-partial'];
+    assert.deepEqual(pipelineArgs(t, options()), [...base, '--no-lint', '--no-viewer']);
+    assert.deepEqual(pipelineArgs(t, options({ lint: true, viewer: true })), base);
+    assert.deepEqual(pipelineArgs(t, options({ lintFindings: '/f.json', verbose: true })), [...base, '--lint-findings', '/f.json', '--no-viewer', '--verbose']);
+    assert.deepEqual(pipelineArgs(t, options({ lint: true, llm: true, reference: true, budgetUsd: 0.4, scope: 'client' })),
+        [...base, '--no-viewer', '--review', '--model', 'hackatum/gpt-6-luna', '--budget-usd', '0.4', '--scope', 'client', '--reference']);
+});
+
 test('aborting the signal stops the running analysis', { skip }, async () => {
     const early = new AbortController();
     early.abort();
@@ -199,10 +213,10 @@ test('aborting the signal stops the running analysis', { skip }, async () => {
     const c = new AbortController();
     const lines: string[] = [];
     const started = Date.now();
-    const p = runAnalysis(options({ signal: c.signal, log: (l) => { lines.push(l); if (l.startsWith('depgraph:')) setTimeout(() => c.abort(), 50); } }));
+    const p = runAnalysis(options({ signal: c.signal, log: (l) => { lines.push(l); if (/building the dependency graph/.test(l)) setTimeout(() => c.abort(), 50); } }));
     await assert.rejects(p, { name: 'AbortError' });
     assert.ok(Date.now() - started < 5000);
-    assert.ok(lines.some((l) => l.startsWith('depgraph:')));
+    assert.ok(lines.some((l) => /building the dependency graph/.test(l)));
 });
 
 test('verbose forwards the tool output to the log', { skip }, async () => {
