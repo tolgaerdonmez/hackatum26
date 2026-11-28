@@ -64,7 +64,7 @@ const W = 'web/app';
 /**
  * A server tree (`src/main/java/app/`) and a client tree (`web/app/`) with the same features (`exam`, `quiz`, and
  * `tutorialGroup` / `tutorial-group`) plus a generic `core` in both; a client-only `admin/` folder too small to be a
- * group, whose files are placed by imports or stay unassigned; an 8-file import clique under `tools/gen/` that no
+ * group, whose files are placed by imports or stay unassigned; an 8-file import clique under `plugins/gen/` that no
  * group claims; and a loose `docs/README.md`.
  */
 export const MIRRORED = {
@@ -78,7 +78,7 @@ export const MIRRORED = {
         `${W}/tutorial-group/tg.component.ts`, `${W}/tutorial-group/tg.model.ts`, `${W}/tutorial-group/tg.routes.ts`, `${W}/tutorial-group/tg.service.ts`,
         `${W}/core/auth.ts`, `${W}/core/http.ts`, `${W}/core/logger.ts`, `${W}/core/store.ts`,
         `${W}/admin/admin.component.ts`, `${W}/admin/admin.helper.ts`, `${W}/admin/banner.ts`, `${W}/admin/lonely.ts`, `${W}/admin/mixed.ts`, `${W}/admin/stats.ts`,
-        ...Array.from({ length: 8 }, (_, i) => `tools/gen/step${i}.ts`),
+        ...Array.from({ length: 8 }, (_, i) => `plugins/gen/step${i}.ts`),
         'docs/README.md',
     ],
     edges: [
@@ -110,8 +110,8 @@ export const MIRRORED = {
         // mixed is pulled both ways equally: no clear winner
         [`${W}/admin/mixed.ts`, `${W}/exam/exam.service.ts`],
         [`${W}/admin/mixed.ts`, `${W}/quiz/quiz.service.ts`],
-        // tools/gen/: a clique of 8 leftover files with no edge to any group
-        ...Array.from({ length: 8 }, (_, i) => Array.from({ length: i }, (_, j): EdgeSpec => [`tools/gen/step${i}.ts`, `tools/gen/step${j}.ts`])).flat(),
+        // plugins/gen/: a clique of 8 leftover files with no edge to any group
+        ...Array.from({ length: 8 }, (_, i) => Array.from({ length: i }, (_, j): EdgeSpec => [`plugins/gen/step${i}.ts`, `plugins/gen/step${j}.ts`])).flat(),
     ] as EdgeSpec[],
 };
 
@@ -125,7 +125,7 @@ export const MIRRORED_EXPECTED: Record<string, string | null> = (() => {
             [`${J}/quiz`]: 'quiz', [`${W}/quiz`]: 'quiz',
             [`${J}/tutorialGroup`]: 'tutorial-group', [`${W}/tutorial-group`]: 'tutorial-group',
             [`${J}/core`]: 'core', [`${W}/core`]: 'core',
-            'tools/gen': 'gen',
+            'plugins/gen': 'gen',
         } as Record<string, string>)[dir] ?? null;
     }
     out[`${W}/admin/admin.component.ts`] = 'exam';
