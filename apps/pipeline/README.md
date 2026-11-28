@@ -1,7 +1,7 @@
 # One-command analysis (`pipeline`)
 
 Analyses a repository checkout with one command: it detects the languages, picks the matching linters and the repository's configuration, builds the dependency graph and viewer, checks the architecture rules and lists everything it did **not** analyse.
-It uses no LLM unless `--review` or `--reference` asks for one.
+It uses no LLM unless `--review` or `--reference` asks for one; with `--trace` it records every step of the run for the [pipeline replay](../pipeline-replay/README.md).
 [tnil](../tnil/README.md) runs it for `tnil check`.
 
 ## Usage
@@ -28,6 +28,7 @@ python3 apps/pipeline/analyze.py /path/to/checkout
 | `--review` | Run arch-agent's LLM reviewers instead of the rule checks alone (needs a rule registry and a model key) |
 | `--reference` | With `--review`: run the [arch-reference-agent](../arch-reference-agent/README.md) swarm; its `ranked.json` feeds depgraph's Fix first instead of arch-agent's findings |
 | `--model <p/id>`, `--budget-usd <n>`, `--scope <part>` | Model (default `hackatum/gpt-6-luna`), cost cap of each LLM stage (default 2) and part of the declared modules (default `server`) for `--review` and `--reference` |
+| `--trace` | Write the [pipeline trace](../pipeline-replay/README.md) `trace.jsonl` (every stage and every step of the lint aggregator, depgraph, arch-agent and arch-reference-agent, under one run id), send its spans to Phoenix (`--phoenix URL`, default `http://localhost:6006`; `--no-phoenix`; `--project NAME`, default `hackatum26-pipeline`) and pack the replay page `replay/index.html`. Needs `npm ci` in `apps/pipeline-replay` for the export and the page |
 | `--verbose` | Also print every stage's output to stderr, as `[stage] line` |
 
 Clone with enough history for churn and hotspots (see [REFERENCE.md](../../REFERENCE.md)); `coverage.md` says when the clone is shallow.
@@ -56,6 +57,7 @@ Clone with enough history for churn and hotspots (see [REFERENCE.md](../../REFER
 | `agent/` | Rule-check findings and reviewer dossiers |
 | `reference/` | The arch-reference-agent run (`--reference`): `reference.md`, `ranked.json`, `ranked.md` |
 | `logs/` | Output of every stage |
+| `trace.jsonl`, `replay/` | With `--trace`: the event log and the replay page ([pipeline-replay](../pipeline-replay/README.md)) |
 
 ## Language support
 

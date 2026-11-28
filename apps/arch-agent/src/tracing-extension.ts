@@ -13,6 +13,7 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { context, trace, SpanStatusCode, type Span } from '@opentelemetry/api';
 import { getRun, checkBudget, type RunState } from './run-state.ts';
+import { emit, spanId, summarise, toolTarget } from './pipeline-trace.ts';
 
 const MAX = 6000;
 const clip = (s: unknown) => { const t = typeof s === 'string' ? s : JSON.stringify(s); return t && t.length > MAX ? t.slice(0, MAX) + `... [${t.length} chars]` : t ?? ''; };
@@ -23,7 +24,11 @@ function textOf(content: any): string {
     return content.map((c: any) => (c.type === 'text' ? c.text : c.type === 'toolCall' ? `[tool call ${c.name} ${JSON.stringify(c.arguments)}]` : c.type === 'thinking' ? '' : '')).filter(Boolean).join('\n');
 }
 
-interface SessionSpans { agent?: Span; llm?: Span; llmStart?: number; tools: Map<string, Span> }
+interface SessionSpans { agent?: Span; agentStart?: number; llm?: Span; llmStart?: number; tools: Map<string, Span> }
+
+/** Pipeline trace (pipeline-trace.ts): the phase of a session's events. */
+const phaseOf = (run: RunState) => (run as any).tracePhase ?? (run.mode === 'rules' ? 'rules' : 'review');
+const clip160 = (s: unknown) => (typeof s === 'string' && s.length > 160 ? s.slice(0, 160) + '…' : s);
 
 export default function tracingExtension(pi: ExtensionAPI) {
     const tracer = trace.getTracer('arch-agent');
@@ -62,6 +67,13 @@ export default function tracingExtension(pi: ExtensionAPI) {
                 'arch.session_id': id, 'input.value': clip(prompt),
             },
         }, parentCtx);
+        s.agentStart = performance.now();
+        const unit = run.units.get(id);
+        emit({
+            kind: 'start', phase: phaseOf(run), action: 'agent.session', span_id: spanId(s.agent), parent_id: spanId(parentSpan) ?? null, agent,
+            target: unit?.id ?? agent, target_kind: unit ? 'unit' : 'agent',
+            args: unit ? { module: unit.module, files: unit.files.length, lines: unit.lines, layers: unit.layers } : undefined,
+        });
     });
 
     pi.on('context', async (e: any, ctx: any) => {
@@ -83,6 +95,7 @@ export default function tracingExtension(pi: ExtensionAPI) {
         s.llm?.end();
         s.llm = tracer.startSpan(`llm:${model?.id ?? 'model'}`, { attributes: attrs }, parentCtx);
         s.llmStart = Date.now();
+        emit({ kind: 'start', phase: phaseOf(getRun()), action: 'llm.call', span_id: spanId(s.llm), parent_id: spanId(s.agent) ?? null, agent: label(getRun(), id), target: `${model?.provider ?? ''}/${model?.id ?? ''}`, target_kind: 'model', args: { messages: e.messages.length } });
     });
 
     pi.on('message_end', async (e: any, ctx: any) => {
@@ -98,6 +111,12 @@ export default function tracingExtension(pi: ExtensionAPI) {
             sessionId: id, agent: label(run, id), model: `${m.provider ?? ''}/${m.model ?? ''}`,
             input: u.input ?? 0, output: u.output ?? 0, cacheRead: u.cacheRead ?? 0, cacheWrite: u.cacheWrite ?? 0, reasoning: u.reasoning ?? 0,
             totalTokens: u.totalTokens ?? 0, cost, ms, at: new Date().toISOString(),
+        });
+        emit({
+            kind: s.llm ? 'end' : 'point', phase: phaseOf(run), action: 'llm.call', span_id: spanId(s.llm), parent_id: spanId(s.agent) ?? null, agent: label(run, id),
+            target: `${m.provider ?? ''}/${m.model ?? ''}`, target_kind: 'model', status: m.stopReason === 'error' ? 'error' : 'ok', duration_ms: ms,
+            result: { stop_reason: m.stopReason ?? null, tool_calls: (m.content ?? []).filter((c: any) => c.type === 'toolCall').map((c: any) => c.name) },
+            llm: { model: `${m.provider ?? ''}/${m.model ?? ''}`, input_tokens: u.input ?? 0, output_tokens: u.output ?? 0, cache_read_tokens: u.cacheRead ?? 0, cache_write_tokens: u.cacheWrite ?? 0, reasoning_tokens: u.reasoning ?? 0, total_tokens: u.totalTokens ?? 0, cost_usd: cost },
         });
         const span = s.llm;
         if (span) {
@@ -146,6 +165,8 @@ export default function tracingExtension(pi: ExtensionAPI) {
             },
         }, parentCtx);
         s.tools.set(e.toolCallId, span);
+        toolStarts.set(e.toolCallId, { t0: performance.now(), args: e.args });
+        emit({ kind: 'start', phase: phaseOf(run), action: 'tool.call', span_id: spanId(span), parent_id: spanId(s.agent) ?? null, agent: label(run, sid(ctx)), ...targetOf(run, sid(ctx), e.toolName, e.args), args: { tool: e.toolName, ...summarise(e.args) } });
         if (e.toolName === 'subagent') {
             const args = e.args ?? {};
             // A single launch ({agent, task}) or the named parallel workflow ({workflow: "parallel", args: {tasks: [...]}}).
@@ -168,9 +189,52 @@ export default function tracingExtension(pi: ExtensionAPI) {
         if (e.result?.details?.rejected) span.setAttribute('arch.rejected', true);
         if (e.isError) span.setStatus({ code: SpanStatusCode.ERROR, message: clip(out).slice(0, 500) });
         span.end();
+        traceToolEnd(run, sid(ctx), e, span, s.agent, out);
         s.tools.delete(e.toolCallId);
         run.openSubagentSpans = run.openSubagentSpans.filter((x) => x.toolCallId !== e.toolCallId);
     });
+
+    const toolStarts = new Map<string, { t0: number; args: any }>();
+    /** The file a tool call is about: a dossier candidate's file (candidate, record_verdict) or the path in its arguments. */
+    const targetOf = (run: RunState, id: string, tool: string, args: any) => {
+        const key = tool === 'candidate' ? args?.id : tool === 'record_verdict' ? args?.candidate : undefined;
+        const unit = key !== undefined ? run.units.get(id) : undefined;
+        const c = unit ? run.dossiers?.get(unit.id)?.candidates.find((x) => x.id.toLowerCase() === String(key).trim().toLowerCase()) : undefined;
+        if (c?.path) return { target: c.path, target_kind: 'file' };
+        if (c?.pair) return { target: c.pair.join('|'), target_kind: 'module-pair' };
+        return toolTarget(tool, args);
+    };
+    /** Pipeline trace: the tool call's end, then the verdict or finding it recorded. */
+    const traceToolEnd = (run: RunState, id: string, e: any, span: Span, agentSpan: Span | undefined, out: string) => {
+        const st = toolStarts.get(e.toolCallId);
+        toolStarts.delete(e.toolCallId);
+        const d = e.result?.details ?? {};
+        const agent = label(run, id);
+        emit({
+            kind: 'end', phase: phaseOf(run), action: 'tool.call', span_id: spanId(span), parent_id: spanId(agentSpan) ?? null, agent, ...targetOf(run, id, e.toolName, st?.args),
+            status: e.isError ? 'error' : d.rejected ? 'rejected' : 'ok', duration_ms: st ? Math.round((performance.now() - st.t0) * 10) / 10 : undefined,
+            result: { tool: e.toolName, chars: out.length, evidence_id: d.evidenceId, rejected: d.rejected ? true : undefined, finding_id: d.findingId },
+        });
+        if (e.isError || d.rejected || !st) return;
+        const a = st.args ?? {};
+        if (e.toolName === 'record_verdict') {
+            const unit = run.units.get(id);
+            const c = unit ? run.dossiers?.get(unit.id)?.candidates.find((x) => x.id.toLowerCase() === String(a.candidate ?? '').trim().toLowerCase()) : undefined;
+            emit({
+                kind: 'point', phase: 'review', action: 'verdict', parent_id: spanId(span), agent,
+                target: c?.path ?? c?.pair?.join('|') ?? a.locations?.[0]?.path, target_kind: c?.path ? 'file' : c?.pair ? 'module-pair' : 'file',
+                result: { candidate: c?.key ?? a.candidate, verdict: a.verdict, finding_id: d.findingId, kind: a.kind, title: clip160(a.title), reason: clip160(a.reason), signals: c?.signals.map((x) => x.name), unit: unit?.id },
+            });
+        } else if (e.toolName === 'record_finding' && d.findingId) {
+            const f = run.findings.find((x) => x.id === d.findingId);
+            emit({
+                kind: 'point', phase: 'review', action: 'finding', parent_id: spanId(span), agent, target: f?.locations?.[0]?.path, target_kind: 'file',
+                result: { id: d.findingId, origin: f?.origin, kind: f?.kind, title: clip160(f?.title), candidate: f?.candidate, pointed_by: f?.pointed_by, unit: f?.unit },
+            });
+        } else if (e.toolName === 'record_registry') {
+            emit({ kind: 'point', phase: 'rules', action: 'registry.recorded', parent_id: spanId(span), agent, result: { rules: run.registry?.rules.length, styles: run.registry?.styles.length } });
+        }
+    };
 
     pi.on('agent_settled', async (_e: any, ctx: any) => {
         const run = getRun();
@@ -189,6 +253,12 @@ export default function tracingExtension(pi: ExtensionAPI) {
             'arch.llm_calls': calls.length,
         });
         s.agent.end();
+        const unit = run.units.get(id);
+        emit({
+            kind: 'end', phase: phaseOf(run), action: 'agent.session', span_id: spanId(s.agent), agent: label(run, id), target: unit?.id ?? label(run, id), target_kind: unit ? 'unit' : 'agent',
+            duration_ms: s.agentStart ? Math.round(performance.now() - s.agentStart) : undefined,
+            result: { llm_calls: calls.length, tokens: calls.reduce((t, c) => t + c.totalTokens, 0), cost_usd: calls.reduce((t, c) => t + c.cost, 0) },
+        });
         s.agent = undefined;
     });
 }

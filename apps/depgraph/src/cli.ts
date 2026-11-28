@@ -20,6 +20,7 @@ import { driftSnapshot, intendedGroupings, type DriftSnapshot } from './drift/in
 import { assignModules, validateModules } from './modules.js';
 import { checkRuleIds, CONFIG_DIR_NAME, configYaml, ConfigError, findConfigDir, INIT_GROUP_LOADER, initConfigYaml, loadConfig, resolveFile, sha256File, type FileKind, type ResolvedFile } from './config.js';
 import type { ConfigEcho, Graph, Loc } from './types.js';
+import { tr } from './trace.js';
 
 const USAGE = `Usage: npm run depgraph -- <repo> [options]
        npm run depgraph -- init [<repo>] [--out <dir>]
@@ -189,21 +190,28 @@ let agentFindings: RawAgentFinding[] | undefined;
 if (opts['agent-findings']) {
     try { agentFindings = readAgentFindings(path.resolve(opts['agent-findings'])); } catch (e) { fail((e as Error).message); }
 }
-const time = <T>(label: string, fn: () => T): T => {
+/** Trace action of each timed stage (pipeline trace, src/trace.ts). */
+const ACTIONS: Record<string, string> = { scan: 'files.scan', imports: 'imports.resolve', groups: 'groups.build', clustering: 'clustering.run', findings: 'findings.join', history: 'history.read', architecture: 'arch.build' };
+const time = <T>(label: string, fn: () => T, summary?: (r: T) => Record<string, unknown>): T => {
     const t = Date.now();
-    const r = fn();
+    const r = tr.span(label, ACTIONS[label] ?? label, { target: name, targetKind: 'repo' }, () => fn(), summary);
     console.error(`${label}: ${((Date.now() - t) / 1000).toFixed(1)}s`);
     return r;
 };
+const rootSpan = tr.start('build', 'depgraph.build', {
+    target: name, targetKind: 'repo', root: true,
+    args: { out: outDir, findings: opts.findings ?? null, agentFindings: opts['agent-findings'] ?? null, rules: rules ? rulesPath : null, modules: modulesSpec ? modulesPath : null, ignore: ignore?.source ?? null, historyMonths: months, seeds: opts.noClustering ? 0 : seeds },
+});
+const written = (file: string): void => tr.point('output', 'output.write', { target: file, targetKind: 'output' });
 
 // The repository's own .tnil/ directory configures the analysis; it is not part of what is analysed.
 const tracked = trackedFiles(repoRoot).filter((p) => !p.startsWith(`${CONFIG_DIR_NAME}/`));
-const scanned = time('scan', () => scan(repoRoot, tracked));
+const scanned = time('scan', () => scan(repoRoot, tracked), (r) => ({ tracked: tracked.length, files: r.length }));
 // Imports are resolved over every scanned file, so an import of an ignored file is dropped with it instead of being
 // counted as unresolved; then the ignored files and every edge touching them leave the graph.
 const isIgnored = (id: string): boolean => ignore !== undefined && matchIgnore(ignore, id) !== undefined;
 const files = scanned.filter((f) => !isIgnored(f.id));
-const imported = time('imports', () => extractImports(repoRoot, scanned, tracked));
+const imported = time('imports', () => extractImports(repoRoot, scanned, tracked), (r) => ({ edges: r.edges.length, unresolved: r.unresolved.length }));
 const kept = new Set(files.map((f) => f.id));
 const edges = imported.edges.filter((e) => kept.has(e.from) && kept.has(e.to));
 const unresolved = imported.unresolved.filter((u) => kept.has(u.from));
@@ -212,7 +220,11 @@ const ignoredSummary = ignore ? summariseIgnore(ignore, tracked, scanned.filter(
 // Package roots come from every tracked path: the scan keeps source files only, and package.json is not one of them.
 // Tuning is passed only when a config.yml is in play, so a build without one runs exactly the built-in code path.
 const groupOpts = loader || cfgSource ? { ...(loader ? { loader } : {}), ...(cfgSource ? { tuning: cfg.groups } : {}) } : undefined;
-const { loader: loaderStats, ...grouped } = guard(() => time('groups', () => buildGroups(files, edges, declared, packageRoots(tracked), groupOpts)));
+const { loader: loaderStats, ...grouped } = guard(() => time('groups', () => buildGroups(files, edges, declared, packageRoots(tracked), groupOpts), (r) => ({ groups: r.groups.length, unassigned: r.unassigned.length, cycles: r.cycles.length })));
+if (tr.enabled) {
+    tr.point('groups', 'files.ignored', { target: name, targetKind: 'repo', result: { files: scanned.length - files.length, edges: imported.edges.length - edges.length } });
+    for (const g of grouped.groups) tr.point('groups', 'group.formed', { target: g.id, targetKind: 'group', result: { files: g.files.length, source: g.source } });
+}
 
 const totals: Graph['totals'] = { files: files.length, loc: { code: 0, comment: 0, blank: 0 }, languages: {} };
 for (const f of files) {
@@ -237,37 +249,55 @@ const configEcho: ConfigEcho | undefined = configInPlay ? {
 } : undefined;
 if (configEcho) graph.config = configEcho;
 let runs: ClusterRuns | undefined;
-if (!opts.noClustering) { runs = time('clustering', () => runClusterings(graph, { seeds })); graph.clustering = runs.result; }
+if (!opts.noClustering) {
+    runs = time('clustering', () => runClusterings(graph, { seeds }), (r) => ({ nodes: r.result.graph.nodes, edges: r.result.graph.edges, runs: r.runs.length }));
+    graph.clustering = runs.result;
+    if (tr.enabled) for (const a of runs.result.algorithms) {
+        for (const r of a.runs) tr.point('clustering', 'cluster.run', { target: `${a.algorithm}#${r.seed}`, targetKind: 'run', result: { clusters: r.clusters, modularity: r.modularity, nmi: r.nmi, ari: r.ari } });
+        tr.point('clustering', 'cluster.reference', { target: a.algorithm, targetKind: 'algorithm', result: { status: a.status, seed: a.referenceSeed, clusters: a.clusters, modularity: a.modularity, stabilityAri: a.stability?.ari.mean ?? null } });
+    }
+}
 mkdirSync(outDir, { recursive: true });
 writeFileSync(path.join(outDir, 'graph.json'), JSON.stringify(graph));
+written('graph.json');
 writeFileSync(path.join(outDir, 'features.suggested.yml'), toYaml(suggestFeatures(grouped.groups, grouped.unassigned)));
 let joined: JoinResult | undefined;
 if (lint) {
-    joined = time('findings', () => joinFindings(graph, lint!, isIgnored));
+    joined = time('findings', () => joinFindings(graph, lint!, isIgnored), (r) => ({ attached: r.attached, files: r.attachedFiles, unmatched: r.block.unmatched.findings }));
     for (const w of joined.warnings) console.error(`warning: ${w}`);
 }
-const history = months ? time('history', () => readHistory(repoRoot, months)) : null;
+const history = months ? time('history', () => readHistory(repoRoot, months), (r) => ({ commits: r?.commits.length ?? 0, truncated: r?.meta.truncated ?? null })) : null;
 const arch = time('architecture', () => buildArch(graph, {
     rules, lint, history, agentFindings, isIgnored,
-    declarations: scanDeclarations(repoRoot, graph, productionCode(graph)),
+    declarations: tr.span('architecture', 'arch.declarations', { target: name, targetKind: 'repo' }, () => scanDeclarations(repoRoot, graph, productionCode(graph))),
     sourceBase: sourceBase(repoRoot, commit, lint?.target.remote_url ?? null),
     drift: runs ? { cg: runs.cg, nodeFile: runs.nodeFile, runs: runs.runs, refs: runs.refs, groupings: intendedGroupings(graph, graph.modules?.shared ?? []), baseline } : null,
     ...(cfgSource ? { tuning: cfg.arch } : {}),
-}));
+}), (r) => ({ fixFirst: r.fixFirst.length, rules: r.rules.length, propagationCost: r.repo.propagationCost, largestCycle: r.repo.largestCycle }));
 writeFileSync(path.join(outDir, 'architecture.json'), JSON.stringify(arch));
+written('architecture.json');
 if (configEcho) {
     // The suppressed count is known only after the architecture build; graph.json is written again with it.
     configEcho.suppressed = arch.suppressed?.count ?? 0;
     writeFileSync(path.join(outDir, 'graph.json'), JSON.stringify(graph));
 }
-const signals = computeSignals(graph, arch, cfgSource ? cfg.arch.signals : undefined);
+const signals = tr.span('signals', 'signals.compute', { target: name, targetKind: 'repo' }, () => computeSignals(graph, arch, cfgSource ? cfg.arch.signals : undefined), (r) => ({ files: r.files.length, pairs: r.pairs.length }));
+if (tr.enabled) {
+    const best = (x: (typeof signals.files)[number]): number => Math.max(x.scores.hotspot, x.scores.godClass, x.scores.fatController);
+    for (const f of [...signals.files].sort((a, b) => best(b) - best(a) || a.path.localeCompare(b.path)).slice(0, 150)) {
+        tr.point('signals', 'signal.file', { target: f.path, targetKind: 'file', result: { ...f.scores, module: f.module, role: f.role } });
+    }
+    for (const p of signals.pairs.slice(0, 40)) tr.point('signals', 'signal.pair', { target: `${p.a}|${p.b}`, targetKind: 'module-pair', result: { score: p.score, kinds: p.kinds, violations: p.violations } });
+}
 writeFileSync(path.join(outDir, 'signals.json'), JSON.stringify(signals));
+written('signals.json');
 if (arch.drift) {
     let date: string | null = null;
     try { date = execFileSync('git', ['-C', repoRoot, 'log', '-1', '--format=%cI']).toString().trim() || null; } catch { /* not a git repo */ }
     writeFileSync(path.join(outDir, 'drift.json'), JSON.stringify(driftSnapshot(graph, arch.drift, date)));
+    written('drift.json');
 }
-if (!opts.noViewer) emitViewer(graph, outDir, joined?.block, arch);
+if (!opts.noViewer) tr.span('viewer', 'viewer.emit', { target: path.join(outDir, 'index.html'), targetKind: 'output' }, () => emitViewer(graph, outDir, joined?.block, arch));
 
 if (ignoredSummary) {
     const s = ignoredSummary;
@@ -323,6 +353,7 @@ if (configEcho) {
         + `${overrides.length ? `overrides: ${overrides.join(', ')}` : 'no overrides'}${configEcho.suppressed ? `; ${configEcho.suppressed} Fix-first items suppressed` : ''}`);
 }
 if (!opts.noViewer) console.log(`viewer: ${path.join(outDir, 'index.html')}`);
+tr.end(rootSpan, { files: files.length, edges: edges.length, groups: grouped.groups.length, fixFirst: arch.fixFirst.length, agentFindings: arch.agent?.counts.total ?? null });
 
 /** `--print-config`: the resolved configuration as YAML (config.yml's shape, explicit --history-months/--seeds applied),
  *  with the files and the group loader's status as comments. Runs no loader and scans nothing. */

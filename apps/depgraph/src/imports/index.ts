@@ -6,6 +6,7 @@ import { extractTs } from './typescript.js';
 import { extractPython } from './python.js';
 import { extractDart } from './dart.js';
 import { extractCpp } from './cpp.js';
+import { tr } from '../trace.js';
 
 const TS_EXT = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|astro|vue|svelte)$/;
 const TS_LANGS = new Set(['TypeScript', 'JavaScript', 'Astro', 'Vue', 'Svelte']);
@@ -26,17 +27,25 @@ export function extractImports(repoRoot: string, files: FileNode[], tracked: rea
     const javaFiles = files.filter((f) => f.id.endsWith('.java'));
     const tsFiles = files.filter((f) => TS_LANGS.has(f.lang) && TS_EXT.test(f.id));
 
-    const java = parseJavaFiles(repoRoot, javaFiles, out);
-    resolveJava(java, out);
-    const calls = extractTs(repoRoot, tsFiles, fileIds, out);
-    matchHttp(
+    // One trace span per resolver step, with the edges it added (pipeline trace, src/trace.ts).
+    const step = <T>(action: string, language: string, count: number, fn: () => T): T => {
+        if (!tr.enabled) return fn();
+        const before = out.edgeCount;
+        return tr.span('imports', action, { target: language, targetKind: 'language', args: { files: count } }, fn, () => ({ edges: out.edgeCount - before }));
+    };
+    const java = step('imports.java.parse', 'Java', javaFiles.length, () => parseJavaFiles(repoRoot, javaFiles, out));
+    step('imports.java.resolve', 'Java', javaFiles.length, () => resolveJava(java, out));
+    const calls = step('imports.typescript', 'TypeScript', tsFiles.length, () => extractTs(repoRoot, tsFiles, fileIds, out));
+    step('imports.http', 'HTTP', calls.length, () => matchHttp(
         calls,
         java.filter((j) => j.endpoints.length).map((j) => ({ id: j.id, endpoints: j.endpoints })),
         out,
-    );
-    extractPython(repoRoot, files.filter((f) => f.lang === 'Python'), out);
-    extractDart(repoRoot, files.filter((f) => f.lang === 'Dart'), tracked, out);
-    extractCpp(repoRoot, files.filter((f) => C_LANGS.has(f.lang)), tracked, out);
+    ));
+    const py = files.filter((f) => f.lang === 'Python'), dart = files.filter((f) => f.lang === 'Dart');
+    step('imports.python', 'Python', py.length, () => extractPython(repoRoot, py, out));
+    step('imports.dart', 'Dart', dart.length, () => extractDart(repoRoot, dart, tracked, out));
+    const c = files.filter((f) => C_LANGS.has(f.lang));
+    step('imports.cpp', 'C/C++', c.length, () => extractCpp(repoRoot, c, tracked, out));
 
     if (out.failures.length) {
         console.error(`imports: skipped ${out.failures.length} file(s) that could not be read or parsed, e.g. ${out.failures[0].id} (${out.failures[0].reason})`);

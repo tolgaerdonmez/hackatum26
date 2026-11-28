@@ -157,6 +157,11 @@ A fingerprint hashes backend, ruleset, rule, path and the text of the flagged li
 
 Known limits of the score: Java is covered by three backends and TypeScript by two, and several backends report complexity, so the same method can be counted more than once. Compare modules within one language, or filter by backend in the report.
 
+## Pipeline trace
+
+With `PIPELINE_TRACE_FILE` set, `scan` appends its steps to that JSONL event log (the [pipeline trace](../pipeline-replay/README.md#event-log), written by every component of a run): the scan, file discovery, each backend run (tool, languages, files, findings, duration, status), one `file.findings` event per file with findings of each run, the merge and the report.
+[`analyze.py --trace`](../pipeline/README.md) sets it for each stage; `PIPELINE_TRACE=0` turns it off. Tracing writes only to the log: `findings.json` stays byte-identical (`tests/test_trace.py`).
+
 ## Adding a backend
 
 Create `src/lintagg/backends/<name>.py` with a `Backend` subclass (see [`backends/base.py`](src/lintagg/backends/base.py)), register it in [`backends/__init__.py`](src/lintagg/backends/__init__.py), and add tests with recorded tool output.
