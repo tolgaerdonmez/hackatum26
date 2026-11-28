@@ -1,5 +1,5 @@
 export type Kind = 'hotspot' | 'boundary' | 'cycle' | 'coupling' | 'drift' | 'agent';
-export type Source = 'static' | 'rule-check' | 'review' | 'agent-discovered';
+export type Source = 'static' | 'rule-check' | 'review' | 'agent-discovered' | 'reference';
 
 export interface Location {
     /** Repository-relative posix path. */

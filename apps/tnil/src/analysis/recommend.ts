@@ -99,7 +99,7 @@ export function toRecommendations(arch: ArchInput, graph: GraphInput): Recommend
             id: n === 1 ? base : `${base}-${n}`,
             rank,
             kind: item.kind,
-            source: (item.kind === 'agent' && item.agent ? item.agent.origin : 'static') as Source,
+            source: item.kind === 'agent' && item.agent ? item.agent.origin : 'static',
             score: item.score,
             activity: item.activity,
             badness: item.badness,
