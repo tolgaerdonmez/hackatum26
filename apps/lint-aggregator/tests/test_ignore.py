@@ -106,6 +106,19 @@ class SpecTest(unittest.TestCase):
             with self.assertRaises(ignore.IgnoreError):
                 self.spec(text)
 
+    def test_agent_section(self):
+        text = SPEC + 'agent:\n  reason: Agents read production code only.\n  exclude:\n    - src/content/**\n  rule_sources: ["test/arch/**"]\n'
+        agent = self.spec(text).agent
+        self.assertEqual(agent, {"reason": "Agents read production code only.", "tests": "exclude", "exclude": ["src/content/**"], "rule_sources": ["test/arch/**"]})
+        self.assertIsNone(self.spec().agent)
+        for bad in ["  tests: maybe\n", "  extra: 1\n", "  tests: include\n  keep: [x]\n"]:
+            with self.assertRaises(ignore.IgnoreError):
+                self.spec(text + bad)
+        with self.assertRaises(ignore.IgnoreError):
+            self.spec(SPEC + "agent:\n  tests: exclude\n")
+        with self.assertRaises(ignore.IgnoreError):
+            self.spec(SPEC + 'agent:\n  reason: r\n  exclude: ["src/[ab]"]\n')
+
     def test_summary(self):
         spec = self.spec()
         summary = ignore.summarise(spec, {"docs/a.ts": "docs", "src/openapi/x.ts": "generated", "src/openapi/y.ts": "generated"})
