@@ -852,9 +852,9 @@
           <select id="rulesort" aria-label="Sort"><option value="count"${st.ruleSort === 'count' ? ' selected' : ''}>Most findings</option><option value="groups"${st.ruleSort === 'groups' ? ' selected' : ''}>Most modules</option><option value="score"${st.ruleSort === 'score' ? ' selected' : ''}>Highest score</option></select></div>`;
       }
       h += `<details class="how"><summary>How the labels are set</summary><ul>
-        <li><span class="lbl l-local">Local</span> the top module holds at least ${pct(T.local.topShareAtLeast)} of the findings, or at most ${T.local.groupsAtMost} modules are affected.</li>
-        <li><span class="lbl l-systemic">Systemic</span> at least ${pct(T.systemic.groupShareAtLeast)} of the modules the rule could hit are affected and the top module holds under ${pct(T.systemic.topShareBelow)}.</li>
-        <li><span class="lbl l-spread">Spread</span> everything in between.</li>
+        <li><span class="lbl l-local">Local</span>: the top module holds at least ${pct(T.local.topShareAtLeast)} of the findings, or at most ${T.local.groupsAtMost} modules are affected.</li>
+        <li><span class="lbl l-systemic">Systemic</span>: at least ${pct(T.systemic.groupShareAtLeast)} of the modules the rule could hit are affected and the top module holds under ${pct(T.systemic.topShareBelow)}.</li>
+        <li><span class="lbl l-spread">Spread</span>: everything in between.</li>
         <li>"Could hit" = modules with code checked by the rule's backend (for a category: any analysed code). The glyph shows modules affected of those (top bar) and the top module's share (bottom bar).</li></ul></details>`;
       h += `<div class="srow shead"><span class="fn">${st.ruleTab === 'rules' ? 'rule' : 'category'} <span class="ghd">· bars: modules hit of those it could hit, top module's share</span></span><span class="val">findings</span></div><div id="rulelist" class="slist"></div>`;
       setPanelH(h);
@@ -894,7 +894,7 @@
           : `${r.groups} of ${r.eligibleGroups} modules affected; top module holds ${pct(r.topShare)}`;
       let h = `<div class="backnav"><button type="button" class="linkbtn" data-act="lrules">← All ${st.ruleTab === 'rules' ? 'rules' : 'categories'}</button></div>`;
       h += head(r.kind === 'rule' ? 'rule' : 'category', esc(r.name), r.kind === 'rule' ? `${esc(r.backend)} · ${esc(r.category)}${r.url ? ` · <a class="docs" href="${esc(r.url)}" target="_blank" rel="noopener">documentation ↗</a>` : ''}` : `${fmt(r.rules)} rules`);
-      h += `<div class="labelbox l-${r.label}"><span class="lbl l-${r.label}">${LABEL_TXT[r.label]}</span> ${why}.</div>`;
+      h += `<div class="labelbox l-${r.label}"><span class="lbl l-${r.label}">${LABEL_TXT[r.label]}</span>: ${why}.</div>`;
       if (!r.count) { setPanelH(h + empty('No findings of this ' + r.kind + ' match the filters.')); return; }
       h += `<div class="stats"><div><div class="v">${fmt(r.count)}</div><div class="k">findings</div></div><div><div class="v">${fmt(r.files)}</div><div class="k">files</div></div><div><div class="v">${r.groups}<small> / ${r.eligibleGroups}</small></div><div class="k">modules affected</div></div></div>`;
       if (r.unassigned) h += `<div class="note">${plural(r.unassigned, 'finding')} in files without a module (not a feature).</div>`;

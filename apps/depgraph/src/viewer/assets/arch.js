@@ -430,7 +430,7 @@
         return `<g data-m="${esc(H.buckets[i])} to ${esc(to)}: ${fmt(v)} changed lines"><title>${esc(H.buckets[i])} to ${esc(to)}: ${fmt(v)} changed lines</title><rect class="hit" x="${(i * bw).toFixed(2)}" y="0" width="${bw.toFixed(2)}" height="${HT}"></rect>${h ? `<rect class="bar" x="${(i * bw + 1).toFixed(2)}" y="${(HT - h).toFixed(2)}" width="${(bw - 2).toFixed(2)}" height="${h.toFixed(2)}"></rect>` : ''}</g>`;
       }).join('');
       return `<div class="spark"><svg viewBox="0 0 ${W} ${HT}" preserveAspectRatio="none" role="img" aria-label="Changed lines per month, ${fmt(active)} of ${fmt(NB)} months with changes"><line x1="0" x2="${W}" y1="${HT - 0.5}" y2="${HT - 0.5}"></line>${bars}</svg>
-        <div class="spark-k"><span>${esc(H.buckets[0])}</span><span class="spark-m">changed in <b>${fmt(active)}</b> of ${fmt(NB)} months · busiest ${short(max)} lines</span><span>${esc(H.until)}</span></div></div>`;
+        <div class="spark-k"><span>${esc(H.buckets[0])}</span><span class="spark-m"><b>${fmt(active)}</b> of ${fmt(NB)} months · peak ${short(max)} lines</span><span>${esc(H.until)}</span></div></div>`;
     }
     // hovering a bar shows its month and value in the caption (the native title is slow and easy to miss)
     document.addEventListener('mouseover', (ev) => {
@@ -596,7 +596,7 @@
           <span class="ftpn"><button type="button" data-act="anav" data-d="-1"${pos > 0 ? '' : ' disabled'} aria-label="Previous item" title="Previous item (←)">‹</button><button type="button" data-act="anav" data-d="1"${pos < ord.length - 1 ? '' : ' disabled'} aria-label="Next item" title="Next item (→)">›</button></span></div>
         <div class="ftt"><span class="akind k-${it.kind}">${esc(KIND[it.kind] || it.kind)}</span>${esc(it.title)}</div>
         <div class="ftw">${esc(it.why)}</div>
-        ${evidenceHTML(it)}${clLink}
+        ${t && t.edge && (it.kind === 'cycle' || it.kind === 'boundary') ? '' : evidenceHTML(it)}${clLink}
         <details class="ahow"><summary>Why this ranks</summary>
           <div class="ftf">priority <b>${r2(it.score)}</b> = activity ${r2(it.activity)} × badness ${r2(it.badness)} × reach ${r2(it.reach)}</div>
           <div class="note">${esc(RANK_WHY[it.kind] || '')} Each factor is a percentile within this repository, from 0 to 1. Kinds take turns in the list, so the priorities of neighbouring items are not in order.</div>

@@ -40,6 +40,8 @@ body {
 button, input, select { font: inherit; color: inherit; }
 a { color: inherit; text-decoration: none; }
 code, .mono { font-family: var(--mono); font-size: 12px; }
+b, strong { font-weight: 600; }
+small { font-size: 12px; }
 
 /* ---------- top bar ---------- */
 /* one row: brand | the three views (centred) | search and More */
@@ -300,8 +302,14 @@ button.ghost:hover, .btn:hover { border-color: var(--faint); }
 .badge.cycle { color: var(--cycle); }
 
 /* a summary of a few figures: one row of value-over-label pairs, no boxes */
-.stats, .fstats { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-top: 16px; }
-.stats > div, .fstats > div { min-width: 0; }
+.stats, .fstats { gap: 8px 24px; margin-top: 16px; }
+/* the figures stay on one row; a long label wraps inside its own cell */
+.stats { display: flex; flex-wrap: nowrap; }
+.stats > div { flex: 0 1 auto; min-width: min-content; }
+.fstats { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; }
+.fstats > div { min-width: 0; }
+.fstats .sevcounts { grid-column: 1 / -1; }
+.stats .v, .fstats .v { white-space: nowrap; }
 .stats .v, .fstats .v { font-size: 15px; line-height: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .stats .k, .fstats .k { color: var(--muted); font-size: 12px; line-height: 16px; }
 .stats .v small { font-size: 12px; color: var(--muted); font-weight: 400; }
@@ -341,7 +349,7 @@ table.t .lang i { width: 8px; height: 8px; border-radius: 2px; display: inline-b
 .list .it.cycle .bar i { background: var(--cycle); }
 .list .more { color: var(--faint); padding: 6px 0; }
 .ev { margin: 0; padding: 0; list-style: none; }
-.ev li { font-family: var(--mono); font-size: 12px; color: var(--muted); padding: 2px 0 2px 12px; margin-bottom: 4px; word-break: break-all; }
+.ev li { font-size: 12px; line-height: 16px; color: var(--muted); padding: 2px 0; margin-bottom: 4px; overflow-wrap: anywhere; }
 .note { color: var(--faint); font-size: 12px; margin-top: 6px; }
 
 .path { cursor: pointer; word-break: break-all; }
@@ -400,6 +408,7 @@ details.row.ign .locs .note.mono { font-family: var(--mono); font-size: 12px; wo
 .panel .lead { margin-top: 16px; font-size: 13px; line-height: 19px; color: var(--text); }
 .panel .lead b { font-weight: 600; }
 .folds { margin-top: 24px; border-top: 1px solid var(--line); }
+.folds:empty { display: none; }
 details.sect { border-bottom: 1px solid var(--line); }
 details.sect > summary {
   list-style: none; cursor: pointer; display: flex; align-items: baseline; gap: 8px; padding: 8px 0;
@@ -431,6 +440,7 @@ details.sect > summary:hover { color: var(--text); }
 details.sect[open] { padding-bottom: 12px; }
 /* nested content is shown by indentation: the body sits under the summary text, after the chevron */
 details.sect > :not(summary) { margin-left: 16px; }
+details.sect > table.t { width: calc(100% - 16px); }
 details.sect > h2 { margin-top: 16px; }
 details.sect > h2:first-of-type { margin-top: 8px; }
 .panel h2 + details.sect { margin-top: 0; }
@@ -589,7 +599,7 @@ i.sd.s2 { background: transparent; box-shadow: inset 0 0 0 1.5px var(--c); borde
 .lintline .sevcounts { display: inline-flex; gap: 10px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .lintline .sevcounts span, .fstats .sevcounts span { display: inline-flex; align-items: center; gap: 5px; }
 .lintline .sevcounts .zero, .fstats .sevcounts .zero { color: var(--faint); }
-.lintline .aux { color: var(--faint); font-size: 12px; margin-left: auto; cursor: help; }
+.lintline .aux { color: var(--faint); font-size: 12px; cursor: help; }
 .lhead h1 .arr, .hrow .arr { color: var(--faint); font-weight: 400; }
 .stats .nalangs { display: flex; flex-wrap: wrap; gap: 3px 12px; margin-top: 6px; color: var(--muted); font-size: 12px; }
 .stats .nalangs b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -637,6 +647,9 @@ i.sd.s2 { background: transparent; box-shadow: inset 0 0 0 1.5px var(--c); borde
 }
 .hhead .nm { grid-column: 1 / 3; }
 .hhead .val, .hhead .aux, .evhead .val, .evhead .aux { text-align: right; justify-self: end; }
+/* a list with one number: no empty column right of it */
+.hrow:has(> .aux:empty), .hhead:has(> .aux:empty) { grid-template-columns: 14px minmax(0, 1fr) auto; }
+.hrow > .aux:empty, .hhead > .aux:empty { display: none; }
 .evhead { grid-template-columns: minmax(0, 1fr) 52px 58px; gap: 8px; }
 .floors { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 6px; }
 /* filter toggle: outlined, on is --raise-2 */
@@ -707,6 +720,7 @@ details.how li { margin: 5px 0; }
 .lbl { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .lbl.l-systemic { color: var(--text); }
 .lbl.l-systemic::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #c4569a; flex: none; }
+details.how .lbl, .labelbox .lbl { color: var(--text); font-weight: 600; }
 .labelbox { margin-top: 12px; color: var(--muted); }
 a.docs { color: var(--accent); }
 a.docs:hover { text-decoration: underline; }
@@ -843,8 +857,8 @@ a.evl:hover, a.evf:hover { text-decoration: underline; }
 .aline { color: var(--muted); line-height: 1.5; }
 .aline b { color: var(--text); font-weight: 600; }
 .aline .viol { color: var(--viol); }
-.aline .cyc { color: var(--cycle); }
-.aline .afchip { margin-left: 4px; cursor: pointer; }
+.aline .cyc { color: var(--cycle); padding: 0; border: 0; }
+.aline .afchip { margin-left: 0; cursor: pointer; }
 details.aall, details.amore { margin: 8px 0 0; }
 /* "Show all N" loads rows rather than folding a section: an accent text link that goes once it is used */
 details.amore > summary { list-style: none; cursor: pointer; color: var(--accent); font-size: 12px; width: max-content; }
@@ -967,8 +981,8 @@ table.cltab td.l { text-align: left; }
 .mchip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border: 1px solid var(--line-2); background: transparent; border-radius: var(--r); cursor: pointer; color: var(--faint); font-size: 12px; }
 .mchip small { color: var(--faint); }
 .mchip.on { color: var(--text); background: var(--raise-2); }
-.mfilter { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
-.mfilter input { background: var(--raise); border: 1px solid var(--line-2); border-radius: var(--r); padding: 5px 10px; width: 280px; outline: none; }
+.mfilter { display: inline-flex; align-items: center; gap: 8px; margin-left: 8px; }
+.mfilter input { background: var(--raise); border: 1px solid var(--line-2); border-radius: var(--r); padding: 4px 8px; width: 280px; outline: none; }
 .mfilter input:focus { border-color: var(--accent); }
 .mfilter .cnt { color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* the repository summary: one row per metric (value, label, note), hairlines between */
@@ -1027,7 +1041,7 @@ table.cltab td.l { text-align: left; }
 /* the graph controls in the top bar do not apply to the report: hidden while it is open */
 body.mpage #kinds, body.mpage .ffilters, body.mpage label.switch:has(> #hideTests), body.mpage #moreMenu .graphopts { display: none !important; }
 .mbody .showmore { margin-top: 12px; }
-@media (max-width: 760px) { .mhead { padding: 10px 16px; } .mbody { padding: 14px 16px 30px; } .mfilter { margin-left: 0; } .mfilter input { width: 200px; } }
+@media (max-width: 760px) { .mhead { padding: 8px 16px; } .mbody { padding: 12px 16px 32px; } .mfilter input { width: 200px; } }
 table.t td .rng { display: block; color: var(--faint); font-size: 12px; white-space: nowrap; }
 table.cltab td .bycon { display: block; color: var(--muted); font-style: italic; font-size: 12px; cursor: help; }
 table.cltab td.m { color: var(--faint); }
@@ -1049,7 +1063,7 @@ table.cltab td.m { color: var(--faint); }
 .spark-k { display: flex; justify-content: space-between; gap: 8px; color: var(--faint); font-size: 12px; margin-top: 3px; }
 .spark-k b { color: var(--text); font-weight: 600; }
 .spark-k > span:first-child, .spark-k > span:last-child { white-space: nowrap; flex: none; }
-.spark-k > span:nth-child(2) { text-align: center; }
+.spark-k > span:nth-child(2) { text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .cadd { color: #7fcf9a; }
 .cdel { color: #ee7a7e; }
 .cnew { color: #f8cf96; }

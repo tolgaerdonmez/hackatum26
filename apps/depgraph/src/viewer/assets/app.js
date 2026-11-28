@@ -1126,7 +1126,7 @@
     const hiddenNote = split.hiddenTests ? `<div class="note">${plural(split.hiddenTests, 'test file')} without a module hidden (Hide tests).</div>` : '';
     if (!list.length) return `<div class="note">None under the current filters.</div>${hiddenNote}`;
     const max = Math.max(1, ...list.map((x) => x.loc));
-    const rows = list.map((x) => `<div class="it" data-act="bucket" data-b="${x.b}"><span class="n"><span class="sw unassigned" style="width:9px;height:9px;margin-right:7px;vertical-align:-1px"></span>${esc(bucketLabel(x.b))}${x.b >= 0 && BUCKETS[x.b] === 'generated' ? ' <span class="badge gen">generated</span>' : ''}</span><span class="c">${fmt(x.files.length)} files · ${short(x.loc)} LOC</span><span class="bar"><i style="width:${(100 * x.loc) / max}%"></i></span></div>`).join('');
+    const rows = list.map((x) => `<div class="it" data-act="bucket" data-b="${x.b}"><span class="n"><span class="sw unassigned" style="width:9px;height:9px;margin-right:8px;vertical-align:-1px"></span>${esc(bucketLabel(x.b))}</span><span class="c">${fmt(x.files.length)} files · ${short(x.loc)} LOC</span><span class="bar"><i style="width:${(100 * x.loc) / max}%"></i></span></div>`).join('');
     return `<div class="list">${rows}</div>${hiddenNote}<div class="note">Files outside every module, sorted into buckets by fixed path rules. They are not a feature: the lint rankings of modules leave them out.</div>`;
   }
   function openBucket(b) {
