@@ -180,8 +180,9 @@
       });
     }
     bar.addEventListener('click', (ev) => {
+      // <body data-lens> matches too: only a lens button inside the bar switches the lens
       const lb = ev.target.closest('[data-lens]');
-      if (lb) { setLens(lb.dataset.lens); return; }
+      if (lb && bar.contains(lb)) { setLens(lb.dataset.lens); return; }
       const sb = ev.target.closest('[data-sev]');
       if (sb) {
         const s = sb.dataset.sev, i = st.sev.indexOf(s);
