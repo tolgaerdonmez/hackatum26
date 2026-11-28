@@ -73,7 +73,12 @@ It answers the question behind issue #8; the architecture research found such gr
 - **Reference grouping**: the run with the highest modularity (lowest seed on ties). Its clusters are numbered 1, 2, ... by size and described both ways: which groups each cluster mixes, and how each group is split over clusters. `membership` gives each file's cluster (0 = not clustered), aligned with `graph.files`.
 
 The result is deterministic: the same graph gives the same `graph.clustering`.
-In the viewer, the **Clusters** button (key `C`) opens the comparison table, the clusters with the groups they mix, how each group is split and the per-seed runs; a cluster opens its groups and files.
+In the viewer, the **Clusters** button (key `C`) switches the graph to cluster colours until it is closed again (Close, `C` or Escape), which restores the lens colours:
+
+- Each cluster has a colour (the 12 largest get their own colour, smaller ones share grey; a legend lists them). In the group overview every feature group is drawn as a pie of the clusters its files fall into, so a group the code itself keeps together is one colour and a split group is several. Inside an opened group, files take their cluster's colour and folders are pies; files without dependencies are dashed and grey.
+- The panel starts with a plain-language explanation, then the comparison table (choosing a row or tab switches between Louvain and Leiden), the clusters with the groups they mix, how each group is split and the per-seed runs.
+- Clicking a cluster highlights it: each node shows its share of files in that cluster and nodes without any are faded. Clicking a group selects it and its panel describes the split, with the same proportions as its pie.
+
 Group and file panels name their clusters, and the repository summary has the headline numbers.
 The test and edge-kind filters do not change these numbers.
 

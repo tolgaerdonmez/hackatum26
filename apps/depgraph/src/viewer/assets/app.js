@@ -234,7 +234,7 @@
   // labels the declutter pass hides (too small, dimmed or overlapping a more important label); kept last so it wins
   const LABEL_STYLE = [{ selector: 'node.nolbl', style: { 'text-opacity': 0 } }];
   const cy = cytoscape({
-    container: $('cy'), style: (Q ? STYLE.concat(window.DepgraphLenses.STYLE) : STYLE).concat(LABEL_STYLE), minZoom: 0.03, maxZoom: 6, boxSelectionEnabled: false, selectionType: 'single', textureOnViewport: false,
+    container: $('cy'), style: (Q ? STYLE.concat(window.DepgraphLenses.STYLE) : STYLE).concat(D.clustering && window.DepgraphClusters ? window.DepgraphClusters.STYLE : []).concat(LABEL_STYLE), minZoom: 0.03, maxZoom: 6, boxSelectionEnabled: false, selectionType: 'single', textureOnViewport: false,
   });
 
   // The HUD (breadcrumbs and lens question at the top; legend, threshold slider and Fit at the bottom) floats over the
@@ -374,6 +374,7 @@
     if (!overviewPos) layoutOverview();
     else cy.nodes().forEach((n) => { const p = overviewPos[n.id()]; if (p) n.position(p); });
     if (L) L.paint();
+    if (CL) CL.paint();
     renderCrumbs();
     syncThreshold();
     fitView();
@@ -638,6 +639,7 @@
     cy.endBatch();
     layoutGroupView();
     if (L) L.paint();
+    if (CL) CL.paint();
     renderCrumbs();
     syncThreshold();
     fitView();
@@ -859,21 +861,23 @@
   cy.on('viewport', () => (tip.hidden = true));
 
   // ------------------------------------------------------------------ crumbs + legend
+  // cluster mode (clusters.js) takes the lens question line while it colours the graph
+  const questionLine = () => (CL && CL.questionHTML()) || (L ? L.questionHTML() : '');
   function renderCrumbs() {
     const c = $('crumbs');
     if (S.view === 'overview') {
       const shown = G.filter((g) => AG.cnt[g.idx] > 0 && g.idx !== UN).length;
-      c.innerHTML = `<div class="path"><b>Feature groups</b></div>${L ? L.questionHTML() : ''}<div class="note">${shown} groups sized by lines of code; arrows point from the dependent group to its dependency. Click a group or arrow for details, double-click a group to open it.</div>`;
+      c.innerHTML = `<div class="path"><b>Feature groups</b></div>${questionLine()}<div class="note">${shown} groups sized by lines of code; arrows point from the dependent group to its dependency. Click a group or arrow for details, double-click a group to open it.</div>`;
     } else {
       const g = G[GV.gi];
       const total = GV.root.count, n = GV.units.length;
       const clustered = GV.units.some((u) => u.kind !== 'file');
       const ringNote = GV.rest.length ? ` The ${RING_CAP} most connected groups surround it; ${GV.rest.length} others share one node.` : ' Connected groups surround it.';
-      c.innerHTML = `<div class="path"><a data-act="overview">← Feature groups</a><span class="sep">/</span><b>${esc(g.name)}</b></div>${L ? L.questionHTML() : ''}
+      c.innerHTML = `<div class="path"><a data-act="overview">← Feature groups</a><span class="sep">/</span><b>${esc(g.name)}</b></div>${questionLine()}
         <div class="note">${L && L.lens !== 'structure' ? `${plural(total, 'file')} shown as ${fmt(n)} nodes. Double-click a folder or bundle to open it; the Structure lens (key 1) explains the layout.` : `${clustered ? `${plural(total, 'file')} shown as ${fmt(n)} nodes: directories were opened largest first while the first view stayed under ${AUTO_CAP} nodes, and a directory's own files are bundled when it also has subdirectories. Double-click a directory or bundle to open it.` : `${plural(total, 'file')}, one node each.`}${ringNote} Select a node to see its own links.`}</div>`;
     }
     const lg = $('legend');
-    const lensLegend = L && L.legendHTML();
+    const lensLegend = (CL && CL.legendHTML()) || (L && L.legendHTML());
     if (lensLegend) { lg.innerHTML = lensLegend; lg.classList.add('lens'); return; }
     lg.classList.remove('lens');
     const common = `<span class="li"><span class="ln-sw"></span>dependency</span><span class="li"><span class="ln-sw thick"></span>more file edges</span><span class="li"><span class="ln-sw cycle"></span>in a cycle</span>`;
@@ -896,6 +900,7 @@
     if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches('[data-act][role="button"]')) { ev.preventDefault(); ev.target.click(); }
   });
   function showDefaultPanel() {
+    if (CL && CL.defaultPanel()) return;
     if (L && L.defaultPanel()) return;
     if (S.view === 'group') showGroupPanel(GV.gi); else showSummary();
   }
@@ -971,11 +976,12 @@
         <div><div class="v">${fmt(m.incomingEdges)}</div><div class="k">incoming · from ${plural(m.dependedOnBy, 'group')}</div></div>
       </div>
       <div class="note">Cohesion = internal / (internal + outgoing + incoming) file edges. Metrics count all edges; the lists below follow the active filters.</div>
+      ${CL && CL.on() ? CL.groupHTML(gi) : ''}
       ${L ? L.findingsHTML({ group: gi }) : ''}
       <h2>Languages</h2>${langsHTML(m.languages)}
       <h2>Depends on <span>file edges</span></h2>${depList(AG.out[gi], 'out', gi)}
       <h2>Depended on by <span>file edges</span></h2>${depList(AG.inc[gi], 'in', gi)}
-      ${CL ? CL.groupHTML(gi) : ''}
+      ${CL && !CL.on() ? CL.groupHTML(gi) : ''}
       <h2>Why this group exists</h2><ul class="ev">${g.evidence.map((e) => `<li>${esc(e)}</li>`).join('') || '<li>No evidence recorded.</li>'}</ul>
       <h2>Largest files <span>LOC</span></h2><div class="list">${topLoc.map((f) => fileRow(f, fmt(fCode[f]))).join('')}</div>
       <h2>Most used from other groups <span>incoming edges</span></h2><div class="list">${topIn.map(([f, n]) => fileRow(f, fmt(n))).join('') || '<div class="note">None.</div>'}</div>
@@ -1227,9 +1233,10 @@
     if (ev.target === q || ev.target.tagName === 'SELECT') return;
     if (ev.key === '/') { ev.preventDefault(); q.focus(); q.select(); }
     else if (ev.key === 'f' || ev.key === 'F') fitView();
-    else if ((ev.key === 'c' || ev.key === 'C') && CL && !ev.metaKey && !ev.ctrlKey) { select(null); CL.show(); }
+    else if ((ev.key === 'c' || ev.key === 'C') && CL && !ev.metaKey && !ev.ctrlKey) CL.toggle();
     else if (ev.key === 'Escape') {
       if (L && L.escape()) return;
+      if (CL && CL.on() && cy.$(':selected').empty()) { CL.close(); return; }
       if (cy.$(':selected').nonempty()) { select(null); showDefaultPanel(); }
       else if (S.view === 'group') goOverview();
     }
@@ -1250,9 +1257,12 @@
     $('kinds').querySelectorAll('button').forEach((b) => b.classList.toggle('on', S.kinds[+b.dataset.k]));
   }
   if (D.clustering && window.DepgraphClusters) {
-    CL = window.DepgraphClusters.create({ D, G, UN, esc, fmt, short, fBase, fDir, fCode, fGroup, S, setPanel, shortDir });
+    CL = window.DepgraphClusters.create({
+      D, G, UN, esc, fmt, short, fBase, fDir, fCode, fGroup, S, setPanel, shortDir, cy, groupFiles, eachFile,
+      get GV() { return GV; }, renderCrumbs, labels: scheduleLabels, showDefaultPanel, selectNone: () => select(null),
+    });
     $('clustersBtn').hidden = false;
-    $('clustersBtn').addEventListener('click', () => { select(null); CL.show(); });
+    $('clustersBtn').addEventListener('click', () => CL.toggle());
   }
   aggregate();
   renderOverview();
