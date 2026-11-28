@@ -25,7 +25,7 @@
   const NF = D.files.path.length;
   const NE = D.edges.from.length;
   const NG = D.groups.length;
-  const UN = NG; // pseudo-group index for unassigned files
+  const UN = NG; // pseudo-group index for the files without a feature group ("Not a feature"), split by bucket
   const KINDS = D.kinds;
   const fPath = D.files.path;
   const fLang = Int32Array.from(D.files.lang);
@@ -33,6 +33,13 @@
   const fComment = Int32Array.from(D.files.comment);
   const fBlank = Int32Array.from(D.files.blank);
   const fTest = Uint8Array.from(D.files.test);
+  // generated-code marker and non-feature bucket per file (index into D.buckets, -1 = in a feature group or unknown);
+  // older viewer data has neither
+  const fGen = D.files.generated ? Uint8Array.from(D.files.generated) : new Uint8Array(NF);
+  const fBucket = D.files.bucket ? Int32Array.from(D.files.bucket) : new Int32Array(NF).fill(-1);
+  const BUCKETS = D.buckets || [];
+  const BUCKET_NAMES = { generated: 'generated code', templates: 'templates', ci: 'CI and deployment', config: 'config and resources', scripts: 'scripts', docs: 'docs', other: 'other' };
+  const bucketName = (id) => BUCKET_NAMES[id] || id;
   const fGroup = new Int32Array(NF);
   for (let i = 0; i < NF; i++) { const g = D.files.group[i]; fGroup[i] = g < 0 ? UN : g; }
   const eFrom = Int32Array.from(D.edges.from);
@@ -52,7 +59,7 @@
   }
 
   const G = D.groups.map((g, i) => ({ idx: i, id: g.id, name: g.name, source: g.source, evidence: g.evidence || [], metrics: g.metrics, node: 'g:' + i }));
-  G.push({ idx: UN, id: '(unassigned)', name: 'Unassigned', source: 'unassigned', evidence: ['Files that match no declared group and were not placed by inference.'], metrics: null, node: 'g:' + UN });
+  G.push({ idx: UN, id: '(unassigned)', name: 'Not a feature', source: 'unassigned', evidence: ['Files that belong to no feature group: configuration and resources, templates, CI and deployment, scripts, docs, generated code and other files outside the feature folders. They are sorted into these buckets by fixed path rules and are never ranked as a feature.'], metrics: null, node: 'g:' + UN });
 
   // files per group (CSR)
   const gStart = new Int32Array(NG + 2);
@@ -119,6 +126,7 @@
   const editorHref = (f, line) => D.repo && D.repo.root ? 'vscode://file' + encodeURI(D.repo.root.replace(/\/$/, '') + '/' + fPath[f]) + ':' + line : '#';
   const lnHTML = (f, line) => `<a class="ln" href="${esc(editorHref(f, line))}" title="Open ${esc(fPath[f])}:${line} in VS Code">L${line}</a>`;
   const kindHTML = (k) => `<span class="kind k${k}">${esc(KINDS[k])}</span>`;
+  const fileTags = (f) => (fTest[f] ? ' <span class="badge test">test</span>' : '') + (fGen[f] ? ' <span class="badge gen">generated</span>' : '');
   let toastTimer = 0;
   function toast(msg) { const t = $('toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 2600); }
 
@@ -213,6 +221,9 @@
     { selector: 'node.unit.more', style: { shape: 'round-rectangle', 'background-color': '#1a1e24', 'border-color': '#5f6873', 'border-style': 'dashed', color: '#98a1ac' } },
     { selector: 'node.unit.file', style: { 'background-color': '#2a3442', 'border-color': '#7f8fa3', color: '#c3cad2' } },
     { selector: 'node.unit.test', style: { 'background-color': '#2d2838', 'border-color': '#9c8cbf' } },
+    // generated code: a neutral dashed node, never a group or legend colour
+    { selector: 'node.unit.gen', style: { 'background-color': '#202328', 'border-color': '#8a929c', 'border-style': 'dashed', color: '#98a1ac' } },
+    { selector: 'node.unit.bucket', style: { 'border-style': 'dotted', 'border-width': 2, 'border-color': '#7f8892' } },
     { selector: 'edge', style: {
       'curve-style': 'bezier', 'control-point-step-size': 24, width: 'data(w)', 'line-color': '#56606e', 'target-arrow-color': '#56606e',
       'target-arrow-shape': 'triangle', 'arrow-scale': 0.75, opacity: 0.5, 'overlay-opacity': 0, 'z-index-compare': 'manual', 'z-index': 2,
@@ -449,26 +460,49 @@
 
   // ------------------------------------------------------------------ group view (one group expanded)
   let GV = null;
-  const dirNode = (path) => ({ path, dirs: new Map(), files: [], count: 0, loc: 0 });
-  function buildTree(gi) {
-    const root = dirNode('');
-    for (const f of groupFiles(gi)) {
+  // a folder tree; the tag (the bucket of a "Not a feature" tree) keeps unit ids unique across trees
+  const dirNode = (path, tag) => ({ path, tag, dirs: new Map(), files: [], count: 0, loc: 0 });
+  function treeOf(files, tag) {
+    const root = dirNode('', tag);
+    for (const f of files) {
       if (!fileOK(f)) continue;
       let node = root; node.count++; node.loc += fCode[f];
       if (fDir[f]) for (const part of fDir[f].split('/')) {
         let next = node.dirs.get(part);
-        if (!next) { next = dirNode(node.path ? node.path + '/' + part : part); node.dirs.set(part, next); }
+        if (!next) { next = dirNode(node.path ? node.path + '/' + part : part, tag); node.dirs.set(part, next); }
         node = next; node.count++; node.loc += fCode[f];
       }
       node.files.push(f);
     }
     return compress(root);
   }
+  const buildTree = (gi) => treeOf(groupFiles(gi), '');
+  /** Files of a group per non-feature bucket under the filters, in bucket order: [{ b, files, loc }]; b = -1 = no bucket. */
+  function bucketsOf(files) {
+    const by = new Map();
+    for (const f of files) {
+      if (!fileOK(f)) continue;
+      let x = by.get(fBucket[f]);
+      if (!x) by.set(fBucket[f], (x = { b: fBucket[f], files: [], loc: 0 }));
+      x.files.push(f); x.loc += fCode[f];
+    }
+    return [...by.values()].sort((x, y) => (x.b < 0 ? 1e9 : x.b) - (y.b < 0 ? 1e9 : y.b));
+  }
+  const bucketLabel = (b) => (b < 0 ? 'no bucket' : bucketName(BUCKETS[b]));
+  /** "Not a feature" opens into one node per bucket (when there are at least two); a bucket opens into its folders. */
+  function bucketUnits() {
+    const list = bucketsOf(groupFiles(UN));
+    if (list.length < 2) return null;
+    return list.map((x) => {
+      const root = treeOf(x.files, 'k' + x.b);
+      return root.count === 1 ? fileUnit(firstFile(root)) : { kind: 'dir', id: 'u:k:' + x.b, node: root, count: root.count, loc: root.loc, bucket: x.b };
+    });
+  }
   function compress(node) { while (node.files.length === 0 && node.dirs.size === 1) node = node.dirs.values().next().value; return node; }
   function eachFile(node, cb) { for (const f of node.files) cb(f); for (const d of node.dirs.values()) eachFile(d, cb); }
   function firstFile(node) { if (node.files.length) return node.files[0]; for (const d of node.dirs.values()) return firstFile(d); return -1; }
   const fileUnit = (f) => ({ kind: 'file', id: 'u:f:' + f, f, count: 1, loc: fCode[f] });
-  const dirUnit = (node) => ({ kind: 'dir', id: 'u:d:' + node.path, node, count: node.count, loc: node.loc });
+  const dirUnit = (node) => ({ kind: 'dir', id: 'u:d:' + (node.tag ? node.tag + ':' : '') + node.path, node, count: node.count, loc: node.loc });
   const moreUnit = (key, files, dir, own) => ({ kind: 'more', id: 'u:m:' + key, files, dir, own, count: files.length, loc: files.reduce((s, f) => s + fCode[f], 0) });
 
   // A directory opens into its subdirectories plus its own files. When it has subdirectories and more than
@@ -541,7 +575,7 @@
   function expandGroup(gi, focusFile) {
     if (!overviewPos) { renderOverview(); }
     const root = buildTree(gi);
-    GV = { gi, root, units: autoCluster(root), lists: new Map(), unitExt: new Map() };
+    GV = { gi, root, units: (gi === UN && bucketUnits()) || autoCluster(root), lists: new Map(), unitExt: new Map() };
     assignUnits();
     if (focusFile != null) splitTo(focusFile);
     S.view = 'group';
@@ -550,6 +584,7 @@
 
   function unitLabel(u) {
     if (u.kind === 'file') return fBase[u.f];
+    if (u.bucket != null) return bucketLabel(u.bucket) + '\n' + fmt(u.count) + ' files';
     if (u.kind === 'more') return u.own ? (u.dir.split('/').pop() || '(root)') + '/*\n' + fmt(u.count) + ' own files' : '+' + fmt(u.count) + ' more files';
     let rel = u.node.path;
     const rp = GV.root.path;
@@ -569,8 +604,8 @@
     const maxLoc = Math.max(1, ...GV.units.map((u) => u.loc));
     for (const u of GV.units) {
       const r = Math.sqrt(u.loc / maxLoc);
-      const isTest = u.kind === 'file' && fTest[u.f];
-      els.push({ group: 'nodes', data: { id: u.id, ui: u.i, label: unitLabel(u), size: (u.kind === 'file' ? 14 : 24) + (u.kind === 'file' ? 30 : 60) * r, fs: u.kind === 'file' ? 14 : 16, fs0: u.kind === 'file' ? 14 : 16, px: 11 }, classes: 'unit ' + u.kind + (isTest ? ' test' : '') });
+      const isTest = u.kind === 'file' && fTest[u.f], isGen = u.kind === 'file' && fGen[u.f];
+      els.push({ group: 'nodes', data: { id: u.id, ui: u.i, label: unitLabel(u), size: (u.kind === 'file' ? 14 : 24) + (u.kind === 'file' ? 30 : 60) * r, fs: u.kind === 'file' ? 14 : 16, fs0: u.kind === 'file' ? 14 : 16, px: 11 }, classes: 'unit ' + u.kind + (isTest ? ' test' : '') + (isGen ? ' gen' : '') + (u.bucket != null ? ' bucket' : '') });
     }
     // aggregate file edges onto units and onto the collapsed groups around
     const U = GV.units.length, internal = new Map(), extOut = new Map(), extIn = new Map();
@@ -855,7 +890,7 @@
       else if (t.hasClass('grp')) { const gi = t.data('gi'); html = `<b>${esc(G[gi].name)}</b> <span class="m">${G[gi].source}</span><br>${plural(AG.cnt[gi], 'file')} · ${fmt(AG.loc[gi])} LOC<br><span class="m">Click for details, double-click to expand</span>`; }
       else if (t.hasClass('unit')) {
         const u = GV.units[t.data('ui')];
-        html = u.kind === 'file' ? `<b>${esc(fPath[u.f])}</b><br>${fmt(fCode[u.f])} LOC · ${esc(D.langs[fLang[u.f]])}` : `<b>${esc(u.kind === 'dir' ? u.node.path + '/' : (u.own ? 'Files directly in ' : 'More files in ') + u.dir + '/')}</b><br>${plural(u.count, 'file')} · ${fmt(u.loc)} LOC<br><span class="m">Double-click to open</span>`;
+        html = u.kind === 'file' ? `<b>${esc(fPath[u.f])}</b>${fileTags(u.f)}<br>${fmt(fCode[u.f])} LOC · ${esc(D.langs[fLang[u.f]])}` : `<b>${esc(u.bucket != null ? 'Not a feature: ' + bucketLabel(u.bucket) : u.kind === 'dir' ? u.node.path + '/' : (u.own ? 'Files directly in ' : 'More files in ') + u.dir + '/')}</b><br>${plural(u.count, 'file')} · ${fmt(u.loc)} LOC<br><span class="m">Double-click to open</span>`;
       } else return;
     } else {
       html = `<b>${plural(t.data('weight'), 'file-level dependency')}</b>${t.hasClass('cycle') ? ' <span style="color:var(--cycle)">· in a cycle</span>' : ''}<br><span class="m">Click to list files and lines</span>`;
@@ -884,9 +919,10 @@
       const g = G[GV.gi];
       const total = GV.root.count, n = GV.units.length;
       const clustered = GV.units.some((u) => u.kind !== 'file');
+      const byBucket = GV.units.some((u) => u.bucket != null);
       const ringNote = GV.rest.length ? ` The ${RING_CAP} most connected groups surround it; ${GV.rest.length} others share one node.` : ' Connected groups surround it.';
       c.innerHTML = `<div class="path"><a data-act="overview">← Feature groups</a><span class="sep">/</span><b>${esc(g.name)}</b></div>${questionLine()}
-        <div class="note">${L && L.lens !== 'structure' ? `${plural(total, 'file')} shown as ${fmt(n)} nodes. Double-click a folder or bundle to open it; the Structure lens (key 1) explains the layout.` : `${clustered ? `${plural(total, 'file')} shown as ${fmt(n)} nodes: directories were opened largest first while the first view stayed under ${AUTO_CAP} nodes, and a directory's own files are bundled when it also has subdirectories. Double-click a directory or bundle to open it.` : `${plural(total, 'file')}, one node each.`}${ringNote} Select a node to see its own links.`}</div>`;
+        <div class="note">${byBucket ? `${plural(total, 'file')} without a feature group, one node per bucket (config, templates, CI, scripts, docs, generated code, other). Double-click a bucket to open its folders.${ringNote}` : L && L.lens !== 'structure' ? `${plural(total, 'file')} shown as ${fmt(n)} nodes. Double-click a folder or bundle to open it; the Structure lens (key 1) explains the layout.` : `${clustered ? `${plural(total, 'file')} shown as ${fmt(n)} nodes: directories were opened largest first while the first view stayed under ${AUTO_CAP} nodes, and a directory's own files are bundled when it also has subdirectories. Double-click a directory or bundle to open it.` : `${plural(total, 'file')}, one node each.`}${ringNote} Select a node to see its own links.`}</div>`;
     }
     const lg = $('legend');
     const lensLegend = (CL && CL.legendHTML()) || (L && L.legendHTML());
@@ -895,8 +931,8 @@
     lg.classList.remove('lens');
     const common = `<span class="li"><span class="ln-sw"></span>dependency</span><span class="li"><span class="ln-sw thick"></span>more file edges</span><span class="li"><span class="ln-sw cycle"></span>in a cycle</span>`;
     lg.innerHTML = (S.view === 'overview'
-      ? `<span class="li"><span class="sw declared"></span>declared group</span><span class="li"><span class="sw inferred"></span>inferred group</span>${hasUnassigned ? '<span class="li"><span class="sw unassigned"></span>unassigned files</span>' : ''}`
-      : `<span class="li"><span class="sw dir"></span>directory</span><span class="li"><span class="sw more"></span>bundled files</span><span class="li"><span class="sw file"></span>file</span><span class="li"><span class="sw test"></span>test file</span><span class="li"><span class="sw declared"></span>/<span class="sw inferred"></span> other group</span>`) + common;
+      ? `<span class="li"><span class="sw declared"></span>declared group</span><span class="li"><span class="sw inferred"></span>inferred group</span>${hasUnassigned ? '<span class="li"><span class="sw unassigned"></span>not a feature (config, CI, scripts, ...)</span>' : ''}`
+      : `<span class="li"><span class="sw dir"></span>directory</span><span class="li"><span class="sw more"></span>bundled files</span><span class="li"><span class="sw file"></span>file</span><span class="li"><span class="sw test"></span>test file</span>${GV && GV.gi === UN && groupFiles(UN).some((f) => fGen[f]) ? '<span class="li"><span class="sw gen"></span>generated file</span>' : ''}<span class="li"><span class="sw declared"></span>/<span class="sw inferred"></span> other group</span>`) + common;
   }
   $('crumbs').addEventListener('click', (ev) => { if (ev.target.closest('[data-act="overview"]')) goOverview(); });
   function goOverview() { renderOverview(); }
@@ -936,8 +972,8 @@
     const T = D.totals;
     const declared = G.filter((g) => g.source === 'declared').length, inferred = G.filter((g) => g.source === 'inferred').length;
     const langs = Object.entries(T.languages).sort((a, b) => b[1].code - a[1].code);
-    const groupsByLoc = G.filter((g) => g.idx !== UN || hasUnassigned).sort((a, b) => AG.loc[b.idx] - AG.loc[a.idx]);
-    const maxLoc = Math.max(1, ...AG.loc);
+    const groupsByLoc = G.filter((g) => g.idx !== UN).sort((a, b) => AG.loc[b.idx] - AG.loc[a.idx]);
+    const maxLoc = Math.max(1, ...AG.loc.slice(0, NG));
     const bigCycle = AG.sccs.reduce((m, c) => Math.max(m, c.length), 0);
     setPanel(`
       <div class="head"><div><h1>${esc(D.repo.name)}</h1><div class="sub">${D.repo.commit ? '<code>' + esc(D.repo.commit.slice(0, 12)) + '</code>' : 'not a git checkout'}</div></div></div>
@@ -947,7 +983,7 @@
         <div><div class="v">${fmt(NE)}</div><div class="k">file dependencies</div></div>
         <div><div class="v">${fmt(NG)}</div><div class="k">groups · ${declared} declared, ${inferred} inferred</div></div>
         <div><div class="v">${bigCycle ? `${fmt(bigCycle)} <small>of ${fmt(NG)}</small>` : 'none'}</div><div class="k">${bigCycle ? `groups in the largest group cycle${AG.sccs.length > 1 ? ` · ${AG.sccs.length} cycles` : ''}` : 'group cycles'}</div></div>
-        <div><div class="v">${fmt(gStart[UN + 1] - gStart[UN])}</div><div class="k">unassigned files</div></div>
+        <div><div class="v">${fmt(AG.cnt[UN])}</div><div class="k">files not in a feature</div></div>
         ${D.ignored ? `<div><div class="v">${fmt(D.ignored.files)}</div><div class="k">files left out · ${D.ignored.categories.filter((c) => c.files).length} kinds</div></div>` : ''}
       </div>
       <div class="note">${fmt(T.loc.comment)} comment and ${fmt(T.loc.blank)} blank lines. ${fmt(D.unresolved.internal)} imports did not resolve to a repo file (${fmt(D.unresolved.external)} more point outside the repo).</div>
@@ -958,10 +994,26 @@
       ${ignoredHTML()}
       <h2>Feature groups <span>by lines of code</span></h2>
       <div class="list">${groupsByLoc.map((g) => `<div class="it" data-act="group" data-g="${g.idx}"><span class="n"><span class="sw ${g.source}" style="width:9px;height:9px;margin-right:7px;vertical-align:-1px"></span>${esc(g.name)}</span><span class="c">${fmt(AG.cnt[g.idx])} files · ${short(AG.loc[g.idx])} LOC · ${pct(g.metrics.cohesion)} cohesive</span><span class="bar"><i style="width:${(100 * AG.loc[g.idx]) / maxLoc}%"></i></span></div>`).join('')}</div>
+      ${hasUnassigned ? `<h2>Not a feature <span>${fmt(AG.cnt[UN])} files · ${short(AG.loc[UN])} LOC</span></h2>${bucketListHTML()}` : ''}
       ${CL ? CL.summaryHTML() : ''}
       ${AG.sccs.length ? `<h2>Group cycles <span>largest: ${fmt(bigCycle)} of ${fmt(NG)} groups</span></h2>${AG.sccs.slice().sort((a, b) => b.length - a.length).map((c) => `<div class="cyc"><span class="note">${c.length} of ${NG} groups depend on each other${c.length > NG / 2 ? ': almost every group can reach almost every other one' : ''}</span><div class="chips">${c.map((g) => `<span class="chip" data-act="group" data-g="${g}">${esc(G[g].name)}</span>`).join('')}</div></div>`).join('')}` : ''}
       ${filterNote()}
       <div class="foot">Loaded in ${fmt(LOAD_MS)} ms · ${fmt(NF)} files · ${fmt(NE)} edges indexed</div>`);
+  }
+
+  /** The "Not a feature" files by bucket under the filters; a row opens that bucket on the graph. */
+  function bucketListHTML() {
+    const list = bucketsOf(groupFiles(UN));
+    if (!list.length) return '<div class="note">None under the current filters.</div>';
+    const max = Math.max(1, ...list.map((x) => x.loc));
+    const rows = list.map((x) => `<div class="it" data-act="bucket" data-b="${x.b}"><span class="n"><span class="sw unassigned" style="width:9px;height:9px;margin-right:7px;vertical-align:-1px"></span>${esc(bucketLabel(x.b))}${x.b >= 0 && BUCKETS[x.b] === 'generated' ? ' <span class="badge gen">generated</span>' : ''}</span><span class="c">${fmt(x.files.length)} files · ${short(x.loc)} LOC</span><span class="bar"><i style="width:${(100 * x.loc) / max}%"></i></span></div>`).join('');
+    return `<div class="list">${rows}</div><div class="note">Files outside every feature group, sorted into buckets by fixed path rules. They are not a feature: Heat and the group rankings leave them out.</div>`;
+  }
+  function openBucket(b) {
+    if (CL && CL.boxed()) { CL.showFeatureGroup(UN); return; }
+    if (!(S.view === 'group' && GV && GV.gi === UN)) expandGroup(UN);
+    const n = cy.$id('u:k:' + b);
+    if (n.nonempty()) { select(n); panelFor(n); } else showGroupPanel(UN);
   }
 
   function depList(pairs, side, gi) {
@@ -1004,6 +1056,7 @@
         <div><div class="v">${fmt(m.incomingEdges)}</div><div class="k">incoming · from ${plural(m.dependedOnBy, 'group')}</div></div>
       </div>
       <div class="note">Production code only, as in graph.json and architecture.json${m.tests && m.tests.files ? `; the group also has ${plural(m.tests.files, 'test file')} (${short(m.tests.loc)} LOC)` : ''}. Cohesion = internal / (internal + outgoing + incoming) file edges between production files. The lists below follow the active filters.</div>
+      ${gi === UN ? `<h2>Buckets <span>files outside every feature group</span></h2>${bucketListHTML()}` : ''}
       ${CL && CL.on() ? CL.groupHTML(gi) : ''}
       ${L ? L.findingsHTML({ group: gi }) : ''}${AC ? AC.sectionHTML({ group: gi }) : ''}
       <h2>Languages</h2>${langsHTML(m.languages)}
@@ -1027,8 +1080,8 @@
     const langs = {};
     for (const f of files) { const l = D.langs[fLang[f]]; langs[l] = (langs[l] || 0) + fCode[f]; }
     setPanel(`
-      <div class="head"><span class="sw ${u.kind === 'dir' ? 'dir' : 'more'}"></span><div><h1>${u.kind === 'dir' ? esc(u.node.path.split('/').pop()) + '/' : u.own ? esc(u.dir.split('/').pop() || '(root)') + '/*' : 'More files'}</h1><div class="sub mono">${u.kind === 'dir' ? esc(u.node.path) + '/' : u.own ? 'Files directly in ' + esc(u.dir) + '/' : 'Smaller files of ' + esc(u.dir) + '/ beyond the largest shown'}</div></div></div>
-      <div class="actions"><button class="btn primary" data-act="open" data-u="${u.i}">${u.kind === 'dir' ? 'Open directory' : 'Show these files'}</button><button class="btn" data-act="showgroup">Group details</button></div>
+      <div class="head"><span class="sw ${u.bucket != null ? 'unassigned' : u.kind === 'dir' ? 'dir' : 'more'}"></span><div><h1>${u.bucket != null ? esc(bucketLabel(u.bucket)) : u.kind === 'dir' ? esc(u.node.path.split('/').pop()) + '/' : u.own ? esc(u.dir.split('/').pop() || '(root)') + '/*' : 'More files'}</h1><div class="sub mono">${u.bucket != null ? 'Not a feature · bucket' : u.kind === 'dir' ? esc(u.node.path) + '/' : u.own ? 'Files directly in ' + esc(u.dir) + '/' : 'Smaller files of ' + esc(u.dir) + '/ beyond the largest shown'}</div></div></div>
+      <div class="actions"><button class="btn primary" data-act="open" data-u="${u.i}">${u.bucket != null ? 'Open bucket' : u.kind === 'dir' ? 'Open directory' : 'Show these files'}</button><button class="btn" data-act="showgroup">Group details</button></div>
       <div class="stats">
         <div><div class="v">${fmt(u.count)}</div><div class="k">files</div></div>
         <div><div class="v">${short(u.loc)}</div><div class="k">lines of code</div></div>
@@ -1052,7 +1105,8 @@
     const inHTML = ins.slice(0, LIM).map((e) => `<div class="dep">${lnHTML(eFrom[e], eLine[e])}<div>${pathHTML(eFrom[e], 44)}<div class="meta">${kindHTML(eKind[e])}${fGroup[eFrom[e]] !== gi ? esc(G[fGroup[eFrom[e]]].name) : 'same group'}</div></div></div>`).join('');
     setPanel(`
       <div class="head"><span class="sw ${fTest[f] ? 'test' : 'file'}"></span><div><h1>${esc(fBase[f])}</h1><div class="sub mono">${esc(fPath[f])}</div></div></div>
-      <div class="actions"><a class="btn" href="${esc(editorHref(f, 1))}" style="display:inline-block">Open in VS Code</a><span class="chip" data-act="group" data-g="${gi}">${esc(G[gi].name)}</span>${fTest[f] ? '<span class="badge test">test</span>' : ''}</div>
+      <div class="actions"><a class="btn" href="${esc(editorHref(f, 1))}" style="display:inline-block">Open in VS Code</a><span class="chip" data-act="group" data-g="${gi}">${esc(G[gi].name)}</span>${gi === UN && fBucket[f] >= 0 ? `<span class="chip" data-act="bucket" data-b="${fBucket[f]}">${esc(bucketLabel(fBucket[f]))}</span>` : ''}${fileTags(f)}</div>
+      ${fGen[f] ? '<div class="note">Generated code (a generated-code marker in its header): not a feature, no group colour, left out of the Heat rankings.</div>' : ''}
       <div class="stats">
         <div><div class="v">${fmt(fCode[f])}</div><div class="k">code · ${esc(D.langs[fLang[f]])}</div></div>
         <div><div class="v">${fmt(fComment[f])}</div><div class="k">comment</div></div>
@@ -1154,6 +1208,7 @@
     if (el.tagName === 'A' && act === 'file') ev.preventDefault();
     if (act === 'file') { ev.preventDefault(); jumpToFile(+el.dataset.f); }
     else if (act === 'group') jumpToGroup(+el.dataset.g);
+    else if (act === 'bucket') openBucket(+el.dataset.b);
     else if (act === 'gedge') selectGroupEdge(+el.dataset.a, +el.dataset.b);
     else if (act === 'expand') expandGroup(+el.dataset.g);
     else if (act === 'overview') goOverview();
@@ -1291,8 +1346,8 @@
   document.title = D.repo.name + ' · depgraph';
   let LOAD_MS = 0;
   const lensCtx = {
-    D, Q, cy, esc, fmt, short, plural, G, NG, UN, KINDS, fPath, fBase, fDir, fCode, fGroup, fTest, groupFiles, S, panel,
-    get GV() { return GV; }, shortDir, eachFile, unitTitle: (u) => unitLabel(u).split('\n')[0],
+    D, Q, cy, esc, fmt, short, plural, G, NG, UN, KINDS, fPath, fBase, fDir, fCode, fGroup, fTest, fGen, fBucket, bucketName, groupFiles, S, panel,
+    get GV() { return GV; }, shortDir, eachFile, unitTitle: (u) => unitLabel(u).split('\n')[0], fileTags,
     select, selectNone: () => select(null), refocus, centerOn, panIntoView, panelFor, setPanel, showDefaultPanel, showFilePanel, showGroupPanel,
     showEdgePanelFor, renderCrumbs, jumpToFile, jumpToGroup, selectGroupEdge, expandGroup, labels: scheduleLabels, touch: () => { if (L) L.touch(); },
   };
@@ -1305,7 +1360,7 @@
   }
   if (D.clustering && window.DepgraphClusters) {
     CL = window.DepgraphClusters.create({
-      D, G, UN, esc, fmt, short, fBase, fDir, fCode, fGroup, S, setPanel, shortDir, cy, groupFiles, eachFile,
+      D, G, UN, esc, fmt, short, fBase, fDir, fCode, fGroup, fGen, fBucket, bucketName, S, setPanel, shortDir, cy, groupFiles, eachFile,
       get GV() { return GV; }, renderCrumbs, labels: scheduleLabels, showDefaultPanel, selectNone: () => select(null),
       // for the regrouped panes (boxes.js)
       fPath, eFrom, eTo, outEdges, inEdges, fileOK, edgeOK, filterKey: () => (S.hideTests ? 't' : '') + S.kinds.map((k) => (k ? 1 : 0)).join(''),

@@ -75,7 +75,11 @@
   ];
 
   function create(ctx) {
-    const { D, Q, cy, esc, fmt, short, plural, G, NG, UN, KINDS, fPath, fBase, fDir, fCode, fGroup, fTest, groupFiles, S, panel } = ctx;
+    const { D, Q, cy, esc, fmt, short, plural, G, NG, UN, KINDS, fPath, fBase, fDir, fCode, fGroup, fTest, fGen, groupFiles, S, panel } = ctx;
+    // a folder unit's numbers: by path inside the group, except in a bucket tree of "Not a feature", which holds only
+    // that bucket's files
+    const unitFiles = (u) => { if (u.kind === 'file') return [u.f]; const fs = []; if (u.kind === 'dir') ctx.eachFile(u.node, (f) => fs.push(f)); else fs.push(...u.files); return fs; };
+    const unitStat = (L, u) => (u.kind === 'dir' && !u.node.tag ? L.dir(ctx.GV.gi, u.node.path) : L.aggregate(unitFiles(u)));
     const $ = (id) => document.getElementById(id);
     const M = Q.meta;
     const FI = D.findings;
@@ -264,8 +268,7 @@
         const u = ctx.GV.units[n.data('ui')];
         if (!u) return null;
         if (u.kind === 'file') return L.fileStep[u.f];
-        if (u.kind === 'dir') return L.dir(ctx.GV.gi, u.node.path).step;
-        return L.aggregate(u.files).step;
+        return unitStat(L, u).step;
       }
       return null;
     }
@@ -590,7 +593,7 @@
       h += statsRow(s, scaleNote);
       h += `<div class="note">${fmt(s.filesWithFindings)} of ${plural(s.analysedFiles, 'analysed file')} have findings${s.notAnalysedFiles ? `; <b>${plural(s.notAnalysedFiles, 'file')}</b> (${short(s.notAnalysedCode)} lines) not analysed${notAnalysedLangs(files)}` : ''}.</div>`;
       const top = [];
-      for (const f of files) if (L.analysed[f] && L.fileCount[f]) top.push(f);
+      for (const f of files) if (L.analysed[f] && L.fileCount[f] && !fGen[f]) top.push(f);
       top.sort((a, b) => L.fileScore[b] - L.fileScore[a] || a - b);
       if (!top.length) return h + (s.analysedFiles ? empty() : '');
       const max = L.fileScore[top[0]];
@@ -653,14 +656,17 @@
       if (!sum.findings) { setPanelH(h + empty()); return; }
       const by = st.heatGroupSort, T = Q.THRESHOLDS;
       const gFloor = by === 'density' && st.heatGroupFloor;
-      const groups = v.hotGroups({ by, limit: 1000, minCode: gFloor ? T.groupDensityMinCode : 0 });
-      const gHidden = by === 'density' ? v.hotGroups({ by, limit: 1000 }).length - groups.length : 0;
+      // feature groups only: the files without one are not a feature and get a line of their own below
+      const groups = v.hotGroups({ by, limit: 1000, minCode: gFloor ? T.groupDensityMinCode : 0 }).filter((g) => !g.unassigned);
+      const gHidden = by === 'density' ? v.hotGroups({ by, limit: 1000 }).filter((g) => !g.unassigned).length - groups.length : 0;
+      const nf = L.aggregate(Array.from(groupFiles(UN)).filter((f) => !fGen[f]));
       const shown = st.heatGroupsAll ? groups : groups.slice(0, 12);
       const maxG = Math.max(...groups.map((g) => g[by] || 0), 0);
       h += `<h2>Hottest feature groups ${seg('heatGroupSort', by, [['density', 'per 1k lines'], ['score', 'total score']])}</h2>${sevKey()}
         ${by === 'density' ? `<div class="floors">${floorChip('heatGroupFloor', gFloor, T.groupDensityMinCode, gHidden, 'group')}</div>` : ''}
         <div class="hlist">${colHead(by === 'density' ? 'per 1k lines' : 'score', by === 'density' ? 'score' : 'per 1k')}${shown.map((g) => `<div class="hrow" data-act="group" data-g="${g.group}">${swatch(g.step)}<span class="nm"><span class="fn">${esc(G[g.group].name)}</span><span class="fp">${short(g.analysedCode)} lines${g.notAnalysedFiles ? ' · ' + fmt(g.notAnalysedFiles) + ' not analysed' : ''}</span></span><span class="val">${by === 'density' ? fd(g.density) : short(g.score)}</span><span class="aux">${by === 'density' ? short(g.score) : fd(g.density)}</span>${sevBar(g.counts, g[by], maxG)}</div>`).join('')}</div>
-        <div class="listfoot"><span>${plural(groups.length, 'group')} with analysed code</span>${groups.length > 12 ? `<button type="button" class="linkbtn" data-act="lset" data-k="heatGroupsAll" data-v="${!st.heatGroupsAll}">${st.heatGroupsAll ? 'Show top 12' : 'Show all ' + groups.length}</button>` : ''}</div>`;
+        <div class="listfoot"><span>${plural(groups.length, 'feature group')} with analysed code</span>${groups.length > 12 ? `<button type="button" class="linkbtn" data-act="lset" data-k="heatGroupsAll" data-v="${!st.heatGroupsAll}">${st.heatGroupsAll ? 'Show top 12' : 'Show all ' + groups.length}</button>` : ''}</div>`;
+      if (nf.density != null && nf.findings) h += `<div class="hlist lnote"><div class="hrow" data-act="group" data-g="${UN}" title="Files without a feature group (config, templates, CI, scripts, docs, other; generated code left out). Not ranked as a feature.">${swatch(nf.step)}<span class="nm"><span class="fn">Not a feature <small class="cnt">not ranked</small></span><span class="fp">${short(nf.analysedCode)} lines · config, templates, CI, scripts, ...</span></span><span class="val">${by === 'density' ? fd(nf.density) : short(nf.score)}</span><span class="aux">${by === 'density' ? short(nf.score) : fd(nf.density)}</span></div></div>`;
       if (by === 'density' && !gFloor) h += `<div class="note">Small groups can top this list: check the line count. Tooling groups (scripts, CI config) are often small and dense.</div>`;
       const fby = st.heatFileSort;
       const fFloor = fby === 'density' && st.heatFileFloor;
@@ -670,7 +676,7 @@
       h += `<h2>Hottest files ${seg('heatFileSort', fby, [['score', 'total score'], ['density', 'per 1k lines']])}</h2>
         ${fby === 'density' ? `<div class="floors">${floorChip('heatFileFloor', fFloor, T.densityMinCode, fHidden, 'file')}</div>` : ''}
         <div class="hlist">${colHead(fby === 'score' ? 'score' : 'per 1k lines', 'findings')}${files.map((r) => `<div class="hrow" data-act="file" data-f="${r.file}">${swatch(L.fileStep[r.file])}<span class="nm">${fileName(r.file, 46)}</span><span class="val">${fby === 'score' ? fs(r.score) : fd(r.density)}</span><span class="aux">${fmt(r.findings)}</span>${sevBar(sevCounts(L, r.file), r[fby], maxF)}</div>`).join('') || empty()}</div>
-        <div class="listfoot"><span>production files</span>${files.length >= 15 ? `<button type="button" class="linkbtn" data-act="lset" data-k="heatFilesMore" data-v="${!st.heatFilesMore}">${st.heatFilesMore ? 'Show 15' : 'Show 60'}</button>` : ''}</div>`;
+        <div class="listfoot"><span>production files, generated code left out</span>${files.length >= 15 ? `<button type="button" class="linkbtn" data-act="lset" data-k="heatFilesMore" data-v="${!st.heatFilesMore}">${st.heatFilesMore ? 'Show 15' : 'Show 60'}</button>` : ''}</div>`;
       setPanelH(h);
     }
     function heatGroupPanel(gi) {
@@ -679,13 +685,13 @@
       h += `<div class="actions"><button class="btn" data-act="overview">← All feature groups</button><button class="btn" data-act="lstruct" data-g="${gi}">Group details</button></div>`;
       h += statsRow(s, 'groups');
       h += `<div class="note">${fmt(s.filesWithFindings)} of ${plural(s.analysedFiles, 'analysed file')} have findings${s.notAnalysedFiles ? `; ${plural(s.notAnalysedFiles, 'file')} not analysed${notAnalysedLangs(groupFiles(gi))}` : ''}. Inside the group, nodes use the file scale in the legend.</div>`;
-      const units = GV.units.filter((u) => u.kind !== 'file').map((u) => ({ u, s: u.kind === 'dir' ? L.dir(gi, u.node.path) : L.aggregate(u.files) })).filter((x) => x.s.findings > 0).sort((a, b) => b.s.score - a.s.score);
+      const units = GV.units.filter((u) => u.kind !== 'file').map((u) => ({ u, s: unitStat(L, u) })).filter((x) => x.s.findings > 0).sort((a, b) => b.s.score - a.s.score);
       if (units.length) {
         const max = units[0].s.score;
         h += `<h2>Hottest folders on screen</h2>${sevKey()}<div class="hlist">${colHead('score', 'per 1k')}${units.slice(0, 10).map(({ u, s: x }) => `<div class="hrow" data-act="unit" data-u="${u.i}">${swatch(x.step)}<span class="nm" title="${esc(u.kind === 'dir' ? u.node.path + '/' : u.dir + '/')}"><span class="fn">${esc(ctx.unitTitle(u))} <small class="cnt">${fmt(u.count)} files</small></span><span class="fp">${esc(ctx.shortDir(u.kind === 'dir' ? u.node.path : u.dir, 52))}</span></span><span class="val">${fs(x.score)}</span><span class="aux">${fd(x.density)}</span>${sevBar(x.counts, x.score, max)}</div>`).join('')}</div>`;
       }
       const top = [];
-      for (const f of groupFiles(gi)) if (L.analysed[f] && L.fileCount[f]) top.push(f);
+      for (const f of groupFiles(gi)) if (L.analysed[f] && L.fileCount[f] && !fGen[f]) top.push(f);
       top.sort((a, b) => L.fileScore[b] - L.fileScore[a] || a - b);
       if (!top.length) { setPanelH(h + empty()); return; }
       const max = L.fileScore[top[0]];
@@ -832,7 +838,7 @@
       h += `<div class="labelbox l-${r.label}"><span class="lbl l-${r.label}">${LABEL_TXT[r.label]}</span> ${why}.</div>`;
       if (!r.count) { setPanelH(h + empty('No findings of this ' + r.kind + ' match the filters.')); return; }
       h += `<div class="stats"><div><div class="v">${fmt(r.count)}</div><div class="k">findings</div></div><div><div class="v">${fmt(r.files)}</div><div class="k">files</div></div><div><div class="v">${r.groups}<small> / ${r.eligibleGroups}</small></div><div class="k">groups affected</div></div></div>`;
-      if (r.unassigned) h += `<div class="note">${plural(r.unassigned, 'finding')} in unassigned files.</div>`;
+      if (r.unassigned) h += `<div class="note">${plural(r.unassigned, 'finding')} in files without a feature group (not a feature).</div>`;
       const gmax = d.groups.length ? d.groups[0].count : 1;
       h += `<h2>Affected groups</h2><div class="hlist">${colHead('findings', 'files')}${d.groups.slice(0, 20).map((g) => `<div class="hrow" data-act="group" data-g="${g.group}">${swatch(L.groupStep[g.group])}<span class="nm"><span class="fn">${esc(G[g.group].name)}</span><span class="fp">${fd(g.density)} per 1k lines</span></span><span class="val">${fmt(g.count)}</span><span class="aux">${fmt(g.files)}</span><span class="sharebar warm"><i style="width:${(100 * g.count) / gmax}%"></i></span></div>`).join('')}</div>${d.groups.length > 20 ? `<div class="note">+${d.groups.length - 20} more groups</div>` : ''}`;
       h += `<h2>Top files</h2><div class="hlist">${colHead('findings')}${d.files.slice(0, 15).map((x) => `<div class="hrow" data-act="file" data-f="${x.file}">${swatch(L.fileStep[x.file])}<span class="nm">${fileName(x.file, 46)}</span><span class="val">${fmt(x.count)}</span><span class="aux"></span></div>`).join('')}</div>`;
@@ -988,7 +994,7 @@
           const cyc = V().dependents().cycleSize[f];
           return `${fmt(L.fileCount[f])} findings · score ${fs(L.fileScore[f])} · <b>${fd(L.fileDensity[f])}</b> per 1k lines${st.lens === 'blast' ? ` · ${fmt(V().dependents().direct[f])} direct / ${fmt(V().dependents().transitive[f])} transitive dependents` : ''}${cyc > 1 ? ` · <span style="color:${ACCENT}">in a cycle of ${fmt(cyc)} files</span>` : ''}`;
         }
-        s = u.kind === 'dir' ? L.dir(ctx.GV.gi, u.node.path) : L.aggregate(u.files);
+        s = unitStat(L, u);
       }
       if (st.lens === 'blast' && lastBlast) return blastTip(t);
       if (!s) return '';

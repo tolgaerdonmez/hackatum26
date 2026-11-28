@@ -334,3 +334,14 @@ test('helpers: percentile ranks and SCC order', () => {
     assert.equal(comp[0], comp[1]);
     assert.ok(comp[2] < comp[1] && comp[2] < comp[3], 'sinks come first');
 });
+
+test('hot files leave out generated code unless asked for', () => {
+    const gen: FileSpec[] = [...files, { id: 'web/openapi/Api.ts', generated: true, bucket: 'generated' }];
+    const d = build(gen, edges, [...findings, ['web/openapi/Api.ts', 'eslint', 'no-unused', 'error'], ['web/openapi/Api.ts', 'eslint', 'no-any', 'error'], ['web/openapi/Api.ts', 'eslint', 'no-x', 'error']]);
+    const V = DQ.create(d).view({});
+    const path = (r: { path: string }) => r.path;
+    assert.ok(!V.hotFiles({ limit: 50 }).map(path).includes('web/openapi/Api.ts'));
+    assert.equal(V.hotFiles({ limit: 1, generated: true }).map(path)[0], 'web/openapi/Api.ts', 'score 15 ranks first when generated files are included');
+    // generated files stay in their (non-feature) group's numbers; the Heat panel ranks feature groups only
+    assert.equal(V.hotGroups({ limit: 100 }).find((g: { unassigned: boolean }) => g.unassigned).findings, 3);
+});
