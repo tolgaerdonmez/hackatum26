@@ -11,11 +11,12 @@
  * | 4  | scripts   | home directory in SCRIPT_DIRS (`scripts/`, `supporting_scripts/`, `tools/`, `gradle/`, ...)          |
  * | 5  | docs      | home directory in DOC_DIRS (`docs/`, `doc/`, `documentation/`)                                      |
  * | 6  | config    | home directory in CONFIG_DIRS (`config/`, `conf/`, `.idea/`, `.vscode/`, ...)                        |
- * | 7  | templates | a `template(s)/` directory anywhere                                                               |
- * | 8  | config    | a `resources/` or `liquibase/` directory anywhere                                                  |
- * | 9  | scripts   | shell, PowerShell or batch script, Gradle build script; Python, Ruby or Perl outside feature roots   |
- * | 10 | config    | configuration language (YAML, XML, TOML, properties), `*.config.*` / `*rc.*` file, top-level dotfile |
- * | 11 | other     | anything else (for example test helpers or app shell files no feature claims)                     |
+ * | 7  | tests     | a test file (`FileNode.test`: a test directory or test file name)                                 |
+ * | 8  | templates | a `template(s)/` directory anywhere                                                               |
+ * | 9  | config    | a `resources/` or `liquibase/` directory anywhere                                                  |
+ * | 10 | scripts   | shell, PowerShell or batch script, Gradle build script; Python, Ruby or Perl outside feature roots   |
+ * | 11 | config    | configuration language (YAML, XML, TOML, properties), `*.config.*` / `*rc.*` file, top-level dotfile |
+ * | 12 | other     | anything else (for example app shell files no feature claims)                                     |
  *
  * A home directory (rules 3 to 6) is the top-level directory, or the directory directly below a package root. Rules 3
  * to 6 test the top-level directory first, then the directories directly below package roots on the file's path.
@@ -32,8 +33,10 @@
  *
  * Rules 1 to 6 also keep files out of inferred feature groups (`nonFeature`): generated code, templates, and the CI,
  * scripts, docs and config home directories are never a product feature, so the directory and import-graph steps
- * skip them. Rules 7 to 10 only label files no step claimed: a `templates/` or `resources/` folder, a YAML file or a
- * Python script inside the product can belong to a feature. Directory names compare case-insensitively.
+ * skip them. Rules 7 to 11 only label files no step claimed: a test file, a `templates/` or `resources/` folder, a
+ * YAML file or a Python script inside the product can belong to a feature. Test files stay eligible for feature groups
+ * as before; rule 7 collects the test files (helpers, fixtures, test-case configurations) that none claimed, so they
+ * land in `tests` rather than `config` or `other`. Directory names compare case-insensitively.
  * `BUCKETS` (types.ts) is the display order.
  */
 import { isSkippedPath, isTemplatePath, isTestPath } from '../scan.js';
@@ -121,6 +124,7 @@ export function nonFeature(f: FileNode, pkgRoots: ReadonlySet<string> = NO_ROOTS
 export function bucketOf(f: FileNode, roots: string[], pkgRoots: ReadonlySet<string> = NO_ROOTS): Bucket {
     const fixed = nonFeature(f, pkgRoots);
     if (fixed) return fixed;
+    if (f.test) return 'tests';
     if (TEMPLATE_DIR.test(f.id)) return 'templates';
     if (RESOURCE_DIR.test(f.id)) return 'config';
     if (SCRIPT_FILE.test(f.id)) return 'scripts';

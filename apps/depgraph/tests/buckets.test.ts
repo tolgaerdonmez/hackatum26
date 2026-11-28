@@ -82,6 +82,42 @@ test('bucket rules: first matching rule wins, fixed paths and languages', () => 
     ];
     for (const [f, want] of cases) assert.equal(bucketOf(f, roots), want, f.id);
     assert.equal(nonFeature(file('web/app/x/y.yml')), undefined); // only rules 1 to 6 keep files out of inference
+});
+
+test('bucket rules: a test file no group claimed goes to tests, after the fixed rules and before the path and language rules', () => {
+    const roots = ['src/main/java/app', 'web/app'];
+    const cases: [FileNode, string][] = [
+        [file('web/app/core/user.service.spec.ts', { test: true }), 'tests'],
+        [file('src/test/javascript/helpers/mocks/mock-router.ts', { test: true }), 'tests'], // was other
+        [file('test/configCases/externals/webpack.config.js', { test: true }), 'tests'], // was config
+        [file('test/cases/parsing/data.yml', { test: true }), 'tests'], // was config
+        [file('src/test/resources/fixtures/sample.java', { test: true }), 'tests'], // was config (resources/)
+        [file('test/helpers/run.sh', { test: true }), 'tests'], // was scripts
+        [file('test/fixtures/report.py', { test: true }), 'tests'], // was scripts (Python outside feature roots)
+        [file('src/test/java/app/gen/ApiTest.java', { test: true, generated: true }), 'generated'], // rule 1 first
+        [file('src/test/resources/templates/java/exercise/${packageNameFolder}/SortTest.java', { test: true }), 'templates'], // rule 2 first
+        [file('.github/test/check.ts', { test: true }), 'ci'], // rules 3 to 6 first
+        [file('scripts/test/run.ts', { test: true }), 'scripts'],
+        [file('docs/e2e/guide.ts', { test: true }), 'docs'],
+        [file('config/test/setup.ts', { test: true }), 'config'],
+        [file('src/test/javascript/helpers/mocks/mock-router.ts'), 'other'], // not a test file: unchanged
+    ];
+    for (const [f, want] of cases) assert.equal(bucketOf(f, roots), want, f.id);
+    assert.equal(bucketOf(file('packages/ui/scripts/test/run.ts', { test: true }), [], new Set(['packages/ui'])), 'scripts');
+    assert.equal(nonFeature(file('test/helpers/run.ts', { test: true })), undefined); // tests may still join feature groups
+});
+
+test('groups: test files keep joining feature groups; only the unclaimed ones land in tests', () => {
+    const { files, edges } = mirrored();
+    files.push(file('server/test/helpers/fixture.ts', { test: true }), file('client/b/b.spec.ts', { test: true }));
+    files.sort((x, y) => (x.id < y.id ? -1 : 1));
+    const r = buildGroups(files, edges);
+    const byId = new Map(files.map((f) => [f.id, f]));
+    assert.equal(byId.get('server/a/aTest.ts')!.group, 'a'); // a test file in a feature directory keeps its group
+    assert.equal(byId.get('client/b/b.spec.ts')!.group, 'b');
+    assert.equal(byId.get('server/test/helpers/fixture.ts')!.group, undefined);
+    assert.equal(byId.get('server/test/helpers/fixture.ts')!.bucket, 'tests');
+    assert.deepEqual(r.buckets.map((b) => b.id), ['generated', 'templates', 'scripts', 'tests']); // BUCKETS order
     assert.equal(nonFeature(file('scripts/a.ts')), 'scripts');
 });
 
