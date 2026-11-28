@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { FileNode, Loc } from './types.js';
+import { tr } from './trace.js';
 
 export type Style = 'c' | 'hash' | 'xml' | 'none';
 const LANGS: Record<string, [string, Style]> = {
@@ -144,6 +145,7 @@ export function scan(repoRoot: string, listed: string[] = trackedFiles(repoRoot)
         const f: FileNode = { id, lang: def[0], loc: countLoc(text, def[1]), test: isTestPath(id) };
         if (isGenerated(text, def[1])) f.generated = true;
         files.push(f);
+        if (tr.enabled) tr.point('scan', 'scan.file', { target: id, targetKind: 'file', result: { lang: f.lang, loc: f.loc.code, test: f.test, generated: !!f.generated } });
     }
     return files.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }

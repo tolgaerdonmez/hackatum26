@@ -336,6 +336,11 @@ Every filter change recomputes colours, counts and rankings and keeps the select
 Lens, filters, opened group, selection, picked rule and depth are kept in the URL hash, so a view can be linked and reloaded, for example `index.html#lens=blast&open=exam&sel=f:src/main/java/.../ExamService.java&depth=2`.
 When `findings.target.commit` differs from the checkout, a warning stays in the toolbar.
 
+## Pipeline trace
+
+With `PIPELINE_TRACE_FILE` set, a build appends its steps to that JSONL event log (the [pipeline trace](../pipeline-replay/README.md#event-log), written by every component of a run; `src/trace.ts`): the build, the scan with one event per scanned file, each import resolver step with the edges it added, the feature groups, every clustering seed and run, the findings join, history, the architecture layer (declarations, metrics, each rule with one event per violating import, history metrics, class level, drift, the agent-findings join with one event per finding, Fix first with its top 25), the signals with the strongest files and pairs, the viewer and every output file.
+The [pipeline runner](../pipeline-replay/README.md) sets it; `PIPELINE_TRACE=0` turns it off. Tracing only appends to the log, so the outputs stay byte-identical with tracing on (`tests/trace.test.ts` builds a fixture repository both ways and compares every file).
+
 ## Known limits
 
 - Java is covered by three backends and TypeScript by two, and several backends report complexity, so densities are not comparable across languages; use the backend filter. The lint aggregator README states the same limit.
