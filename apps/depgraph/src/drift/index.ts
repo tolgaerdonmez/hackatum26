@@ -50,6 +50,8 @@ export interface IntendedGrouping {
     name: string;
     /** Group names; a group is referenced by its index. */
     names: string[];
+    /** Display names for finding texts when they differ from `names` (feature groups: `names` are the ids). */
+    labels?: string[];
     /** Group per graph file, -1 = none. */
     fileGroup: number[];
     /** Per group: a shared kernel everybody may use. */
@@ -285,7 +287,7 @@ function groupingDrift(graph: Graph, cg: ClusterGraph, nodeFile: number[], runs:
     const K = g.names.length;
     const R = runs.length;
     const base = (f: number): string => graph.files[f].id.split('/').pop()!;
-    const name = (x: number): string => (x >= 0 ? g.names[x] : 'no group');
+    const name = (x: number): string => (x >= 0 ? (g.labels ?? g.names)[x] : 'no group');
 
     // ---------------------------------------------------------------- files
     const files: FileDrift = {
@@ -533,7 +535,7 @@ function otherDominant(p: Prepared, labels: number[], cluster: number, x: number
     const sorted = [...counts].sort((a, b) => b[1] - a[1] || a[0] - b[0]);
     const own = sorted.length > 0 && sorted[0][0] === x;
     const other = sorted.find(([y]) => y !== x);
-    return { own, other: other ? `${g.names[other[0]]} (${pct(other[1] / size)})` : '' };
+    return { own, other: other ? `${(g.labels ?? g.names)[other[0]]} (${pct(other[1] / size)})` : '' };
 }
 
 /** Mean pairwise cluster match between an algorithm's runs (sameClusterAgreement), 1 with fewer than two runs. */
@@ -614,7 +616,7 @@ export function intendedGroupings(graph: Graph, sharedNames: string[] = []): Int
         out.push({ id: 'modules', name: 'Developer modules', names: m.modules, fileGroup, shared: m.modules.map((n) => shared.has(n)), ...(part ? { part } : {}), viewGroup });
     }
     out.push({
-        id: 'features', name: 'Feature groups', names: graph.groups.map((g) => g.id), fileGroup: fileFg,
+        id: 'features', name: 'Feature groups', names: graph.groups.map((g) => g.id), labels: graph.groups.map((g) => g.name), fileGroup: fileFg,
         shared: graph.groups.map((g) => shared.has(g.id)), ...(part ? { part } : {}), viewGroup: graph.groups.map((_, i) => i),
     });
     return out;
