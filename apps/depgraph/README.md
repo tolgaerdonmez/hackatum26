@@ -257,6 +257,8 @@ Encoding:
 - Labels keep a readable size on screen (about 11 to 13 px). Inside an opened group a label is shown only when it has room: the selection, hovered and blast-radius nodes first, then the highest colour steps and the largest nodes; the rest appear as you zoom in, and labels of dimmed nodes are hidden. Groups around an opened group carry their label on the side away from it. Fitting (initially and with Fit or `F`) keeps the graph clear of the breadcrumbs, the legend and the threshold slider.
 - Orange is reserved for flagged dependencies and cycles; light blue marks blast-radius shares; node size stays lines of code. Severity is shown by lightness (error light, note dark) so it does not compete with the density ramp.
 
+Tests are hidden by default (the "Hide tests" switch is on), so group sizes, group edges, group cycles, densities and rankings count production code, as `graph.json` and `architecture.json` do; switching it off shows them, and `tests=show` in the URL hash keeps that.
+
 Filters: severity chips (alt-click for only one), backend and category menus with counts, a "Repo rules" switch that shows the repository ruleset instead of the baseline (never both, as in the aggregator), and Reset when anything differs from the default.
 Every filter change recomputes colours, counts and rankings and keeps the selection, zoom and opened group; lens changes only recolour, nodes never move.
 Lens, filters, opened group, selection, picked rule and depth are kept in the URL hash, so a view can be linked and reloaded, for example `index.html#lens=blast&open=exam&sel=f:src/main/java/.../ExamService.java&depth=2`.

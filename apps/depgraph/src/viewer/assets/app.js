@@ -76,15 +76,17 @@
   const outEdges = (f) => OUT.idx.subarray(OUT.start[f], OUT.start[f + 1]);
   const inEdges = (f) => IN.idx.subarray(IN.start[f], IN.start[f + 1]);
 
-  // metrics for the pseudo group (and fallback for groups without upstream metrics), over all edges
+  // metrics for the pseudo group (and fallback for groups without upstream metrics): production files and
+  // production-to-production edges, as the group metrics in graph.json; test files are counted in `tests`
   function computeMetrics(g) {
-    const m = { files: 0, loc: 0, languages: {}, internalEdges: 0, outgoingEdges: 0, incomingEdges: 0, cohesion: 0, dependsOn: 0, dependedOnBy: 0 };
+    const m = { files: 0, loc: 0, tests: { files: 0, loc: 0 }, languages: {}, internalEdges: 0, outgoingEdges: 0, incomingEdges: 0, cohesion: 0, dependsOn: 0, dependedOnBy: 0 };
     const dep = new Set(), depBy = new Set();
     for (const f of groupFiles(g)) {
+      if (fTest[f]) { m.tests.files++; m.tests.loc += fCode[f]; continue; }
       m.files++; m.loc += fCode[f];
       const l = D.langs[fLang[f]]; m.languages[l] = (m.languages[l] || 0) + fCode[f];
-      for (const e of outEdges(f)) { const tg = fGroup[eTo[e]]; if (tg === g) m.internalEdges++; else { m.outgoingEdges++; dep.add(tg); } }
-      for (const e of inEdges(f)) { const sg = fGroup[eFrom[e]]; if (sg !== g) { m.incomingEdges++; depBy.add(sg); } }
+      for (const e of outEdges(f)) { if (fTest[eTo[e]]) continue; const tg = fGroup[eTo[e]]; if (tg === g) m.internalEdges++; else { m.outgoingEdges++; dep.add(tg); } }
+      for (const e of inEdges(f)) { if (fTest[eFrom[e]]) continue; const sg = fGroup[eFrom[e]]; if (sg !== g) { m.incomingEdges++; depBy.add(sg); } }
     }
     const tot = m.internalEdges + m.outgoingEdges + m.incomingEdges;
     m.cohesion = tot ? m.internalEdges / tot : 0;
@@ -121,7 +123,10 @@
   function toast(msg) { const t = $('toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 2600); }
 
   // ------------------------------------------------------------------ state + filters
-  const S = { hideTests: false, kinds: KINDS.map(() => true), view: 'overview', minW: null, edgePanel: null };
+  // Tests are hidden by default, so group sizes, group edges and cycles are production-only like graph.json and
+  // architecture.json; "tests=show" in the URL hash shows them (lenses.js and arch.js write it back).
+  const S = { hideTests: new URLSearchParams(location.hash.replace(/^#/, '')).get('tests') !== 'show', kinds: KINDS.map(() => true), view: 'overview', minW: null, edgePanel: null };
+  $('hideTests').checked = S.hideTests;
   const edgeOK = (e) => S.kinds[eKind[e]] && (!S.hideTests || (!fTest[eFrom[e]] && !fTest[eTo[e]]));
   const fileOK = (f) => !S.hideTests || !fTest[f];
 
@@ -997,7 +1002,7 @@
         <div><div class="v">${fmt(m.outgoingEdges)}</div><div class="k">outgoing · to ${plural(m.dependsOn, 'group')}</div></div>
         <div><div class="v">${fmt(m.incomingEdges)}</div><div class="k">incoming · from ${plural(m.dependedOnBy, 'group')}</div></div>
       </div>
-      <div class="note">Cohesion = internal / (internal + outgoing + incoming) file edges. Metrics count all edges; the lists below follow the active filters.</div>
+      <div class="note">Production code only, as in graph.json and architecture.json${m.tests && m.tests.files ? `; the group also has ${plural(m.tests.files, 'test file')} (${short(m.tests.loc)} LOC)` : ''}. Cohesion = internal / (internal + outgoing + incoming) file edges between production files. The lists below follow the active filters.</div>
       ${CL && CL.on() ? CL.groupHTML(gi) : ''}
       ${L ? L.findingsHTML({ group: gi }) : ''}${AC ? AC.sectionHTML({ group: gi }) : ''}
       <h2>Languages</h2>${langsHTML(m.languages)}
@@ -1209,10 +1214,18 @@
   });
   $('hideTests').addEventListener('change', (ev) => { S.hideTests = ev.target.checked; filtersChanged(); });
   function filtersChanged() {
-    if (L) L.structureChanged();
+    if (L) L.structureChanged(); else writeTestsHash();
     aggregate();
     if (S.view === 'group' && GV) expandGroup(GV.gi); else renderOverview();
     if (CL) CL.filtersChanged();
+  }
+
+  /** Without a lens layer nobody else writes the hash: keep the tests flag in it. */
+  function writeTestsHash() {
+    const p = new URLSearchParams(location.hash.replace(/^#/, ''));
+    if (S.hideTests) p.delete('tests'); else p.set('tests', 'show');
+    const h = p.toString();
+    try { history.replaceState(null, '', h ? '#' + h : location.pathname + location.search); } catch (e) { /* ignore */ }
   }
 
   // ------------------------------------------------------------------ search
