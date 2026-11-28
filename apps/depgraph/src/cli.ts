@@ -132,7 +132,7 @@ const scanned = time('scan', () => scan(repoRoot, tracked));
 // counted as unresolved; then the ignored files and every edge touching them leave the graph.
 const isIgnored = (id: string): boolean => ignore !== undefined && matchIgnore(ignore, id) !== undefined;
 const files = scanned.filter((f) => !isIgnored(f.id));
-const imported = time('imports', () => extractImports(repoRoot, scanned));
+const imported = time('imports', () => extractImports(repoRoot, scanned, tracked));
 const kept = new Set(files.map((f) => f.id));
 const edges = imported.edges.filter((e) => kept.has(e.from) && kept.has(e.to));
 const unresolved = imported.unresolved.filter((u) => kept.has(u.from));

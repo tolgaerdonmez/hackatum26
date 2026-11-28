@@ -37,11 +37,15 @@ Tools are downloaded once at pinned versions into `~/.cache/lintagg` (override w
 | `eslint` | ESLint 10.16.0, typescript-eslint 8.74.0 | TypeScript, JavaScript | `recommended` sets plus maintainability rules, not type-aware; three noisy rules off in test files | Target's `eslint.config.*` with its own installed ESLint; skipped when `node_modules` is missing |
 | `pmd` | PMD 7.30.0 | Java | errorprone, bestpractices, design, performance, multithreading, security, minus noisy rules and rules that need the classpath | Target's ruleset from Gradle/Maven settings or common locations; PMD 6 rulesets are adapted and the changes logged |
 | `checkstyle` | Checkstyle 14.4.0 | Java | Complexity, size, coupling and a few correctness checks; no formatting, naming or Javadoc checks | Target's config per source set, with suppressions |
-| `lizard` | lizard 1.26.1 | 14 languages | Per-file metrics; findings for complexity > 15, function length > 80, parameters > 6, file length > 1000 | Not applicable |
+| `ruff` | ruff 0.17.6, run with `uvx` | Python | `rulesets/ruff/baseline.toml`: pyflakes, pycodestyle errors, bugbear, bandit (no assert or random rules), Pylint errors and warnings, blind excepts, performance; security rules off in tests | Target's `ruff.toml`, `.ruff.toml` or `[tool.ruff]` in `pyproject.toml` |
+| `dart` | `dart analyze` of the Dart or Flutter SDK in use | Dart | `rulesets/dart/analysis_options.yaml`: the analyzer's errors, warnings and hints plus a fixed list of correctness lints | The package's own `analysis_options.yaml` |
+| `lizard` | lizard 1.26.1 | 15 languages (Dart included) | Per-file metrics; findings for complexity > 15, function length > 80, parameters > 6, file length > 1000 | Not applicable |
 
 The baseline rulesets live in [`src/lintagg/rulesets/`](src/lintagg/rulesets/) and are the same for every repository, so results are comparable.
 The `repo` ruleset shows whether a repository follows its own rules; its findings are labelled and never scored.
 Java analysis is source-only (no classpath), so type-dependent rules are left out.
+ruff needs `uvx` ([uv](https://docs.astral.sh/uv/)) on PATH; uv downloads the pinned ruff once into its own cache.
+The `dart` backend needs the Dart or Flutter SDK: `LINTAGG_FLUTTER` (path of `flutter`), `LINTAGG_DART`, or `flutter` / `dart` on PATH (for example `nix shell nixpkgs#flutter`). It copies the tracked files into its scratch directory and runs `pub get` there (never in the checkout, network on first use); when the pinned versions do not solve with the SDK at hand, it retries with `pubspec_overrides.yaml` overrides for the direct dependencies pub names and logs them. A Flutter app needs an SDK whose `bin/cache/pkg/sky_engine` exists: nixpkgs' Flutter on macOS (3.29, 3.47, 2026-11-28) has none, so `pub get` fails there and the run is reported as failed.
 
 ## Result file
 

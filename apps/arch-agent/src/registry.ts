@@ -20,7 +20,8 @@ export interface Selector {
     modules?: string[];
     /** Package or folder directly below the module root ("web", "service", "repository", "domain", "api", "dto", ...). */
     layers?: string[];
-    /** Annotations on the file's main type, or Angular decorators, without @ ("Repository", "Service", "RestController"). */
+    /** Annotations on the file's main type, Angular decorators or Python class decorators, without @ ("Repository",
+     *  "Service", "RestController"; Dart "injectable", "LazySingleton"; Python "dataclass"). */
     annotations?: string[];
     /** Regex on the class name (file base name without extension). */
     name?: string;

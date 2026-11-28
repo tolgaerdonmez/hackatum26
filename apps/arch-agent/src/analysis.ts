@@ -11,9 +11,12 @@ import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { globRegex, loadIgnore, matchIgnore, type IgnoreSpec } from '../../depgraph/src/ignore.ts';
 
-const TEST_PATH = /(^|\/)(src\/test|tests?|__tests__|e2e)\/|\.(spec|test)\.[jt]sx?$|Test\.java$/;
+const TEST_PATH = /(^|\/)(src\/test|tests?|__tests__|e2e)\/|\.(spec|test)\.[jt]sx?$|Test\.java$|(^|\/)(test_[^/]*|[^/]*_test|conftest)\.py$|_test\.dart$/;
 /** Annotations or decorators on a file's main type: Java class annotations, Angular decorators. */
 const JAVA_DECL = /^(public\s+|protected\s+|private\s+|abstract\s+|final\s+|sealed\s+|non-sealed\s+|static\s+)*(class|interface|enum|record|@interface)\s/;
+/** First top-level class-like declaration of a Python or Dart file: the annotations above it are the main type's. */
+const PY_DECL = /^class\s/;
+const DART_DECL = /^((abstract|base|final|interface|sealed|mixin)\s+)*(class|mixin|enum|extension)\b/;
 
 export type Part = string; // a declared module entry name ("server", "client"), "test" or "other"
 
@@ -42,7 +45,8 @@ export interface AnalysisOptions {
     repoDir?: string;
     /** Ignore file. Default: <repository root>/analysis/ignore/<repo>.yml when it exists. */
     ignoreFile?: string | null;
-    /** depgraph's declared modules file. Default: apps/depgraph/modules/<repo>.yml when it exists. */
+    /** depgraph's declared modules file. Default: the file depgraph used (graph.json modules.file) when it exists,
+     *  else apps/depgraph/modules/<repo>.yml when it exists. */
     modulesFile?: string | null;
 }
 
@@ -76,7 +80,9 @@ export class Analysis {
         const ignoreFile = opts.ignoreFile === undefined ? path.join(REPO_ROOT, 'analysis', 'ignore', `${this.repoName}.yml`) : opts.ignoreFile;
         this.ignore = ignoreFile && existsSync(ignoreFile) ? loadIgnore(ignoreFile) : null;
 
-        const modulesFile = opts.modulesFile === undefined ? path.join(REPO_ROOT, 'apps', 'depgraph', 'modules', `${this.repoName}.yml`) : opts.modulesFile;
+        const usedByDepgraph = this.graph.modules?.file ? path.resolve(REPO_ROOT, 'apps', 'depgraph', this.graph.modules.file) : null;
+        const modulesFile = opts.modulesFile !== undefined ? opts.modulesFile
+            : usedByDepgraph && existsSync(usedByDepgraph) ? usedByDepgraph : path.join(REPO_ROOT, 'apps', 'depgraph', 'modules', `${this.repoName}.yml`);
         const entries: ModuleEntry[] = [];
         if (modulesFile && existsSync(modulesFile)) {
             const raw = parseYaml(readFileSync(modulesFile, 'utf8'));
@@ -172,7 +178,9 @@ export class Analysis {
         return path.basename(f.path).replace(/\.[^.]+$/, '');
     }
 
-    /** Annotations on the file's main type (Java) or Angular decorators (TypeScript), without the @. */
+    /** Annotations on the file's main type (Java), Angular decorators (TypeScript), decorators above the first top-level
+     *  class (Python, e.g. dataclass) or annotations above the first class, mixin or enum (Dart, e.g. injectable,
+     *  LazySingleton, freezed), without the @ and arguments. */
     annotations(f: FileRec): string[] {
         const hit = this.annotationCache.get(f.i);
         if (hit) return hit;
@@ -186,6 +194,15 @@ export class Analysis {
                     if (JAVA_DECL.test(t)) break;
                     const m = /^@([A-Za-z_][\w.]*)/.exec(t);
                     if (m && !/^(package|import)\b/.test(t)) out.push(m[1].split('.').pop()!);
+                }
+            } else if (f.lang === 'Python' || f.lang === 'Dart') {
+                const decl = f.lang === 'Python' ? PY_DECL : DART_DECL;
+                let pending: string[] = [];
+                for (const line of text.split('\n')) {
+                    if (decl.test(line)) { out.push(...pending); break; }
+                    const m = /^@([A-Za-z_][\w.]*)/.exec(line);
+                    if (m) pending.push(m[1].split('.').pop()!);
+                    else if (line.trim() && !/^\s*(#|\/\/|\)|\]|\}|,)/.test(line) && !/^\s/.test(line)) pending = [];
                 }
             } else if (f.lang === 'TypeScript') {
                 for (const m of text.matchAll(/^\s*@(Component|Injectable|Directive|Pipe|NgModule)\s*\(/gm)) out.push(m[1]);

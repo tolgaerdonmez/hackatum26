@@ -34,6 +34,7 @@ LANGUAGE_BY_EXT = {
     ".php": "php",
     ".swift": "swift",
     ".scala": "scala",
+    ".dart": "dart",
 }
 
 # Directory names that never hold first-party source, tracked or not.
@@ -49,7 +50,7 @@ BUILD_OUTPUT_DIRS = frozenset(
 EXCLUDED_GLOBS = ("*.min.js", "*.min.mjs", "*.d.ts", "*.bundle.js", "*_pb2.py", "*.generated.*")
 
 _TEST_DIR = re.compile(r"(^|/)(tests?|__tests__|specs?|e2e|playwright|cypress|testing|test-?fixtures|mocks?|__mocks__)(/|$)", re.I)
-_TEST_FILE = re.compile(r"(\.(spec|test|e2e)\.[cm]?[jt]sx?$)|((Test|Tests|IT|IntegrationTest)\.(java|kt)$)|((^|/)test_[^/]+\.py$)|(_test\.(py|go)$)")
+_TEST_FILE = re.compile(r"(\.(spec|test|e2e)\.[cm]?[jt]sx?$)|((Test|Tests|IT|IntegrationTest)\.(java|kt)$)|((^|/)(test_[^/]+|conftest)\.py$)|(_test\.(py|go|dart)$)")
 
 
 @dataclass(frozen=True)

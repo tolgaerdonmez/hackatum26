@@ -65,7 +65,7 @@ DRIVER = Path(__file__).with_name("_lizard_driver.py")
 
 # Languages of files.LANGUAGE_BY_EXT that lizard 1.26.1 has a reader for (all of them).
 LANGUAGES = (
-    "c", "cpp", "csharp", "go", "java", "javascript", "kotlin", "php", "python", "ruby", "rust",
+    "c", "cpp", "csharp", "dart", "go", "java", "javascript", "kotlin", "php", "python", "ruby", "rust",
     "scala", "swift", "typescript",
 )
 
