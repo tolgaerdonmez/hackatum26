@@ -334,8 +334,11 @@
         return [x / fs.length, y / fs.length];
     }
 
+    var PLAY_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M4.5 2.5v11l9-5.5z"/></svg>';
+    var PAUSE_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M4 3h3v10H4zM9 3h3v10H9z"/></svg>';
+
     function drawAgents(real) {
-        var ctx = wctx;
+        var ctx = wctx, placed = [];
         M.agents.forEach(function (a, k) {
             var st = S.agents[k];
             if (st.active <= 0) { agentPos[k] = null; return; }
@@ -370,9 +373,16 @@
             var sub = st.thinking ? 'thinking…' : st.tool && toolAge < 6000 ? st.tool : '';
             ctx.font = '600 11.5px ui-sans-serif, system-ui'; ctx.textAlign = 'left';
             var w = Math.max(ctx.measureText(label).width, sub ? ctx.measureText(sub).width * 0.92 : 0) + 12;
-            ctx.fillStyle = 'rgba(11,15,23,0.82)'; ctx.fillRect(x + 10, y - 13, w, sub ? 30 : 17);
-            ctx.fillStyle = color; ctx.fillText(label, x + 16, y - 1);
-            if (sub) { ctx.fillStyle = '#cbd5e1'; ctx.font = '10.5px ui-sans-serif, system-ui'; ctx.fillText(sub, x + 16, y + 12); }
+            // Labels never overlap: try right, then left of the marker, then without the second line; else the marker stands alone.
+            var bh = sub ? 30 : 17, by = y - 13, bx = x + 10;
+            var hit = function (bx) { return placed.some(function (r) { return bx < r[0] + r[2] && bx + w > r[0] && by < r[1] + r[3] && by + bh > r[1]; }); };
+            if (hit(bx)) bx = x - 10 - w;
+            if (hit(bx) && sub) { sub = ''; bh = 17; w = ctx.measureText(label).width + 12; bx = x + 10; if (hit(bx)) bx = x - 10 - w; }
+            if (hit(bx)) return;
+            placed.push([bx, by, w, bh]);
+            ctx.fillStyle = 'rgba(11,15,23,0.82)'; ctx.fillRect(bx, by, w, bh);
+            ctx.fillStyle = color; ctx.fillText(label, bx + 6, y - 1);
+            if (sub) { ctx.fillStyle = '#cbd5e1'; ctx.font = '10.5px ui-sans-serif, system-ui'; ctx.fillText(sub, bx + 6, y + 12); }
         });
     }
 
@@ -472,13 +482,12 @@
             var act = S.agents.filter(function (a, k) { return a.active > 0 && M.agents[k].component === comp; }).length;
             kv('agents live', act); kv('tool calls', F.num(c.tools)); kv('LLM calls', F.num(c.llm));
             kv('tokens', F.tokens(c.tokens)); kv('cost', F.usd(c.cost));
-            if (comp === 'arch-agent') kv('verdicts', '<span style="color:#fca5a5">' + c.verdictsOk + '!</span> <span style="color:#86efac">' + c.verdictsKo + '✓</span>');
-            if (comp === 'arch-agent') { kv('findings', F.num(c.findings)); kv('violations', F.num(c.violations)); kv('', ''); }
+            if (comp === 'arch-agent') { kv('confirmed', '<span class="bad">' + F.num(c.verdictsOk) + '</span>'); kv('findings', F.num(c.findings)); kv('violations', F.num(c.violations)); kv('rejected', '<span class="ok">' + F.num(c.verdictsKo) + '</span>'); }
             else { kv('notes', F.num(c.notes)); kv('Jev kept', F.num(c.kept)); kv('Jev dropped', F.num(c.dropped)); kv('gaps / ranked', F.num(c.gaps) + ' / ' + F.num(c.ranked)); }
         }
         var open = M.spans.some(function (s) { return s.component === comp && s.root && s.t0 <= real && (s.t1 === null || s.t1 >= real); });
         var started = M.spans.some(function (s) { return s.component === comp && s.t0 <= real; });
-        return '<div class="card' + (open ? ' active' : started ? '' : ' idle') + '" style="--c:' + color + '"><h3>' + comp + '<span class="t">' + clock(c.elapsed) + '</span></h3><div class="kv">' + rows.join('') + '</div></div>';
+        return '<div class="card' + (open ? ' active' : started ? '' : ' idle') + '" style="--c:' + color + '"><h3><span class="n">' + comp + '</span><span class="t">' + clock(c.elapsed) + '</span></h3><div class="kv">' + rows.join('') + '</div></div>';
     }
 
     function updateSide(real) {
@@ -500,8 +509,8 @@
         var open = S.openSpans().filter(function (s) { return s.component !== 'pipeline' && s.action !== 'llm.call' && s.action !== 'tool.call' && s.action !== 'agent.session'; });
         var cur = open[open.length - 1], stage = S.openSpans().filter(function (s) { return s.action === 'stage.run'; }).pop();
         var comp = cur ? cur.component : stage ? stage.target : M.components[0];
-        $('banner-comp').textContent = (comp || '') + (stage ? '  ·  stage ' + stage.phase : '');
-        $('banner-comp').style.color = COMP_COLOR[comp] || '#9aa4b2';
+        $('banner-comp').textContent = (comp || '') + (stage && stage.phase !== comp ? ' · ' + stage.phase : '');
+        $('banner-comp').style.setProperty('--c', COMP_COLOR[comp] || '#9aa4b2');
         $('banner-phase').textContent = cur ? M.describe(cur.start, 1) : real >= M.duration ? 'Run complete' : stage ? 'stage ' + stage.phase : 'Waiting';
         var last = S.lastEvent;
         $('banner-detail').textContent = last && last !== (cur && cur.start) ? M.describe(last, 1) : '';
@@ -514,7 +523,11 @@
         rbox.hidden = !ranked.length;
         if (ranked.length) rbox.querySelector('ol').innerHTML = ranked.map(function (f) { return '<li><span>' + escapeHtml(f.title || '') + '</span> <em>' + escapeHtml(f.source || '') + '</em></li>'; }).join('');
         $('clock').innerHTML = '<b>' + clock(real) + '</b> / ' + clock(M.duration) + ' real · ' + clock(disp) + ' / ' + clock(M.warp.total) + ' replay';
-        $('play').innerHTML = playing ? '&#x23F8;' : '&#x25B6;';
+        if ($('play').dataset.state !== String(playing)) {
+            $('play').dataset.state = String(playing);
+            $('play').innerHTML = playing ? PAUSE_ICON : PLAY_ICON;
+            $('play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
+        }
     }
     function escapeHtml(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
 

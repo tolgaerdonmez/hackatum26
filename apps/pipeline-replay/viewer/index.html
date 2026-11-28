@@ -17,7 +17,7 @@
 <main>
   <section id="stage">
     <canvas id="world"></canvas>
-    <div id="banner"><div id="banner-comp"></div><div id="banner-phase"></div><div id="banner-detail"></div></div>
+    <div id="banner"><div id="banner-phase"></div><div class="banner-row"><span id="banner-comp"></span><span id="banner-detail"></span></div></div>
     <div id="panels">
       <div id="fixfirst" class="panel" hidden><div class="side-title">Fix first (depgraph)</div><ol></ol></div>
       <div id="ranked" class="panel" hidden><div class="side-title">Ranked fixes (arch-reference)</div><ol></ol></div>
@@ -39,8 +39,8 @@
 </main>
 <footer id="transport">
   <div class="controls">
-    <button id="restart" title="Back to the start (Home)">&#x23EE;</button>
-    <button id="play" title="Play / pause (space)">&#x25B6;</button>
+    <button id="restart" title="Back to the start (Home)" aria-label="Back to the start"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M3 3h2v10H3zM13 3v10L6 8z"/></svg></button>
+    <button id="play" title="Play / pause (space)" aria-label="Play"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M4.5 2.5v11l9-5.5z"/></svg></button>
     <div id="speeds"></div>
     <label class="check" title="Compress gaps without events (a tool running for minutes takes a second or two)"><input type="checkbox" id="compress" checked> skip idle time</label>
     <div class="spacer"></div>
