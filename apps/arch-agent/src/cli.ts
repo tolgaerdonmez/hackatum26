@@ -105,7 +105,7 @@ if (!process.env[envVar]) {
 const modelRuntime = await ModelRuntime.create({ authPath: path.join(USER_AGENT_DIR, 'auth.json'), modelsPath: null });
 check24Providers(modelRuntime);
 if (provider.startsWith('hackatum') && !process.env[CHECK24_ENV]) {
-    throw new Error(`${args.model} needs ${CHECK24_ENV}; launch with ${CHECK24_ENV}="$(op read 'op://Private/check24-llm-api-key/credential')"`);
+    throw new Error(`${args.model} needs ${CHECK24_ENV}; run the agent under a cylinder grant with the hackatum26-llm profile (apps/arch-agent/README.md)`);
 }
 const model = modelRuntime.getModel(provider, rest.join('/'));
 if (!model) throw new Error(`model ${args.model} not found in pi's catalog`);
