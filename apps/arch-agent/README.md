@@ -46,11 +46,11 @@ scripts/phoenix.sh start                # http://localhost:6006, keeps running i
 ### CHECK24 hackaTUM LLM endpoint
 
 `src/providers.ts` adds the [CHECK24 hackaTUM endpoint](https://hackatum.check24.de/llm) (OpenAI and Anthropic pass-through, one key per team, a daily spending cap per team) as two pi providers: `hackatum` (OpenAI Responses API: `gpt-6-luna`, `gpt-6-sol`, `gpt-6.1-sol`, `gpt-5.6-luna`) and `hackatum-anthropic` (`claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5`), priced from the endpoint's catalogue.
-The key is read from `CHECK24_LLM_API_KEY` at request time and never written anywhere; set it only in the shell that launches the agent:
+The key is read from `CHECK24_LLM_API_KEY` at request time and never written anywhere. It comes from the repository's [cylinder store](../../.cylinder/README.md): with the `hackatum26-llm` profile set up as described there, start a grant and run the agent under it, which hands the key to the agent's process only:
 
 ```sh
-CHECK24_LLM_API_KEY="$(op read 'op://Private/check24-llm-api-key/credential')" \
-  npm run arch-agent -- --graph ../depgraph/out/artemis --model hackatum/gpt-6-luna
+G=$(cy grant arch-agent-run --profile hackatum26-llm --max-ttl 8h --json | python3 -c 'import json,sys;print(json.load(sys.stdin)["grant"])')
+cy run --grant "$G" --end-on-exit -- npm run arch-agent -- --graph ../depgraph/out/artemis --model hackatum/gpt-6-luna
 ```
 
 Subagents inherit the orchestrator's model. Other catalogue models are one line each in `src/providers.ts`.

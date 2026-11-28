@@ -3,8 +3,9 @@
  *
  * The endpoint passes OpenAI and Anthropic requests through to the vendors; one key per team, a daily
  * spending cap per team. The key is read from CHECK24_LLM_API_KEY at request time (pi resolves "$VAR"),
- * so it is never written anywhere: launch with
- *   CHECK24_LLM_API_KEY="$(op read 'op://Private/check24-llm-api-key/credential')" npm run arch-agent -- --model hackatum/gpt-6-luna ...
+ * so it is never written anywhere. It comes from the repository's cylinder store (.cylinder/README.md): launch with
+ *   cy run --grant "$(cy grant ... --profile hackatum26-llm)" --end-on-exit -- npm run arch-agent -- --model hackatum/gpt-6-luna ...
+ * (exact commands in the app README).
  *
  * Input and output prices per 1M tokens are the endpoint's catalogue (hackatum.check24.de/llm.md, 2026-11-28).
  * The catalogue lists no cache prices; cacheRead = 0.1 x input and cacheWrite = 1.25 x input are estimates
