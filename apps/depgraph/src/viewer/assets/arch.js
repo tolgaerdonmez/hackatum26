@@ -375,7 +375,7 @@
       for (const it of A.fixFirst) counts[it.kind] = (counts[it.kind] || 0) + 1;
       const idx = order(), shown = idx.slice(0, st.fixLimit);
       const H = A.history;
-      const range = H ? 'history ' + esc(H.since) + ' to ' + esc(H.until) : 'no git history';
+      const range = H ? `history <span class="nw">${esc(H.since)} to ${esc(H.until)}</span>` : 'no git history';
       let h = `<div class="lhead afhead"><h1>What to fix first</h1><div class="sub">${plural(A.fixFirst.length, 'item')} ranked by priority, alternating between kinds · ${range}</div></div>`;
       const hl = headlines();
       if (hl.length) h += `<div class="ahls">${hl.map((x) => `<div class="ahl k-${x.k}${st.kind === x.k ? ' on' : ''}" data-act="ahead" data-k="${x.k}" data-m="${x.m}" title="Show the ${esc(KIND[x.k])} items${x.m !== 'fix' ? ' and colour the graph by ' + esc(METRICS.find((m) => m.id === x.m).name) : ''}">${x.html}</div>`).join('')}</div>`;
