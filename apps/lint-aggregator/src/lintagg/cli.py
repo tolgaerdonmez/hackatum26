@@ -10,6 +10,7 @@ from . import __version__
 from .backends import REGISTRY, get_backends
 from .model import RULESETS, ScanResult
 from .runner import describe_target, has_failures, scan
+from .trace import tracer
 
 
 def _csv(value: str) -> List[str]:
@@ -19,9 +20,11 @@ def _csv(value: str) -> List[str]:
 def _present(result: ScanResult, out: Path, module_depth: Optional[int], top: int, log=print) -> None:
     from . import aggregate, report, summary
 
-    agg = aggregate.aggregate(result, module_depth=module_depth)
-    (out / "summary.md").write_text(summary.render_markdown(result, agg, top=top), encoding="utf-8")
-    (out / "report.html").write_text(report.render_html(result, agg), encoding="utf-8")
+    with tracer().span("report", "report.render", target=str(out), target_kind="dir") as span:
+        agg = aggregate.aggregate(result, module_depth=module_depth)
+        (out / "summary.md").write_text(summary.render_markdown(result, agg, top=top), encoding="utf-8")
+        (out / "report.html").write_text(report.render_html(result, agg), encoding="utf-8")
+        span.result = {"outputs": ["summary.md", "report.html"]}
     log("wrote %s and %s" % (out / "summary.md", out / "report.html"))
 
 
@@ -52,10 +55,22 @@ def cmd_scan(args) -> int:
                 return 2
         else:
             log("ignore: no ignore file at %s; scanning every discovered source file" % path)
+    with tracer().span("scan", "lintagg.scan", target=root.resolve().name, target_kind="repo", root=True,
+                       args={"backends": args.backends, "rulesets": args.rulesets, "ignore": spec.source if spec else None}) as span:
+        code = _scan_and_write(args, root, spec, log)
+        span.result = {"exit_code": code}
+        span.status = "ok" if code == 0 else "error"
+    tracer().close()
+    return code
+
+
+def _scan_and_write(args, root: Path, spec, log) -> int:
     result, run_log = scan(
         root, get_backends(args.backends), rulesets=args.rulesets, jobs=args.jobs, timeout=args.timeout,
         exclude=args.exclude, include_tests=not args.no_tests, name=args.name, log=log, ignore=spec,
     )
+    tracer().point("scan", "findings.write", target="findings.json", target_kind="file",
+                   result={"findings": len(result.findings), "runs": len(result.runs), "commit": result.target.commit})
     out = Path(args.out or Path("lintagg-out") / result.target.name)
     out.mkdir(parents=True, exist_ok=True)
     result.write(out / "findings.json")

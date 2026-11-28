@@ -17,6 +17,7 @@ from .files import SourceFile, discover_with_ignored, is_test_path
 from .ignore import IgnoreSpec, summarise
 from .model import CATEGORIES, SEVERITIES, FileMetric, Finding, RunInfo, ScanResult, Target, finding_sort_key
 from .toolcache import cache_root
+from .trace import tracer
 
 
 def _git(root: Path, *args: str) -> str:
@@ -67,6 +68,34 @@ def _clean(findings: List[Finding], backend: Backend, ruleset: str, known: Dict[
 
 
 def _one_run(
+    backend: Backend, ruleset: str, base_ctx: ScanContext, known: Dict[str, SourceFile]
+) -> Tuple[RunInfo, Optional[BackendOutput], float]:
+    t = tracer()
+    args = {"backend": backend.name, "ruleset": ruleset, "tool": backend.tool or backend.name, "languages": list(backend.languages)}
+    with t.span("backend", "backend.run", target="%s/%s" % (backend.name, ruleset), target_kind="tool", args=args) as span:
+        info, output, elapsed = _one_run_untraced(backend, ruleset, base_ctx, known)
+        span.status = "error" if info.status == "failed" else info.status
+        span.result = {"status": info.status, "files": info.files_analyzed, "findings": info.finding_count,
+                       "tool_version": info.tool_version or None, "reason": info.reason or None}
+        if t.enabled and output is not None:
+            _trace_file_findings(t, backend.name, ruleset, output, known)
+    return info, output, elapsed
+
+
+def _trace_file_findings(t, backend: str, ruleset: str, output: BackendOutput, known: Dict[str, SourceFile]) -> None:
+    """One event per file with findings of this run (files the scan gave to backends only)."""
+    per_file: Dict[str, Counter] = {}
+    for f in output.findings:
+        if f.path in known:
+            per_file.setdefault(f.path, Counter())[f.severity] += 1
+    for path in sorted(per_file):
+        c = per_file[path]
+        t.point("backend", "file.findings", target=path, target_kind="file",
+                args={"backend": backend, "ruleset": ruleset},
+                result={"findings": sum(c.values()), "error": c["error"], "warning": c["warning"], "note": c["note"]})
+
+
+def _one_run_untraced(
     backend: Backend, ruleset: str, base_ctx: ScanContext, known: Dict[str, SourceFile]
 ) -> Tuple[RunInfo, Optional[BackendOutput], float]:
     info = RunInfo(backend=backend.name, ruleset=ruleset, status="ok", tool=backend.tool or backend.name)
@@ -128,7 +157,12 @@ def scan(
     root = Path(root).resolve()
     if not root.is_dir():
         raise NotADirectoryError(str(root))
-    files, ignored = discover_with_ignored(root, exclude, ignore)
+    t = tracer()
+    with t.span("discover", "files.discover", target=root.name, target_kind="repo",
+                args={"ignore": ignore.source if ignore is not None else None, "exclude": list(exclude)}) as span:
+        files, ignored = discover_with_ignored(root, exclude, ignore)
+        span.result = {"files": len(files), "ignored": len(ignored),
+                       "languages": dict(sorted(Counter(f.language for f in files).items()))}
     if ignore is not None:
         log("ignore: %s leaves out %d source files" % (ignore.source, len(ignored)))
     if not include_tests:
@@ -163,8 +197,10 @@ def scan(
         result.findings.extend(output.findings)
         for metric in output.file_metrics:
             metrics.setdefault(metric.path, metric)
-    fingerprint.assign(result.findings, fingerprint.read_lines(root))
-    result.findings.sort(key=finding_sort_key)
+    with t.span("merge", "findings.merge", target=root.name, target_kind="repo") as span:
+        fingerprint.assign(result.findings, fingerprint.read_lines(root))
+        result.findings.sort(key=finding_sort_key)
+        span.result = {"findings": len(result.findings), "files_with_metrics": len(metrics)}
     result.file_metrics = [metrics[p] for p in sorted(metrics)]
     if ignore is not None:
         result.ignored = summarise(ignore, ignored)
