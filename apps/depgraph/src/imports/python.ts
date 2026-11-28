@@ -16,6 +16,9 @@ import { closest, cmp, Collector, readRepoFile } from './common.js';
  * the module `a/b` (c is an attribute). Relative imports (`from . import x`, `from ..a import b`) resolve
  * against the importer's package. A dotted name whose first part matches no file in the repository is external
  * (standard library or a third-party package); one whose first part exists but whose rest does not is unresolved.
+ * Two cases are external although the first part names a repository file: a dotted name below a plain module (a
+ * `.py` file has no submodules, so `langfuse.callback` next to `config/langfuse.py` is the third-party package),
+ * and a name that resolves only to the importer itself (`config/langfuse.py` importing `langfuse`).
  */
 
 export interface PyImport {
@@ -109,6 +112,8 @@ class PyModules {
     private readonly bySuffix = new Map<string, string[]>();
     /** First dotted component -> true when some file or package in the repository has that name. */
     private readonly heads = new Set<string>();
+    /** Names of directories (packages or namespace packages) anywhere in the repository. */
+    private readonly dirs = new Set<string>();
 
     constructor(files: string[]) {
         for (const id of files) {
@@ -120,12 +125,18 @@ class PyModules {
                 (this.bySuffix.get(suffix) ?? this.bySuffix.set(suffix, []).get(suffix)!).push(id);
                 this.heads.add(parts[k]);
             }
+            for (const d of id.split('/').slice(0, -1)) this.dirs.add(d);
         }
         for (const v of this.bySuffix.values()) v.sort(cmp);
     }
 
     hasHead(name: string): boolean {
         return this.heads.has(name);
+    }
+
+    /** True when some directory has this name, so a dotted name below it can be a submodule. */
+    hasDir(name: string): boolean {
+        return this.dirs.has(name);
     }
 
     /** Files that are the module `dotted` under some source root; best candidate for `from` first. */
@@ -191,26 +202,31 @@ function resolvePython(from: string, imp: PyImport, mods: PyModules, ids: Set<st
         if (to.length < imp.names.length || !imp.names.length) { if (own) to.push(own); }
         return { to: [...new Set(to)], external: false };
     }
-    const head = imp.module.split('.')[0];
+    const parts = imp.module.split('.');
+    const head = parts[0];
     if (!mods.hasHead(head)) return { to: [], external: true };
+    if (parts.length > 1 && !mods.hasDir(head)) return { to: [], external: true };
+    // A module never imports itself: a hit on the importer is a third-party package of the same name.
+    const find = (dotted: string) => { const hit = mods.find(dotted, from); return hit === from ? undefined : hit; };
+    let self = false;
+    const note = (dotted: string) => { if (mods.find(dotted, from) === from) self = true; return find(dotted); };
     if (imp.plain) {
         // `import a.b.c` binds a and loads a.b.c: the deepest module that exists.
-        const parts = imp.module.split('.');
         for (let k = parts.length; k > 0; k--) {
-            const hit = mods.find(parts.slice(0, k).join('.'), from);
+            const hit = note(parts.slice(0, k).join('.'));
             if (hit) return { to: [hit], external: false };
         }
-        return { to: [], external: false };
+        return { to: [], external: self };
     }
     const to: string[] = [];
     let attrs = false;
     for (const name of imp.names) {
-        const sub = name !== '*' ? mods.find(`${imp.module}.${name}`, from) : undefined;
+        const sub = name !== '*' ? note(`${imp.module}.${name}`) : undefined;
         if (sub) to.push(sub); else attrs = true;
     }
     if (attrs || !imp.names.length) {
-        const own = mods.find(imp.module, from);
+        const own = note(imp.module);
         if (own) to.push(own);
     }
-    return { to: [...new Set(to)], external: false };
+    return { to: [...new Set(to)], external: !to.length && self };
 }
