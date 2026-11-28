@@ -47,9 +47,21 @@
     { selector: 'edge.lq.hl', style: { 'line-color': '#8f9aa8', 'target-arrow-color': '#8f9aa8', opacity: 0.9 } },
     { selector: 'edge.flag', style: { 'line-color': ACCENT, 'target-arrow-color': ACCENT, opacity: 0.95, 'z-index': 6 } },
     { selector: 'edge.minor.flag', style: { display: 'element' } },
-    { selector: 'node.bz', style: { 'background-color': '#1e232a', 'border-color': '#47515d', 'border-style': 'solid', 'border-width': 1.5 } },
-    { selector: 'node.bpie', style: { 'pie-size': '100%', 'pie-1-background-color': AFFECT, 'pie-1-background-size': 'data(pie)', 'pie-1-background-opacity': 1, 'border-color': AFFECT } },
-    { selector: 'node.bseed', style: { 'background-color': '#f2f4f7', 'border-color': '#ffffff', 'border-width': 3, 'border-style': 'solid' } },
+    // blast radius: unaffected nodes stay visible as shapes (labels hidden), affected ones get a blue ring and a minimum
+    // size (data bsize), the selection a white fill with an outline ring
+    { selector: 'node.bz', style: { 'background-color': '#1e232a', 'border-color': '#5a6572', 'border-style': 'solid', 'border-width': 1.5 } },
+    { selector: 'node.bdim', style: { opacity: 0.65 } },
+    { selector: 'node.bpie', style: {
+      'pie-size': '100%', 'pie-1-background-color': AFFECT, 'pie-1-background-size': 'data(pie)', 'pie-1-background-opacity': 1,
+      'border-color': AFFECT, 'border-width': 2.5, width: 'data(bsize)', height: 'data(bsize)', color: '#e6f2ff',
+      'underlay-color': AFFECT, 'underlay-opacity': 0.2, 'underlay-padding': 5, 'z-index': 8,
+    } },
+    { selector: 'node.bpie.lbl', style: { 'z-index': 9 } },
+    { selector: 'node.bseed', style: {
+      'background-color': '#f2f4f7', 'border-color': '#ffffff', 'border-width': 3, 'border-style': 'solid', width: 'data(bsize)', height: 'data(bsize)',
+      'outline-color': '#ffffff', 'outline-width': 2.5, 'outline-offset': 5, 'outline-opacity': 1,
+      'underlay-color': '#ffffff', 'underlay-opacity': 0.14, 'underlay-padding': 16, color: '#ffffff', 'font-weight': 'bold', 'z-index': 12,
+    } },
     { selector: 'node.ldim', style: { opacity: 0.28, 'text-opacity': 0.45 } },
     { selector: 'edge.ldim', style: { opacity: 0.05 } },
     { selector: 'edge.bin', style: { 'line-color': AFFECT, 'target-arrow-color': AFFECT, opacity: 0.8, 'z-index': 5 } },
@@ -237,7 +249,7 @@
     });
 
     // ------------------------------------------------------------ painting
-    const LENS_CLASSES = 'q0 q1 q2 q3 q4 q5 qna qq bz bpie bseed ldim hover';
+    const LENS_CLASSES = 'q0 q1 q2 q3 q4 q5 qna qq bz bpie bseed bdim ldim hover';
     function stepOfNode(n, L) {
       if (n.hasClass('frame') || n.hasClass('others')) return null;
       if (n.hasClass('grp')) {
@@ -337,9 +349,10 @@
         cy.nodes('.grp').forEach((n) => {
           const gi = n.data('gi');
           n.removeClass('q0 q1 q2 q3 q4 q5 qna qq');
-          if (bs.sel.group === gi) { n.addClass('bseed'); return; }
+          if (bs.sel.group === gi) { n.data('bsize', Math.max(n.data('size'), 44)); n.addClass('bseed'); return; }
           const x = share.get(gi);
-          if (!x) { n.addClass('bz ldim'); return; }
+          if (!x) { n.addClass('bz bdim'); return; }
+          n.data('bsize', n.data('size'));
           n.addClass('bz bpie');
           n.data('pie', Math.max(3, Math.round(x.share * 100)));
           setLabel(n, pct(x.share));
@@ -354,9 +367,10 @@
       cy.nodes('.unit').forEach((n) => {
         const ui = n.data('ui'), u = GV.units[ui];
         n.removeClass('q0 q1 q2 q3 q4 q5 qna qq');
-        if (n.same(bs.node)) { n.addClass('bseed'); return; }
-        if (!per[ui]) { n.addClass('bz ldim'); return; }
+        if (n.same(bs.node)) { n.data('bsize', Math.max(n.data('size'), 48)); n.addClass('bseed'); return; }
+        if (!per[ui]) { n.addClass('bz bdim'); return; }
         const sh = per[ui] / Math.max(1, u.count);
+        n.data('bsize', Math.max(n.data('size'), u.kind === 'file' ? 34 : 44));
         n.addClass('bz bpie');
         n.data('pie', Math.max(3, Math.round(sh * 100)));
         if (u.kind !== 'file') setLabel(n, pct(sh));
@@ -365,12 +379,13 @@
         const gi = n.data('gi');
         n.removeClass('qq');
         const x = share.get(gi);
-        if (!x) { n.addClass('bz ldim'); return; }
+        if (!x) { n.addClass('bz bdim'); return; }
+        n.data('bsize', n.data('size'));
         n.addClass('bz bpie');
         n.data('pie', Math.max(3, Math.round(x.share * 100)));
         setLabel(n, pct(x.share));
       });
-      cy.nodes('.others').addClass('ldim');
+      cy.nodes('.others').addClass('bdim');
       cy.$id('cmp').removeClass('ldim');
     }
 
@@ -409,7 +424,7 @@
         return `<span class="lg-t">Blast radius of <b>${esc(lastBlast.bs.label)}</b></span>
           <span class="li"><span class="sw" style="background:#f2f4f7;border-color:#fff"></span>selection</span>
           <span class="li"><span class="sw pie"></span>share of the node that depends on it</span>
-          <span class="li"><span class="sw" style="background:#1e232a;border-color:#47515d;opacity:.45"></span>not affected</span>${how}`;
+          <span class="li"><span class="sw" style="background:#1e232a;border-color:#5a6572;opacity:.65"></span>not affected</span>${how}`;
       }
       const L = layer();
       const groupScale = S.view !== 'group';
