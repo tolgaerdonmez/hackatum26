@@ -62,7 +62,7 @@ export function fixFirst(graph: Graph, x: FixInputs): FixItem[] {
         const w = x.worst[f];
         items.push({
             kind: 'hotspot', score: r4(score), activity: r4(activity), badness: r4(badness), reach: r4(reach), file: f,
-            title: `Hotspot ${base(graph, f)}`,
+            title: base(graph, f),
             why: `${x.revisions[f]} changes in ${window}, ${x.complexityLabel} ${x.complexity[f]}${pScore && x.findingsScore![f] ? `, finding score ${x.findingsScore![f]}` : ''}, ${x.fanIn[f]} files depend on it${w ? `; most complex function ${w.name} (CCN ${w.ccn})` : ''}`,
             at: [{ from: f, to: f, line: w ? w.line : 1 }],
         });

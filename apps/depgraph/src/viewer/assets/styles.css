@@ -591,3 +591,20 @@ details.rulegrp[open] .rn { color: var(--text); }
 .fn small.cnt { color: var(--faint); font-weight: 400; font-size: 11px; margin-left: 4px; }
 .impo { margin: 4px 0 2px; }
 .panel [role="button"]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 5px; }
+
+/* ---------- architecture lens (arch.js) ---------- */
+:root { --viol: #ff5d8f; }
+.akind { display: inline-block; margin-right: 6px; padding: 0 5px; border-radius: 4px; border: 1px solid var(--line-2); font-size: 10.5px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; color: var(--muted); vertical-align: 1px; }
+.akind.k-hotspot { color: #f8cf96; border-color: rgba(248, 207, 150, 0.4); }
+.akind.k-boundary { color: var(--viol); border-color: rgba(255, 93, 143, 0.45); }
+.akind.k-cycle { color: var(--cycle); border-color: rgba(232, 131, 58, 0.45); }
+.akind.k-coupling { color: #7cc0ff; border-color: rgba(124, 192, 255, 0.4); }
+.rrow.afix .fn { white-space: normal; }
+.rrow.afix .meta .ln { margin-left: 6px; }
+.panel h3.ah3 { margin: 16px 0 6px; font-size: 12px; font-weight: 600; color: var(--text); }
+.panel h3.ah3 span { font-weight: 400; color: var(--faint); margin-left: 4px; }
+details.ahow { margin: 4px 0 8px; color: var(--muted); font-size: 12px; }
+details.ahow summary { cursor: pointer; color: var(--accent); }
+details.ahow ul { margin: 6px 0 0; padding-left: 18px; line-height: 1.5; }
+table.atab td b { color: var(--text); }
+.evrow .locs .loc { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
