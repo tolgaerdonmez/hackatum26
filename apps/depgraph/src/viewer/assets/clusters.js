@@ -25,6 +25,10 @@
 
   const SHOWN = 30;
   const MAX_ROWS = 24, MAX_COLS = 14;
+  // cluster names (groupings.js clusterName): up to NAME_MAX feature groups, after the largest each holding at least
+  // NAME_SHARE of the cluster's files; "mixed (a, b, …)" when the largest holds less than MIXED_BELOW; prefixed with
+  // the side (client, server, ...) that holds at least SIDE_SHARE of its files
+  const NAME_MAX = 3, NAME_SHARE = 0.1, MIXED_BELOW = 0.3, SIDE_SHARE = 0.8;
   // Categorical palette for the largest groups of the colouring grouping; smaller groups share OTHER.
   const PALETTE = ['#4e79a7', '#f28e2b', '#e15759', '#76b7b2', '#59a14f', '#edc948', '#b07aa1', '#ff9da7', '#9c755f', '#8cd17d', '#d4a6c8', '#499894'];
   const OTHER = '#5d6672';
@@ -107,9 +111,16 @@
       const pref = [gr('modules') ? 'modules' : 'features', firstCalc, ...GR.map((g) => g.id)];
       return [...new Set(pref)].slice(0, n);
     };
+    // a calculated cluster's name, from the feature groups (or buckets) of its files and the side it sits on
+    const trunks = new Map();
+    function nameCluster(gid, files) {
+      const g = gr(gid);
+      if (!trunks.has(gid)) { const all = []; g.labels.forEach((l, f) => { if (l !== null) all.push(f); }); trunks.set(gid, H.dominantPrefix(all, ctx.fPath, SIDE_SHARE)); }
+      return H.clusterName(files, nameLabel, { show: featureShow, max: NAME_MAX, minShare: NAME_SHARE, mixedBelow: MIXED_BELOW, side: H.sideOf(files, ctx.fPath, trunks.get(gid), SIDE_SHARE), none: 'not a feature' }).name;
+    }
     const BX = window.DepgraphBoxes ? window.DepgraphBoxes.create({
       H, GR, esc, fmt, short, fBase, fPath: ctx.fPath, fCode, fGen, eFrom: ctx.eFrom, eTo: ctx.eTo, PALETTE, OTHER, MUTED, HILITE,
-      nameLabel, featureShow,
+      nameLabel, featureShow, nameCluster,
       fileOK: ctx.fileOK, edgeOK: ctx.edgeOK, outEdges: ctx.outEdges, inEdges: ctx.inEdges, filterKey: ctx.filterKey,
       showEdges: ctx.showEdges,
       setPane: (i, id) => { paneG = paneG.slice(); paneG[i] = id; boxesChanged(); },
@@ -218,7 +229,7 @@
       const focusNote = focus ? `<span class="li">${sw(focus.colour)}${esc(focus.title)}</span><span class="li">${sw(MUTED)}the rest</span>` : '';
       const by = paneG.map((id) => gr(id));
       const note = boxed()
-        ? `Boxes are ${by.length > 1 ? 'each pane\'s groups' : esc(lc(by[0]))}, sized by files; ${by.some((x) => x.kind === 'calculated') ? 'a cluster is named by its largest feature groups joined with "+" (each at least 10% of its files), then its number and file count; ' : ''}each box and file is a pie of the ${esc(lc(g))} of its files.${by.length > 1 ? ' Hover or click a box or file to light up the same files in every pane.' : ''} Press C to return to the lens colours.`
+        ? `Boxes are ${by.length > 1 ? 'each pane\'s groups' : esc(lc(by[0]))}, sized by files; ${by.some((x) => x.kind === 'calculated') ? `a cluster is named by its largest feature groups joined with "+" (each at least ${pct(NAME_SHARE)} of its files), or "mixed" when none holds ${pct(MIXED_BELOW)}, prefixed with the side (client, server, ...) that holds ${pct(SIDE_SHARE)} of it; clusters under ${window.DepgraphBoxes.SMALL} files share one box; ` : ''}each box and file is a pie of the ${esc(lc(g))} of its files.${by.length > 1 ? ' Hover or click a box or file to light up the same files in every pane.' : ''} Press C to return to the lens colours.`
         : `Each node is a pie of the ${esc(lc(g))} its files belong to. Close the panel or press C to return to the lens colours.`;
       return `<span class="li"><b>${esc(g.name)}</b> (files)</span>${focus ? focusNote : named + (rest ? `<span class="li">${sw(OTHER)}${rest} smaller</span>` : '')}
         <span class="li"><span class="clsw none"></span>not in the comparison${g.kind === 'calculated' ? ' (no dependencies)' : ''}</span>
@@ -284,7 +295,7 @@
       return a.composition.slice(0, SHOWN).map((c) => {
         const l = '#' + c.cluster;
         return `<div class="it" data-act="cl-label" data-g="${a.algorithm}" data-l="${l}">
-          <span class="n">${sw(g.colour(l))}${l}</span><span class="c">${fmt(c.size)} files · ${pct(c.purity)} one feature group</span>
+          <span class="n">${sw(g.colour(l))}${l} <span class="cname">${esc(nameCluster(a.algorithm, filesOfLabel(g, l)))}</span></span><span class="c">${fmt(c.size)} files · ${pct(c.purity)} one feature group</span>
           <span class="minis">${c.groups.slice(0, 4).map(([id, n]) => `<span class="mini">${esc(byId.has(id) ? G[byId.get(id)].name : id)} ${fmt(n)}</span>`).join('')}${c.groups.length > 4 ? `<span class="mini more">+${c.groups.length - 4} more</span>` : ''}</span>
           <span class="bar"><i style="width:${100 * c.purity}%;background:${g.colour(l)}"></i></span></div>`;
       }).join('') + (a.composition.length > SHOWN ? `<div class="more">+${fmt(a.composition.length - SHOWN)} smaller clusters</div>` : '');

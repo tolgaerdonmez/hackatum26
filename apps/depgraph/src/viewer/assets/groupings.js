@@ -96,6 +96,95 @@
   }
 
   /**
+   * Deepest folder ('' = the repository root) that holds at least `share` of the files: walk down from the root into
+   * the subfolder with the most of them (ties by name) while it still holds that share. paths[f] is the file's
+   * repo-relative path. Over all files it finds the trunk where a repository splits into sides (for Artemis
+   * src/main, which splits into src/main/java and src/main/webapp); over one cluster, where most of its files sit.
+   */
+  function dominantPrefix(files, paths, share) {
+    const need = Math.max(1, share * files.length);
+    let prefix = '', set = files;
+    for (;;) {
+      const n = new Map();
+      for (const f of set) {
+        const rest = prefix ? paths[f].slice(prefix.length + 1) : paths[f];
+        const k = rest.indexOf('/');
+        if (k > 0) { const seg = rest.slice(0, k); n.set(seg, (n.get(seg) || 0) + 1); }
+      }
+      let best = null, bn = 0;
+      for (const [seg, c] of n) if (c > bn || (c === bn && cmp(seg, best) < 0)) { best = seg; bn = c; }
+      if (best === null || bn < need) return prefix;
+      prefix = prefix ? prefix + '/' + best : best;
+      const p = prefix + '/';
+      set = set.filter((f) => paths[f].startsWith(p));
+    }
+  }
+
+  /** Short names for common side folders; any other side is named by its folder. */
+  const SIDE_NAMES = { webapp: 'client', web: 'client', frontend: 'client', client: 'client', ui: 'client', java: 'server', kotlin: 'server', backend: 'server', server: 'server' };
+
+  /**
+   * The side of the repository a set of files sits on, or null: the first folder below `trunk` (see dominantPrefix)
+   * that holds at least `share` of the files, by its short name (SIDE_NAMES, else the folder name). Deterministic and
+   * path-only, so it also works on repositories without client and server trees.
+   */
+  function sideOf(files, paths, trunk, share) {
+    if (!files.length) return null;
+    const p = dominantPrefix(files, paths, share);
+    if (p === trunk || (trunk && !p.startsWith(trunk + '/'))) return null;
+    const seg = (trunk ? p.slice(trunk.length + 1) : p).split('/')[0];
+    return Object.prototype.hasOwnProperty.call(SIDE_NAMES, seg) ? SIDE_NAMES[seg] : seg;
+  }
+
+  /**
+   * Name of a calculated cluster from what its files are in another grouping (labels[f]; null = nothing known).
+   * Shares are of all the cluster's files. When the largest label holds less than mixedBelow, the cluster is
+   * "mixed (a, b, …)" with its two largest labels; otherwise the largest label and up to max - 1 more that each hold
+   * at least minShare, joined with " + ". A side (sideOf) prefixes the name ("client: mixed (exercise, course, …)")
+   * unless it repeats the largest label.
+   * opts: { show(label) -> display name, max (3), minShare (0.1), mixedBelow (0.3), side (null), none ('no group') }.
+   * Returns { name, core, side, mixed, share (of the largest label), top: [{ label, files }] }.
+   */
+  function clusterName(files, labels, opts) {
+    const o = opts || {}, show = o.show || ((l) => l), max = o.max || 3;
+    const minShare = o.minShare == null ? 0.1 : o.minShare, mixedBelow = o.mixedBelow == null ? 0.3 : o.mixedBelow;
+    const n = files.length, ranked = rankLabels(files.map((f) => labels[f]));
+    let core, top = [], mixed = false, share = 0;
+    if (!ranked.length) core = o.none || 'no group';
+    else {
+      share = n ? ranked[0].files / n : 0;
+      mixed = share < mixedBelow;
+      if (mixed) {
+        top = ranked.slice(0, 2);
+        core = `mixed (${top.map((x) => show(x.label)).join(', ')}${ranked.length > 2 ? ', …' : ''})`;
+      } else {
+        top = ranked.filter((x, i) => i === 0 || (i < max && x.files >= minShare * n));
+        core = top.map((x) => show(x.label)).join(' + ');
+      }
+    }
+    const side = o.side && !(top.length && !mixed && show(top[0].label) === o.side) ? o.side : null;
+    return { name: side ? `${side}: ${core}` : core, core, side, mixed, share, top };
+  }
+
+  /**
+   * Fold boxes with fewer than minFiles files into one box, so many tiny clusters do not clutter the view. Takes and
+   * returns partition() output; the folded box ({ label: null, none: false, small: number of boxes folded, labels,
+   * files }) comes after the other boxes and before the box of files without a label. Nothing is folded unless at
+   * least two boxes are that small.
+   */
+  function foldSmall(P, minFiles) {
+    const isSmall = (b) => !b.none && b.files.length < minFiles;
+    const small = P.boxes.filter(isSmall);
+    if (small.length < 2) return P;
+    const boxes = [], map = new Int32Array(P.boxes.length);
+    P.boxes.forEach((b, k) => { if (!b.none && !isSmall(b)) { map[k] = boxes.length; boxes.push(b); } });
+    const fk = boxes.length;
+    boxes.push({ label: null, none: false, small: small.length, labels: small.map((b) => b.label), files: small.flatMap((b) => b.files).sort((a, b) => a - b) });
+    P.boxes.forEach((b, k) => { if (b.none) { map[k] = boxes.length; boxes.push(b); } else if (isSmall(b)) map[k] = fk; });
+    return { boxes, of: Int32Array.from(P.of, (k) => map[k]) };
+  }
+
+  /**
    * File edges aggregated between boxes: one entry per ordered box pair (a depends on b) with the edge indexes behind
    * it. Edges inside one box, edges of files without a box (of < 0) and edges `keep` rejects are left out. Sorted by
    * edge count, largest first, then by a and b, so the order is deterministic.
@@ -116,5 +205,5 @@
     return [...M.values()].sort((x, y) => y.edges.length - x.edges.length || x.a - y.a || x.b - y.b);
   }
 
-  root.DepgraphGroupings = { rankLabels, crosstab, bestMatch, partition, topLabels, boxEdges };
+  root.DepgraphGroupings = { rankLabels, crosstab, bestMatch, partition, topLabels, dominantPrefix, sideOf, clusterName, foldSmall, boxEdges, SIDE_NAMES };
 })(typeof window !== 'undefined' ? window : globalThis);
