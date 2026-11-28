@@ -788,6 +788,7 @@ details.rulegrp[open] .rn { color: var(--text); }
 .akind.k-boundary { color: var(--viol); border-color: rgba(255, 93, 143, 0.45); }
 .akind.k-cycle { color: var(--cycle); border-color: rgba(232, 131, 58, 0.45); }
 .akind.k-coupling { color: #7cc0ff; border-color: rgba(124, 192, 255, 0.4); }
+.akind.k-agent { color: #c39be8; border-color: rgba(195, 155, 232, 0.45); }
 /* Fix first, the landing panel: headline facts, kind chips and ranked cards */
 .lhead.afhead h1 { font-size: 19px; }
 .lhead.afhead .sub { word-break: normal; font-size: 12px; }
@@ -810,6 +811,8 @@ details.rulegrp[open] .rn { color: var(--text); }
 .achip.on.k-cycle { border-color: rgba(232, 131, 58, 0.6); }
 .achip.on.k-coupling { border-color: rgba(124, 192, 255, 0.6); }
 .achip.on.k-drift { border-color: rgba(155, 231, 196, 0.6); }
+.achip.on.k-agent { border-color: rgba(195, 155, 232, 0.6); }
+.asub { color: #c39be8; font-size: 11px; font-weight: 600; margin-right: 4px; }
 .anote { color: var(--faint); font-size: 11px; margin: 0 0 2px; line-height: 1.35; }
 .afcards { display: flex; flex-direction: column; }
 .afcard { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; column-gap: 8px; row-gap: 1px; padding: 7px 8px 8px; margin: 0 -8px; border-radius: 7px; cursor: pointer; border-top: 1px solid var(--line); }
@@ -837,6 +840,18 @@ a.evl:hover, a.evf:hover { text-decoration: underline; }
 .ftpn button:disabled { opacity: 0.35; cursor: default; }
 .ftt { font-weight: 650; font-size: 14px; line-height: 1.35; color: var(--text); overflow-wrap: anywhere; }
 .ftw { color: var(--muted); font-size: 12.5px; line-height: 1.45; margin-top: 3px; }
+.ftag { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 6px; }
+.ftfix { margin-top: 6px; padding: 5px 8px; border-left: 2px solid #c39be8; background: rgba(195, 155, 232, 0.08); border-radius: 0 5px 5px 0; color: var(--text); font-size: 12px; line-height: 1.4; }
+.aline .agent { color: #c39be8; }
+.agent-list { display: flex; flex-direction: column; gap: 8px; }
+.agent-item { padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--raise); }
+.agent-head { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-bottom: 4px; }
+.agent-title { font-weight: 600; color: var(--text); font-size: 12.5px; line-height: 1.35; overflow-wrap: anywhere; }
+.agent-why { color: var(--muted); font-size: 12px; line-height: 1.4; margin-top: 3px; }
+.agent-fix { color: var(--text); font-size: 12px; line-height: 1.4; margin-top: 4px; }
+.agent-where { margin-top: 4px; font-size: 11.5px; }
+.badge.agent-rev { color: #c39be8; border-color: rgba(195, 155, 232, 0.45); }
+.badge.agent-rule { color: var(--viol); border-color: rgba(255, 93, 143, 0.45); }
 .ftev { margin-top: 8px; display: flex; flex-direction: column; gap: 2px; }
 .ftev .ftl { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--faint); font-weight: 600; }
 .ftrow { line-height: 1.5; overflow-wrap: anywhere; }
@@ -986,6 +1001,7 @@ table.cltab td.l { text-align: left; }
 .mchip.on.k-cycle { border-color: rgba(232, 131, 58, 0.6); }
 .mchip.on.k-coupling { border-color: rgba(124, 192, 255, 0.6); }
 .mchip.on.k-drift { border-color: rgba(155, 231, 196, 0.6); }
+.mchip.on.k-agent { border-color: rgba(195, 155, 232, 0.6); }
 .mfilter { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
 .mfilter input { background: var(--raise); border: 1px solid var(--line-2); border-radius: 7px; padding: 5px 10px; width: 280px; outline: none; }
 .mfilter input:focus { border-color: var(--accent); }
@@ -997,6 +1013,7 @@ table.cltab td.l { text-align: left; }
 .mcard .x { color: var(--faint); font-size: 11.5px; margin-top: 6px; }
 .mcard.viol .v { color: var(--viol); }
 .mcard.drift .v { color: #9be7c4; }
+.mcard.agent .v { color: #c39be8; }
 .mtable { overflow: auto; border: 1px solid var(--line); border-radius: 10px; max-height: calc(100vh - 230px); }
 .mtable.compact { max-height: none; display: inline-block; margin: 0 12px 12px 0; vertical-align: top; }
 .mtable table { border-collapse: separate; border-spacing: 0; width: 100%; font-variant-numeric: tabular-nums; }

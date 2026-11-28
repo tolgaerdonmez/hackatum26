@@ -165,7 +165,43 @@ export interface GodClass {
     tcc: number | null;
 }
 
-export type FixKind = 'hotspot' | 'boundary' | 'cycle' | 'coupling' | 'drift';
+export type FixKind = 'hotspot' | 'boundary' | 'cycle' | 'coupling' | 'drift' | 'agent';
+
+export type AgentFindingOrigin = 'rule-check' | 'review';
+
+export interface AgentFinding {
+    id: string;
+    origin: AgentFindingOrigin;
+    kind: string;
+    ruleId?: string;
+    ruleOrigin?: string;
+    title: string;
+    explanation: string;
+    suggestedFix: string;
+    confidence: number;
+    score: number;
+    rank: number;
+    file?: number;
+    group?: number;
+    pair?: [number, number];
+    at: Violation[];
+    confirmedBy?: string[];
+    confirms?: string[];
+    moreLocations?: number;
+}
+
+export interface AgentSummary {
+    findings: AgentFinding[];
+    counts: {
+        total: number;
+        ruleCheck: number;
+        review: number;
+        files: number;
+        unmatched: number;
+        commentOnly: number;
+        ignored: number;
+    };
+}
 
 export interface FixItem {
     kind: FixKind;
@@ -185,6 +221,19 @@ export interface FixItem {
     at: Violation[];
     /** Drift items: the kind of drift and its index into the primary grouping's drift findings. */
     drift?: { type: DriftType; index: number };
+    /** Agent items: details from arch-agent's findings.json. */
+    agent?: {
+        id: string;
+        origin: AgentFindingOrigin;
+        kind: string;
+        ruleId?: string;
+        rank: number;
+        confidence?: number;
+        explanation: string;
+        suggestedFix: string;
+        confirmedBy?: string[];
+        confirms?: string[];
+    };
 }
 
 /** Everything the architecture layer computed; written to architecture.json and (column-oriented) to the viewer. */
@@ -249,4 +298,6 @@ export interface ArchResult {
     modules: { names: string[]; groups: GroupArch[]; mutual: MutualPair[]; cutImports: number } | null;
     /** Grouping drift (src/drift/); null without clustering. */
     drift: DriftResult | null;
+    /** Findings imported from arch-agent's findings.json (--agent-findings); null when omitted. */
+    agent: AgentSummary | null;
 }

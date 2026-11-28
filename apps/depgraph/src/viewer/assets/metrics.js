@@ -15,7 +15,7 @@
     { id: 'files', name: 'Files' },
     { id: 'clusters', name: 'Clusters (advanced)' },
   ];
-  const KIND = { hotspot: 'Hotspot', boundary: 'Rule', cycle: 'Cycle', coupling: 'Coupling', drift: 'Drift' };
+  const KIND = { hotspot: 'Hotspot', boundary: 'Rule', cycle: 'Cycle', coupling: 'Coupling', drift: 'Drift', agent: 'Agent' };
   const DRIFT = { misplaced: 'misplaced file', split: 'split module', fused: 'fused cluster' };
 
   function create(ctx) {
@@ -193,18 +193,20 @@
       for (const it of A.fixFirst) counts[it.kind] = (counts[it.kind] || 0) + 1;
       const chips = Object.keys(KIND).filter((k) => counts[k]).map((k) => `<button type="button" class="mchip k-${k}${st.kinds.indexOf(k) >= 0 ? ' on' : ''}" data-mact="kind" data-k="${k}" title="Show or hide ${KIND[k].toLowerCase()} items (alt-click: only this kind)">${KIND[k]} <small>${counts[k]}</small></button>`).join('');
       const rows = items.slice(0, st.limit.problems).map(({ it, i }) => {
-        const sub = it.drift ? ` <span class="msub">${DRIFT[it.drift.type]}</span>` : '';
+        const sub = it.drift ? ` <span class="msub">${DRIFT[it.drift.type]}</span>`
+          : it.agent ? ` <span class="msub">${it.agent.origin === 'review' ? 'LLM review' : 'Agent rule'}${it.agent.ruleId ? ' · ' + esc(it.agent.ruleId) : ''}</span>` : '';
         const how = `priority ${r2(it.score)} = activity ${r2(it.activity)} × badness ${r2(it.badness)} × reach ${r2(it.reach)}, each a percentile within the repository`;
+        const fix = it.agent && it.agent.suggestedFix ? `<div class="why"><b>Fix:</b> ${esc(it.agent.suggestedFix)}</div>` : '';
         return `<li class="mprob">
           <span class="rk">${i + 1}</span>
           <div class="body">
             <div class="t"><span class="akind k-${it.kind}">${KIND[it.kind]}</span>${sub}<b>${esc(it.title)}</b><span class="score" title="${esc(how)}">${r2(it.score)}</span></div>
-            <div class="why">${esc(it.why)}</div>
+            <div class="why">${esc(it.why)}</div>${fix}
             <div class="acts">${evidenceHTML(it)}<a class="mbtn" data-mact="fix" data-i="${i}">Show on graph</a></div>
           </div>
         </li>`;
       }).join('');
-      return `<div class="mintro"><p>The ${fmt(A.fixFirst.length)} root causes to fix first, ranked across hotspots, breaks of the repository's own rules, cycles between modules, hidden change coupling and drift from the declared modules. Kinds take turns, so one cycle is not buried under twenty hotspots; hover a priority to see how it is calculated.</p></div>
+      return `<div class="mintro"><p>The ${fmt(A.fixFirst.length)} root causes to fix first, ranked across hotspots, breaks of the repository's own rules, cycles between modules, hidden change coupling, drift from the declared modules${A.agent ? ' and arch-agent findings (rules + LLM review)' : ''}. Kinds take turns, so one cycle is not buried under twenty hotspots; hover a priority to see how it is calculated.</p></div>
         <div class="mbar"><span class="lbl">Kinds</span>${chips}</div>
         <ol class="mprobs">${rows || '<li class="empty">No item of the selected kinds.</li>'}</ol>
         ${items.length > st.limit.problems ? `<button type="button" class="btn showmore" data-mact="more" data-k="problems">Show more (${fmt(items.length - st.limit.problems)} left)</button>` : ''}`;
@@ -229,6 +231,7 @@
       if (pickGrouping && A.modules && A.modules.mutual.length !== rp.mutualPairs) h += card(fmt(A.modules.mutual.length), 'declared-module pairs that depend on each other', `cheapest cuts total ${fmt(A.modules.mutual.reduce((s, m) => s + m.cut.length, 0))} imports`);
       for (const r of A.rules) h += card(fmt(r.imports), `imports break ${r.id}`, `${esc(r.name)}: ${fmt(r.filePairs)} file pairs in ${fmt(r.pairs.length)} module pairs${r.unenforcedImports != null ? `; ${fmt(r.unenforcedImports)} into modules the repository's own check does not cover` : ''}`, 'viol');
       h += card(fmt(A.godClasses.length), 'god classes', 'classes that are large, complex and use much data of other classes (PMD GodClass)');
+      if (A.agent) h += card(fmt(A.agent.counts.total), 'agent findings (arch-agent)', `${fmt(A.agent.counts.ruleCheck)} from rules, ${fmt(A.agent.counts.review)} from LLM review across ${fmt(A.agent.counts.files)} files`, 'agent');
       h += '</div><h2>History</h2><div class="mcards">';
       if (A.history) {
         const hi = A.history;
