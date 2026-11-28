@@ -2,12 +2,18 @@
  * Read-only view over one depgraph run (graph.json + architecture.json) and the analysed checkout.
  *
  * Every agent tool is a query on this class. Paths matched by the repository's ignore file
- * (analysis/ignore/<repo>.yml, loaded with depgraph's own loader) are invisible to every query.
+ * (analysis/ignore/<repo>.yml, loaded with depgraph's own loader) are invisible to every query, and so is
+ * what the file's `agent` section hides from agents (by default test code, except the rule sources).
  */
+import { execFileSync } from 'node:child_process';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { globRegex, loadIgnore, matchIgnore, type IgnoreSpec } from '../../depgraph/src/ignore.ts';
+
+const TEST_PATH = /(^|\/)(src\/test|tests?|__tests__|e2e)\/|\.(spec|test)\.[jt]sx?$|Test\.java$/;
+/** Annotations or decorators on a file's main type: Java class annotations, Angular decorators. */
+const JAVA_DECL = /^(public\s+|protected\s+|private\s+|abstract\s+|final\s+|sealed\s+|non-sealed\s+|static\s+)*(class|interface|enum|record|@interface)\s/;
 
 export type Part = string; // a declared module entry name ("server", "client"), "test" or "other"
 
@@ -57,6 +63,7 @@ export class Analysis {
     readonly graph: any;
     readonly arch: any;
     private lineCounts = new Map<string, number>();
+    private annotationCache = new Map<number, string[]>();
 
     constructor(opts: AnalysisOptions) {
         this.graphDir = path.resolve(opts.graphDir);
@@ -109,7 +116,7 @@ export class Analysis {
 
         for (const e of this.graph.edges) {
             const a = this.byPath.get(e.from), b = this.byPath.get(e.to);
-            if (!a || !b || this.isIgnored(a.path) || this.isIgnored(b.path)) continue;
+            if (!a || !b || this.isHidden(a.path) || this.isHidden(b.path)) continue;
             const edge: Edge = { from: a.i, to: b.i, kind: e.kind, line: e.line };
             this.edges.push(edge);
             this.out[a.i].push(edge);
@@ -122,16 +129,82 @@ export class Analysis {
         return this.ignore ? matchIgnore(this.ignore, p) !== undefined : false;
     }
 
+    /** Whether agents see test code (the ignore file's agent.tests; exclude when there is no agent section). */
+    get testsVisible(): boolean {
+        return this.ignore?.agent?.tests === 'include';
+    }
+
+    isTest(p: string): boolean {
+        const f = this.byPath.get(p);
+        return f ? f.test : TEST_PATH.test(p);
+    }
+
+    /** A file the ignore file's agent section lets agents read only as a source of the repository's own rules. */
+    isRuleSource(p: string): boolean {
+        const re = this.ignore?.agent?.ruleSourcesRegex;
+        return !!re && re.test(p) && !this.isIgnored(p);
+    }
+
+    /** True when agents must not see the path: ignored, excluded by the agent section, or test code (unless tests are visible). */
+    isHidden(p: string): boolean {
+        if (this.isIgnored(p)) return true;
+        if (this.ignore?.agent?.excludeRegex?.test(p)) return true;
+        return !this.testsVisible && this.isTest(p);
+    }
+
+    /** Readable by agents: visible code, or a rule source. */
+    isReadable(p: string): boolean {
+        return !this.isHidden(p) || this.isRuleSource(p);
+    }
+
+    /** Rule-source files (the ignore file's agent.rule_sources) tracked in the checkout. */
+    ruleSources(): string[] {
+        if (this.ruleSourceCache) return this.ruleSourceCache;
+        const re = this.ignore?.agent?.ruleSourcesRegex;
+        let all: string[] = [];
+        if (re) { try { all = execFileSync('git', ['-C', this.repoDir, 'ls-files'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\n'); } catch { all = []; } }
+        return (this.ruleSourceCache = all.filter((p) => p && this.isRuleSource(p)).sort());
+    }
+    private ruleSourceCache?: string[];
+
+    /** Class name of a file (its base name without extension). */
+    className(f: FileRec): string {
+        return path.basename(f.path).replace(/\.[^.]+$/, '');
+    }
+
+    /** Annotations on the file's main type (Java) or Angular decorators (TypeScript), without the @. */
+    annotations(f: FileRec): string[] {
+        const hit = this.annotationCache.get(f.i);
+        if (hit) return hit;
+        const out: string[] = [];
+        const abs = path.resolve(this.repoDir, f.path);
+        if (existsSync(abs)) {
+            const text = readFileSync(abs, 'utf8');
+            if (f.lang === 'Java') {
+                for (const line of text.split('\n')) {
+                    const t = line.trim();
+                    if (JAVA_DECL.test(t)) break;
+                    const m = /^@([A-Za-z_][\w.]*)/.exec(t);
+                    if (m && !/^(package|import)\b/.test(t)) out.push(m[1].split('.').pop()!);
+                }
+            } else if (f.lang === 'TypeScript') {
+                for (const m of text.matchAll(/^\s*@(Component|Injectable|Directive|Pipe|NgModule)\s*\(/gm)) out.push(m[1]);
+            }
+        }
+        this.annotationCache.set(f.i, out);
+        return out;
+    }
+
     /** A graph file by repository-relative path, or undefined when unknown or ignored. */
     file(p: string): FileRec | undefined {
         const f = this.byPath.get(normalise(p));
-        return f && !this.isIgnored(f.path) ? f : undefined;
+        return f && !this.isHidden(f.path) ? f : undefined;
     }
 
     /** Line count of a checkout file, or undefined when the file does not exist, is ignored or is outside the checkout. */
     lineCount(p: string): number | undefined {
         const rel = normalise(p);
-        if (this.isIgnored(rel)) return undefined;
+        if (!this.isReadable(rel)) return undefined;
         if (this.lineCounts.has(rel)) return this.lineCounts.get(rel);
         const abs = path.resolve(this.repoDir, rel);
         if (!abs.startsWith(this.repoDir + path.sep) || !existsSync(abs) || !statSync(abs).isFile()) return undefined;
@@ -159,9 +232,11 @@ export class Analysis {
         return { ...this.graph.groups[idx].metrics, ...this.arch.groups?.[idx] };
     }
 
+    /** Files agents see: not ignored, not excluded by the agent section, and not tests unless tests are visible. */
     visibleFiles(): FileRec[] {
-        return this.files.filter((f) => !this.isIgnored(f.path));
+        return (this.visibleCache ??= this.files.filter((f) => !this.isHidden(f.path)));
     }
+    private visibleCache?: FileRec[];
 }
 
 export function normalise(p: string): string {

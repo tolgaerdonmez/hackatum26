@@ -1,172 +1,224 @@
 /**
- * arch-agent: infer a repository's architecture style, derive its rules and check them with depgraph's analysis.
+ * arch-agent: architecture analysis of a repository on top of depgraph's static analysis (pi SDK, traced in Phoenix).
  *
- *   npm run arch-agent -- --graph <depgraph out dir> [--repo <checkout>] [--scope server] [--budget-usd 1]
- *
- * Runs pi programmatically (SDK, no TUI): one orchestrator session with the analysis tools, which may
- * delegate rule checks to `rule-checker` subagents (pi-subagents, installed for this app only in .pi/).
- * Everything is traced to Phoenix (OTLP, default http://localhost:6006).
+ *   npm run arch-agent -- rules   --graph <depgraph out dir> [--scope server]          derive the rule registry once (LLM)
+ *   npm run arch-agent -- analyze --graph <depgraph out dir> [--modules a,b] [--lint F]  check the stored rules (no LLM), then review the code (LLM)
+ *   npm run arch-agent -- eval    --run <run dir> [--run <run dir> ...]                 score runs against the golden sets (no LLM)
  */
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { context, trace } from '@opentelemetry/api';
+import { Analysis } from './analysis.ts';
+import { Coverage, fileWeight } from './coverage.ts';
+import { checkGolden, evaluate, loadGoldens } from './goldens.ts';
+import { checkRule, defaultRegistryPath, loadRegistry, REPO_ROOT, toYaml } from './registry.ts';
+import { costSummary, ruleFindings, writeReport } from './report.ts';
+import { planUnits, prompt, runReview } from './review.ts';
+import { setRun, type RunState } from './run-state.ts';
+import { APP, modelRuntime, newSession } from './session.ts';
+import { RULES_TOOLS } from './extension.ts';
+import { initTracing } from './tracing.ts';
+import type { LintFinding } from './tools.ts';
 
-const APP = path.resolve(import.meta.dirname, '..');
-// pi's agent directory for this app only: keeps the user's global pi packages, agents and subagent settings out.
-const AGENT_DIR = path.join(APP, '.pi-agent');
-mkdirSync(AGENT_DIR, { recursive: true });
-process.env.PI_CODING_AGENT_DIR = AGENT_DIR;
-
-/** Environment variable pi reads a provider's API key from (pi-ai env-api-keys.js), for providers whose name does not give it. */
-const PROVIDER_ENV: Record<string, string> = { hackatum: 'CHECK24_LLM_API_KEY', 'hackatum-anthropic': 'CHECK24_LLM_API_KEY','opencode-go': 'OPENCODE_API_KEY', opencode: 'OPENCODE_API_KEY', google: 'GEMINI_API_KEY', 'vercel-ai-gateway': 'AI_GATEWAY_API_KEY', moonshotai: 'MOONSHOT_API_KEY', huggingface: 'HF_TOKEN' };
-
+const [command, ...argv] = process.argv.slice(2);
 const { values: args } = parseArgs({
+    args: argv,
     options: {
-        graph: { type: 'string' },
-        repo: { type: 'string' },
-        ignore: { type: 'string' },
-        scope: { type: 'string', default: 'server' },
-        out: { type: 'string' },
-        'run-id': { type: 'string' },
-        'budget-usd': { type: 'string', default: '1' },
-        'budget-tokens': { type: 'string', default: '4000000' },
-        model: { type: 'string', default: 'opencode-go/gpt-6-luna' },
-        thinking: { type: 'string', default: 'max' },
+        graph: { type: 'string' }, repo: { type: 'string' }, ignore: { type: 'string' }, registry: { type: 'string' },
+        lint: { type: 'string' }, scope: { type: 'string', default: 'server' }, modules: { type: 'string' },
+        out: { type: 'string' }, 'run-id': { type: 'string' },
+        'budget-usd': { type: 'string', default: '2' }, 'budget-tokens': { type: 'string', default: '40000000' },
+        model: { type: 'string', default: 'hackatum/gpt-6-luna' }, thinking: { type: 'string' },
+        coverage: { type: 'string', default: '0.4' }, concurrency: { type: 'string', default: '6' }, 'unit-lines': { type: 'string', default: '12000' },
+        'no-review': { type: 'boolean', default: false }, write: { type: 'boolean', default: false },
+        run: { type: 'string', multiple: true }, goldens: { type: 'string' },
         phoenix: { type: 'string', default: process.env.PHOENIX_COLLECTOR_ENDPOINT ?? 'http://localhost:6006' },
-        'no-subagents': { type: 'boolean', default: false },
         help: { type: 'boolean', default: false },
     },
 });
 
-if (args.help || !args.graph) {
-    console.log(`usage: npm run arch-agent -- --graph <depgraph out dir> [options]
-  --graph DIR          depgraph output (graph.json, architecture.json) of the repository
-  --repo DIR           checkout depgraph analysed (default: graph.json repo.root)
-  --ignore FILE        ignore file (default: analysis/ignore/<repo>.yml)
-  --scope TEXT         what to analyse, e.g. "server" or "server modules exam, lecture" (default server)
-  --out DIR            output directory (default out/<repo>/<run id>)
-  --budget-usd N       stop when the LLM cost reaches N dollars (default 1)
-  --budget-tokens N    stop when the run used N tokens (default 4000000)
-  --model P/ID         pi model (default opencode-go/gpt-6-luna)
-  --thinking LEVEL     off..max (default max)
-  --phoenix URL        Phoenix collector (default http://localhost:6006)
-  --no-subagents       do not delegate rule checks to subagents`);
-    process.exit(args.help ? 0 : 2);
-}
+const USAGE = `usage: npm run arch-agent -- <rules|analyze|eval> [options]
 
-const { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } = await import('@earendil-works/pi-coding-agent');
-const { Analysis } = await import('./analysis.ts');
-const { setRun } = await import('./run-state.ts');
-const { initTracing } = await import('./tracing.ts');
-const { writeReport, costSummary } = await import('./report.ts');
-const { default: archAgentExtension, ANALYSIS_TOOLS, RECORD_TOOLS } = await import('./extension.ts');
-const { default: tracingExtension } = await import('./tracing-extension.ts');
-const { default: check24Providers, CHECK24_ENV } = await import('./providers.ts');
+rules     derive the rule registry once: styles from the rubric, the repository's own rules (its architecture
+          tests), rubric rules; each rule tested deterministically. Writes <out>/registry.yml for a person to review;
+          --write also stores it as analysis/rules/<repo>.yml
+analyze   check every stored registry rule over the whole scope (no LLM), then review the code: one reviewer per
+          module (or slice of a large module) reads the most important code until the weighted coverage target
+eval      score analyze runs against analysis/goldens/<repo>/ (recall, serious-item recall, non-problem hits, overlap)
+
+  --graph DIR          depgraph output (graph.json, architecture.json)          rules, analyze
+  --repo DIR           checkout depgraph analysed (default: graph.json repo.root)
+  --ignore FILE        ignore file with the agent section (default analysis/ignore/<repo>.yml)
+  --registry FILE      rule registry (default analysis/rules/<repo>.yml)          analyze
+  --lint FILE          lint aggregator findings.json, for the lint_findings tool  analyze
+  --scope PART         part to analyse: server or client (default server)
+  --modules a,b        analyze only these modules (default all of the part)
+  --coverage X         weighted coverage target per unit (default 0.4)
+  --concurrency N      reviewers at a time (default 6)
+  --unit-lines N       largest unit in code lines before a module is split (default 12000)
+  --no-review          analyze: deterministic checks only
+  --model P/ID         pi model (default hackatum/gpt-6-luna, CHECK24 key from cylinder)
+  --thinking LEVEL     off..max (default: high for rules, medium for reviewers)
+  --budget-usd N       stop when the LLM cost reaches N dollars (default 2)
+  --out DIR            output directory (default out/<repo>/<run id>)
+  --run DIR            eval: a run directory (repeat for several runs)
+  --goldens DIR        eval: golden directory (default analysis/goldens/<repo>)
+  --phoenix URL        Phoenix collector (default http://localhost:6006)`;
+
+if (args.help || !['rules', 'analyze', 'eval'].includes(command)) { console.log(USAGE); process.exit(args.help ? 0 : 2); }
+
+if (command === 'eval') { runEval(); process.exit(0); }
+if (!args.graph) { console.log(USAGE); process.exit(2); }
 
 const analysis = new Analysis({ graphDir: args.graph, repoDir: args.repo, ignoreFile: args.ignore });
-const runId = args['run-id'] ?? new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+const runId = args['run-id'] ?? `${command}-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}`;
 const outDir = path.resolve(args.out ?? path.join(APP, 'out', analysis.repoName, runId));
 mkdirSync(outDir, { recursive: true });
+const modules = args.modules ? args.modules.split(',').map((m) => m.trim()).filter(Boolean) : null;
+const scopeText = `${args.scope}${modules ? ` modules ${modules.join(', ')}` : ''}`;
 
-const run = {
-    runId, outDir, analysis, scope: args.scope!, startedAt: Date.now(),
+const run: RunState = {
+    mode: command === 'rules' ? 'rules' : 'review', runId, outDir, analysis, scope: scopeText, startedAt: Date.now(),
     budget: { usd: Number(args['budget-usd']), tokens: Number(args['budget-tokens']) },
     evidence: new Map(), styles: [], rules: [], findings: [], rejected: [], llmCalls: [], sessions: new Map(), openSubagentSpans: [],
-} as any;
+    ruleResults: [], coverageTarget: Number(args.coverage), units: new Map(), parentSpans: new Map(),
+};
 setRun(run);
 
 const tracing = initTracing({ endpoint: args.phoenix });
-const tracer = trace.getTracer('arch-agent');
-const rootSpan = tracer.startSpan(`arch-agent ${analysis.repoName} (${args.scope})`, {
-    attributes: {
-        'openinference.span.kind': 'CHAIN', 'session.id': runId, 'input.value': `repo ${analysis.repoName}@${analysis.commit.slice(0, 10)}, scope ${args.scope}`,
-        'arch.repo': analysis.repoName, 'arch.commit': analysis.commit, 'arch.budget_usd': run.budget.usd, 'arch.budget_tokens': run.budget.tokens,
-    },
+const rootSpan = trace.getTracer('arch-agent').startSpan(`arch-agent ${command} ${analysis.repoName} (${scopeText})`, {
+    attributes: { 'openinference.span.kind': 'CHAIN', 'session.id': runId, 'input.value': `${command} ${analysis.repoName}@${analysis.commit.slice(0, 10)}, scope ${scopeText}`, 'arch.repo': analysis.repoName, 'arch.commit': analysis.commit },
 });
 run.rootSpan = rootSpan;
-
-const [provider, ...rest] = args.model!.split('/');
-const USER_AGENT_DIR = path.join(homedir(), '.pi', 'agent');
-// Subagent sessions resolve credentials through pi's agent directory (here the app-private .pi-agent/, which holds
-// none) or the provider's environment variable. Put the user's existing key into this process's environment only:
-// it is never written to disk and ends with the process.
-const envVar = PROVIDER_ENV[provider] ?? `${provider.toUpperCase().replace(/-/g, '_')}_API_KEY`;
-if (!process.env[envVar]) {
-    try {
-        const key = execFileSync('pi', ['auth', 'print-api-key', '--provider', provider], {
-            env: { ...process.env, PI_CODING_AGENT_DIR: USER_AGENT_DIR }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
-        }).trim();
-        if (key) process.env[envVar] = key;
-    } catch { /* no stored key: subagents fail with pi's own "No API key" message */ }
-}
-const modelRuntime = await ModelRuntime.create({ authPath: path.join(USER_AGENT_DIR, 'auth.json'), modelsPath: null });
-check24Providers(modelRuntime);
-if (provider.startsWith('hackatum') && !process.env[CHECK24_ENV]) {
-    throw new Error(`${args.model} needs ${CHECK24_ENV}; run the agent under a cylinder grant with the hackatum26-llm profile (apps/arch-agent/README.md)`);
-}
-const model = modelRuntime.getModel(provider, rest.join('/'));
-if (!model) throw new Error(`model ${args.model} not found in pi's catalog`);
-
-const prompt = (name: string) => readFileSync(path.join(APP, 'prompts', name), 'utf8');
-const fill = (t: string) => t.replaceAll('{{repo}}', analysis.repoName).replaceAll('{{commit}}', analysis.commit.slice(0, 10)).replaceAll('{{scope}}', args.scope!)
-    .replaceAll('{{budget}}', `$${run.budget.usd} / ${run.budget.tokens} tokens`)
-    .replaceAll('{{subagents}}', args['no-subagents'] ? 'Subagents are disabled for this run: check every rule yourself.' : prompt('delegation.md'));
-
-const settingsManager = SettingsManager.create(APP, AGENT_DIR, { projectTrusted: true });
-settingsManager.applyOverrides({ compaction: { enabled: false } } as any);
-const resourceLoader = new DefaultResourceLoader({
-    cwd: APP, agentDir: AGENT_DIR, settingsManager,
-    noContextFiles: true, noSkills: true, noPromptTemplates: true,
-    noExtensions: args['no-subagents'],
-    extensionFactories: [check24Providers, archAgentExtension, tracingExtension],
-    systemPrompt: fill(prompt('orchestrator.md')),
-});
-await resourceLoader.reload({ resolveProjectTrust: async () => true });
-const extErrors = resourceLoader.getExtensions().errors;
-if (extErrors.length) console.error('extension errors:', extErrors);
-
-const tools = [...ANALYSIS_TOOLS, ...RECORD_TOOLS, ...(args['no-subagents'] ? [] : ['subagent'])];
-const { session } = await createAgentSession({
-    cwd: APP, agentDir: AGENT_DIR, model, thinkingLevel: args.thinking as any, modelRuntime, resourceLoader, settingsManager,
-    sessionManager: SessionManager.inMemory(APP), tools,
-});
-run.rootSessionId = session.sessionId;
-run.sessions.set(session.sessionId, { agent: 'orchestrator' });
-await (session as any).bindExtensions?.({});
-console.log(`run ${runId}: ${analysis.repoName}@${analysis.commit.slice(0, 10)}, scope ${args.scope}, model ${model.provider}/${model.id}:${session.thinkingLevel}`);
-console.log(`tools: ${session.getActiveToolNames().join(', ')}`);
+console.log(`run ${runId}: ${command} ${analysis.repoName}@${analysis.commit.slice(0, 10)}, scope ${scopeText}; ${analysis.visibleFiles().length} files in the agent scope (tests ${analysis.testsVisible ? 'visible' : 'hidden'})`);
 console.log(`trace: ${tracing.endpoint} project ${tracing.project}, trace id ${rootSpan.spanContext().traceId}`);
 
-session.subscribe((e: any) => {
-    if (e.type === 'tool_execution_start') console.log(`  [${run.sessions.get(session.sessionId)?.agent}] ${e.toolName} ${JSON.stringify(e.args).slice(0, 160)}`);
-});
-
 let status = 'finished';
+const extra: Record<string, unknown> = {};
 try {
-    await context.with(trace.setSpan(context.active(), rootSpan), () => session.prompt(fill(prompt('task.md'))));
-    if (!run.finalized && !run.budgetExceeded) {
-        // One reminder if the model stopped without finalising.
-        await session.prompt('You stopped before calling finalize_report. Record any remaining findings, then call finalize_report.');
-    }
+    await context.with(trace.setSpan(context.active(), rootSpan), () => (command === 'rules' ? deriveRules() : analyze()));
 } catch (e) {
     status = `error: ${(e as Error).message}`;
     console.error(e);
 } finally {
     if (run.budgetExceeded) status = `stopped: ${run.budgetExceeded}`;
-    writeReport(run);
+    writeReport(run, { status, ...extra });
     const c = costSummary(run);
-    rootSpan.setAttributes({
-        'output.value': `${status}; ${run.styles.length} styles, ${run.rules.length} rules, ${run.findings.length} findings`,
-        'arch.tokens_total': c.total.totalTokens, 'arch.cost_total': c.total.cost, 'arch.llm_calls': c.total.calls, 'arch.status': status,
-    });
+    rootSpan.setAttributes({ 'output.value': `${status}; ${run.findings.length} findings`, 'arch.tokens_total': c.total.totalTokens, 'arch.cost_total': c.total.cost, 'arch.llm_calls': c.total.calls, 'arch.status': status });
     rootSpan.end();
-    session.dispose();
     await tracing.shutdown();
-    console.log(`${status}: ${run.styles.length} styles, ${run.rules.length} rules, ${run.findings.length} findings (${run.rejected.length} rejected writes)`);
+    console.log(`${status}: ${run.findings.length} findings (${run.rejected.length} rejected writes)`);
     console.log(`cost: ${c.total.calls} LLM calls, ${c.total.totalTokens} tokens, $${c.total.cost.toFixed(4)}, ${c.wallSeconds}s`);
     console.log(`output: ${outDir}`);
-    console.log(`phoenix: ${args.phoenix} (project ${tracing.project}, trace ${rootSpan.spanContext().traceId})`);
 }
+
+async function deriveRules() {
+    const { runtime, model } = await modelRuntime(args.model!);
+    const system = prompt('rules.md').replaceAll('{{scope}}', scopeText).replaceAll('{{budget}}', `$${run.budget.usd}`)
+        .replaceAll('{{rubric}}', readFileSync(path.join(APP, 'rubric', 'styles.md'), 'utf8'));
+    const session = await newSession({ runtime, model, thinking: args.thinking ?? 'high', systemPrompt: system, tools: RULES_TOOLS });
+    run.rootSessionId = session.sessionId;
+    run.sessions.set(session.sessionId, { agent: 'rule-deriver' });
+    session.subscribe((e: any) => { if (e.type === 'tool_execution_start') console.log(`  [rules] ${e.toolName} ${JSON.stringify(e.args).slice(0, 140)}`); });
+    await session.prompt(`Derive the rule registry of ${analysis.repoName} at ${analysis.commit.slice(0, 10)} for: ${scopeText}.`);
+    if (!run.registry && !run.budgetExceeded) await session.prompt('You have not recorded the registry yet. Call record_registry with every style and rule, then reply.');
+    session.dispose();
+    if (!run.registry) throw new Error('no registry was recorded');
+    const header = `# Architecture rule registry of ${analysis.repoName} (${scopeText}), derived by arch-agent rules (${model.provider}/${model.id}) at ${analysis.commit.slice(0, 10)}.\n# Review every rule, then set reviewed: true. Format: apps/arch-agent/README.md ("Rule registry").\n`;
+    writeFileSync(path.join(outDir, 'registry.yml'), toYaml(run.registry, header));
+    if (args.write) {
+        const target = args.registry ?? defaultRegistryPath(analysis.repoName);
+        mkdirSync(path.dirname(target), { recursive: true });
+        writeFileSync(target, toYaml(run.registry, header));
+        console.log(`registry stored as ${path.relative(REPO_ROOT, target)}`);
+    }
+}
+
+async function analyze() {
+    const regFile = args.registry ?? defaultRegistryPath(analysis.repoName);
+    if (!existsSync(regFile)) throw new Error(`no rule registry at ${regFile}; derive one with: npm run arch-agent -- rules --graph ... --write`);
+    run.registry = loadRegistry(regFile);
+    if (!run.registry.reviewed) console.log(`note: ${path.relative(REPO_ROOT, regFile)} is not marked reviewed`);
+    // 1. Deterministic checks of every stored rule, over the whole scope.
+    const t0 = Date.now();
+    run.ruleResults = run.registry.rules.map((r) => checkRule(analysis, r));
+    run.findings.push(...ruleFindings(run, run.ruleResults, 1));
+    console.log(`rule checks (${Date.now() - t0} ms): ${run.ruleResults.map((r) => `${r.rule.id} ${r.rule.kind === 'manual' ? 'manual' : r.violations.length}`).join(', ')}`);
+    extra.ruleCheckMs = Date.now() - t0;
+    if (args['no-review']) return;
+    // 2. Review: units of the scope, reviewers until the weighted coverage target.
+    if (args.lint) run.lint = loadLint(args.lint);
+    run.coverage = new Coverage(analysis);
+    const units = planUnits(analysis, args.scope!, modules, Number(args['unit-lines']));
+    if (!units.length) throw new Error(`no files of part ${args.scope}${modules ? ` in modules ${modules.join(', ')}` : ''}`);
+    for (const u of units) run.units.set(`planned:${u.id}`, u);
+    console.log(`review: ${units.length} units, ${units.reduce((s, u) => s + u.files.length, 0)} files, ${units.reduce((s, u) => s + u.lines, 0)} lines; target ${(run.coverageTarget * 100).toFixed(0)}% weighted`);
+    const { runtime, model } = await modelRuntime(args.model!);
+    const registryText = run.registry.rules.map((r) => `- ${r.id} [${r.kind}, ${r.origin}]: ${r.statement}${r.review ? ` Review: ${r.review}` : ''}${r.except_from?.length ? ` Exempt: ${r.except_from.join(', ')}` : ''}`).join('\n');
+    const system = prompt('reviewer.md').replaceAll('{{repo}}', analysis.repoName).replaceAll('{{registry}}', `Styles: ${run.registry.styles.map((s) => `${s.name} (${s.part})`).join('; ')}\n\n${registryText}`);
+    extra.review = await runReview(run, units, { runtime, model, thinking: args.thinking ?? 'medium', concurrency: Number(args.concurrency), systemPrompt: system });
+    for (const k of [...run.units.keys()]) if (k.startsWith('planned:') && [...run.units.values()].filter((u) => u.id === run.units.get(k)!.id).length > 1) run.units.delete(k);
+}
+
+function loadLint(file: string): Map<string, LintFinding[]> {
+    const raw = JSON.parse(readFileSync(file, 'utf8'));
+    if (raw.target?.commit && !analysis.commit.startsWith(raw.target.commit.slice(0, 10)) && !raw.target.commit.startsWith(analysis.commit.slice(0, 10))) console.log(`warning: lint result is for commit ${raw.target.commit}, the graph for ${analysis.commit}`);
+    const m = new Map<string, LintFinding[]>();
+    for (const f of raw.findings ?? []) {
+        if (analysis.isHidden(f.path)) continue;
+        const x: LintFinding = { path: f.path, line: f.start_line ?? 1, backend: f.backend, rule: f.rule, category: f.category, severity: f.severity, message: f.message ?? '' };
+        (m.get(f.path) ?? m.set(f.path, []).get(f.path)!).push(x);
+    }
+    console.log(`lint: ${[...m.values()].reduce((s, v) => s + v.length, 0)} findings on ${m.size} files in the agent scope`);
+    return m;
+}
+
+function runEval() {
+    const runs = args.run ?? [];
+    if (!runs.length) { console.log(USAGE); process.exit(2); }
+    const meta = JSON.parse(readFileSync(path.join(runs[0], 'run.json'), 'utf8'));
+    const a = new Analysis({ graphDir: meta.graphDir });
+    const goldens = loadGoldens(args.goldens ?? path.join(REPO_ROOT, 'analysis', 'goldens', meta.repo));
+    for (const g of goldens) { const e = checkGolden(g, a.repoDir); if (e.length) console.log(`warning: ${g.file}: ${e.join('; ')}`); }
+    // Impact of a golden item, deterministic: files depending on its locations, modules it spans, the primary file's size.
+    const impact = (it: any) => {
+        const files = it.locations.map((l: any) => a.file(l.path)).filter(Boolean);
+        const dependents = new Set<number>();
+        for (const f of files) for (const e of a.inc[f.i]) dependents.add(e.from);
+        const mods = new Set(files.map((f: any) => f.module));
+        const loc = files[0]?.loc ?? 0;
+        return { dependents: dependents.size, modules: mods.size, primaryLoc: loc, serious: mods.size >= 2 || dependents.size >= 20 || loc >= 800 || it.kind === 'cycle' };
+    };
+    const results = runs.map((dir) => {
+        const fs = JSON.parse(readFileSync(path.join(dir, 'findings.json'), 'utf8'));
+        const conv = (only?: string) => fs.filter((f: any) => !only || f.origin === only).map((f: any) => ({ id: f.id, title: f.title, kind: f.kind, locations: f.locations.map((l: any) => ({ path: l.path, start: l.start_line, end: l.end_line ?? l.start_line })) }));
+        const all = evaluate(goldens, conv(), (p) => a.file(p)?.module ?? null);
+        const reviewOnly = evaluate(goldens, conv('review'), (p) => a.file(p)?.module ?? null);
+        const serious = all.modules.flatMap((m) => m.detail.filter((d) => impact(goldens.find((g) => g.module === m.module)!.items.find((i) => i.id === d.id)).serious));
+        const cov = existsSync(path.join(dir, 'coverage.json')) ? JSON.parse(readFileSync(path.join(dir, 'coverage.json'), 'utf8')) : null;
+        const cost = JSON.parse(readFileSync(path.join(dir, 'cost.json'), 'utf8'));
+        return {
+            run: path.basename(dir), recall: all.recall, recallReviewOnly: reviewOnly.recall,
+            seriousRecall: serious.length ? +(serious.filter((d) => d.found).length / serious.length).toFixed(3) : null, seriousItems: serious.length,
+            nonProblemHits: all.modules.flatMap((m) => m.nonProblemHits).length, reviewFindings: fs.filter((f: any) => f.origin === 'review').length,
+            weightedCoverage: cov?.total?.weighted ?? null, lineCoverage: cov?.total?.lineShare ?? null, cost: +cost.total.cost.toFixed(4), seconds: cost.wallSeconds,
+            modules: all.modules, reviewKeys: new Set<string>(fs.filter((f: any) => f.origin === 'review').map((f: any) => `${f.locations[0].path}|${f.kind}`)),
+        };
+    });
+    const jac = (x: Set<string>, y: Set<string>) => { const i = [...x].filter((k) => y.has(k)).length; const u = new Set([...x, ...y]).size; return u ? +(i / u).toFixed(3) : 1; };
+    const overlap = results.flatMap((r, i) => results.slice(i + 1).map((s) => ({ a: r.run, b: s.run, reviewFindingJaccard: jac(r.reviewKeys, s.reviewKeys) })));
+    const found = (r: any) => new Set<string>(r.modules.flatMap((m: any) => m.detail.filter((d: any) => d.found).map((d: any) => d.id)));
+    const goldenOverlap = results.flatMap((r, i) => results.slice(i + 1).map((s) => ({ a: r.run, b: s.run, foundItemsJaccard: jac(found(r), found(s)) })));
+    const items = goldens.flatMap((g) => g.items.map((it) => ({ id: it.id, kind: it.kind, summary: it.summary, ...impact(it), foundIn: results.filter((r) => found(r).has(it.id)).map((r) => r.run) })));
+    const out = { goldens: goldens.map((g) => ({ module: g.module, items: g.items.length, nonProblems: g.non_problems.length })), runs: results.map(({ reviewKeys, ...r }) => r), overlap, goldenOverlap, items };
+    const dest = path.join(runs[0], '..', `eval-${runs.map((r) => path.basename(r)).join('+').slice(0, 120)}.json`);
+    writeFileSync(dest, JSON.stringify(out, null, 2) + '\n');
+    console.log('run recall (all / review only / serious) | non-problem hits | review findings | coverage weighted/lines | cost');
+    for (const r of results) console.log(`${r.run}: ${r.recall} / ${r.recallReviewOnly} / ${r.seriousRecall} (${r.seriousItems} serious) | ${r.nonProblemHits} | ${r.reviewFindings} | ${r.weightedCoverage}/${r.lineCoverage} | $${r.cost}`);
+    for (const o of overlap) console.log(`overlap ${o.a} ~ ${o.b}: review findings Jaccard ${o.reviewFindingJaccard}`);
+    for (const o of goldenOverlap) console.log(`overlap ${o.a} ~ ${o.b}: golden items found Jaccard ${o.foundItemsJaccard}`);
+    console.log(`written: ${dest}`);
+}
+
+export { fileWeight };
