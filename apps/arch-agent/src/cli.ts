@@ -21,7 +21,7 @@ mkdirSync(AGENT_DIR, { recursive: true });
 process.env.PI_CODING_AGENT_DIR = AGENT_DIR;
 
 /** Environment variable pi reads a provider's API key from (pi-ai env-api-keys.js), for providers whose name does not give it. */
-const PROVIDER_ENV: Record<string, string> = { 'opencode-go': 'OPENCODE_API_KEY', opencode: 'OPENCODE_API_KEY', google: 'GEMINI_API_KEY', 'vercel-ai-gateway': 'AI_GATEWAY_API_KEY', moonshotai: 'MOONSHOT_API_KEY', huggingface: 'HF_TOKEN' };
+const PROVIDER_ENV: Record<string, string> = { hackatum: 'CHECK24_LLM_API_KEY', 'hackatum-anthropic': 'CHECK24_LLM_API_KEY','opencode-go': 'OPENCODE_API_KEY', opencode: 'OPENCODE_API_KEY', google: 'GEMINI_API_KEY', 'vercel-ai-gateway': 'AI_GATEWAY_API_KEY', moonshotai: 'MOONSHOT_API_KEY', huggingface: 'HF_TOKEN' };
 
 const { values: args } = parseArgs({
     options: {
@@ -64,6 +64,7 @@ const { initTracing } = await import('./tracing.ts');
 const { writeReport, costSummary } = await import('./report.ts');
 const { default: archAgentExtension, ANALYSIS_TOOLS, RECORD_TOOLS } = await import('./extension.ts');
 const { default: tracingExtension } = await import('./tracing-extension.ts');
+const { default: check24Providers, CHECK24_ENV } = await import('./providers.ts');
 
 const analysis = new Analysis({ graphDir: args.graph, repoDir: args.repo, ignoreFile: args.ignore });
 const runId = args['run-id'] ?? new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -102,6 +103,10 @@ if (!process.env[envVar]) {
     } catch { /* no stored key: subagents fail with pi's own "No API key" message */ }
 }
 const modelRuntime = await ModelRuntime.create({ authPath: path.join(USER_AGENT_DIR, 'auth.json'), modelsPath: null });
+check24Providers(modelRuntime);
+if (provider.startsWith('hackatum') && !process.env[CHECK24_ENV]) {
+    throw new Error(`${args.model} needs ${CHECK24_ENV}; launch with ${CHECK24_ENV}="$(op read 'op://Private/check24-llm-api-key/credential')"`);
+}
 const model = modelRuntime.getModel(provider, rest.join('/'));
 if (!model) throw new Error(`model ${args.model} not found in pi's catalog`);
 
@@ -116,7 +121,7 @@ const resourceLoader = new DefaultResourceLoader({
     cwd: APP, agentDir: AGENT_DIR, settingsManager,
     noContextFiles: true, noSkills: true, noPromptTemplates: true,
     noExtensions: args['no-subagents'],
-    extensionFactories: [archAgentExtension, tracingExtension],
+    extensionFactories: [check24Providers, archAgentExtension, tracingExtension],
     systemPrompt: fill(prompt('orchestrator.md')),
 });
 await resourceLoader.reload({ resolveProjectTrust: async () => true });

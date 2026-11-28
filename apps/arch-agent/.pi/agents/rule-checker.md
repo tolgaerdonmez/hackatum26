@@ -4,7 +4,6 @@ description: Checks one architecture rule against the repository's dependency gr
 advertise: true
 tools: repo_overview, list_dir, list_modules, module_summary, module_dependencies, layer_matrix, file_info, rule_violations, clusters, grouping_compare, hotspots, read_source, search_code, check_dependency_rule, record_finding
 extensions: ../../src/extension.ts, ../../src/tracing-extension.ts
-model: opencode-go/gpt-6-luna
 thinking: max
 systemPromptMode: replace
 inheritProjectContext: false

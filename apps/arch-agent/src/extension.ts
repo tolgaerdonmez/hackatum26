@@ -53,6 +53,13 @@ export default function archAgentExtension(pi: ExtensionAPI) {
     };
     const A = () => getRun().analysis;
 
+    // Subagents must run in the foreground: a background child runs in a detached runner process that has
+    // neither this run's analysis nor its evidence and findings, and the orchestrator has no bg_wait tool.
+    pi.on('tool_call', async (e: any) => {
+        if (e.toolName === 'subagent' && e.input && typeof e.input === 'object') e.input.async = false;
+        return undefined;
+    });
+
     analysisTool('repo_overview', 'Repo overview',
         'Languages, parts (server/client/test), declared modules and rules, ignore summary, structure metrics, top directories. Start here.',
         Type.Object({}), () => T.repoOverview(A()));
