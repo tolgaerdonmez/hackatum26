@@ -29,7 +29,7 @@ npm run depgraph -- --help
 | `--ignore <file>` | Files to leave out as YAML (default `analysis/ignore/<repo name>.yml` of this repository when it exists); [format](../../analysis/ignore/README.md) |
 | `--no-ignore` | Use no ignore file |
 | `--history-months <n>` | Git history window for churn, hotspots, ownership and change coupling (default 12; `0` turns history off) |
-| `--seeds <n>` | Runs per algorithm for the [clustering cross-check](#clustering-cross-check) (default 5) |
+| `--seeds <n>` | Runs per algorithm for the [clustering cross-check](#clustering-cross-check) (default 10) |
 | `--no-clustering` | Skip the clustering cross-check (and the grouping drift) |
 | `--drift-baseline <file>` | `drift.json` of an earlier build, for example of an older commit, to compare the [grouping drift](#grouping-drift) with |
 
@@ -103,30 +103,33 @@ In the viewer, the **Groupings** button (key `C`) opens the comparison and regro
 Group and file panels list the groups of each grouping they fall into, and the repository summary has the headline numbers.
 The test and edge-kind filters do not change these numbers.
 
-Artemis `d8fc451` (5 seeds), without the ignore file:
+Artemis `d8fc451` (10 seeds; groups and modularity of the reference run, the other columns as mean with the range or minimum over seeds or seed pairs):
 
-| Graph | Grouping | Groups | Modularity | NMI vs groups | ARI vs groups | Seed-to-seed ARI |
-| --- | --- | ---: | ---: | --- | --- | --- |
+| Graph | Grouping | Groups (range over seeds) | Modularity | NMI vs groups | ARI vs groups | Seed-to-seed ARI |
+| --- | --- | --- | ---: | --- | --- | --- |
 | All languages, 8,681 files | Feature groups | 46 | 0.44 | - | - | - |
-| | Louvain | 62 | 0.63 | 0.40 (0.40 to 0.41) | 0.07 | 0.86 (0.83 to 0.91) |
-| | Leiden | 47 | 0.52 | 0.39 (0.38 to 0.40) | 0.12 | 0.25 (0.22 to 0.32) |
+| | Louvain | 62 (62 to 85) | 0.63 | 0.41 (0.39 to 0.44) | 0.07 | 0.80 (min 0.64, max 0.96) |
+| | Leiden | 76 (61 to 96) | 0.63 | 0.44 (0.43 to 0.46) | 0.11 | 0.52 (min 0.41, max 0.67) |
 | Java only, 4,304 files | Feature groups | 32 | 0.47 | - | - | - |
-| | Louvain | 20 | 0.58 | 0.55 (0.53 to 0.57) | 0.29 | 0.55 (0.43 to 0.82) |
-| | Leiden | 24 | 0.56 | 0.54 (0.52 to 0.55) | 0.30 | 0.43 (0.37 to 0.52) |
+| | Louvain | 20 (20 to 24) | 0.58 | 0.55 (0.53 to 0.57) | 0.28 | 0.52 (min 0.38, max 0.82) |
+| | Leiden | 25 (25 to 31) | 0.57 | 0.56 (0.54 to 0.58) | 0.30 | 0.45 (min 0.35, max 0.57) |
 
-The three groupings of the same 8,681 files (all languages):
+The groupings of the same 8,681 files (all languages):
 
 | Pair | NMI | ARI |
 | --- | ---: | ---: |
 | Louvain clusters and developer modules | 0.38 | 0.08 |
 | Louvain clusters and feature groups | 0.41 | 0.08 |
-| Leiden clusters and developer modules | 0.36 | 0.12 |
+| Leiden clusters and developer modules | 0.42 | 0.11 |
+| Leiden clusters and feature groups | 0.44 | 0.11 |
 | Developer modules and feature groups: same by construction | (1.00) | (1.00) |
-| Louvain and Leiden clusters | 0.61 | 0.27 |
+| Louvain and Leiden clusters | 0.71 | 0.62 |
 
 On Artemis the developer modules and the inferred feature groups are the same grouping by construction, not two groupings that happen to agree: both cut at the folder directly below `artemis/` (server) and `app/` (client), and the module name equals the feature group for 99.8% of the 8,282 files in both. Their NMI and ARI of 1.00 are therefore no evidence for either grouping. depgraph detects this deterministically and marks the pair with `byConstruction` (a plain-language reason) in `clustering.pairs`; the CLI prints "same by construction" for it instead of the numbers. The rule: the feature groups are inferred (not from a features file) and, over the files labelled in both, at least 95% have a module name equal to their feature group id. Declared feature groups that match the modules are never marked, because someone chose them. The feature groups add groups for code outside the declared modules (scripts, docs, unassigned files).
 
 With `analysis/ignore/artemis.yml` (the default) the same comparison covers 8,057 files: feature groups 39 (modularity 0.43); Louvain 47 clusters (0.63), NMI 0.37 and ARI 0.07 against the groups, seed-to-seed ARI 0.82; Leiden 28 clusters (0.56), NMI 0.38 and ARI 0.11, seed-to-seed ARI 0.27; Louvain and Leiden agree more (NMI 0.65, ARI 0.38). The files left out were easy matches (each script or template folder was both its own group and its own cluster), so agreement with the groups drops slightly.
+
+Every run of both algorithms reaches about the same modularity (0.62 to 0.63), yet the runs disagree on the clusters: Louvain's cluster count ranges from 62 to 85 over the 10 seeds and the least similar pair of seeds has ARI 0.64. These are near-equal optima of a flat modularity landscape, which is why the CLI and this table give the minimum and the range, not only the mean. Five seeds overstated the stability (Louvain ARI 0.86, minimum 0.83), so the default is 10 (clustering takes about 1.1 s on Artemis against 0.7 s with 5 seeds). Leiden had refinement on before (47 clusters, modularity 0.47 to 0.52, seed-to-seed ARI 0.25 over 5 seeds); see [Known limits](#known-limits).
 
 On the Java server the numbers match the research (about 20 Louvain communities, NMI about 0.5, seed-to-seed ARI well below 1); groups such as `exercise` and `assessment`, or `atlas` and `lecture`, land in one cluster.
 On the whole repository the clusters separate server and client code of a feature, which the feature groups join on purpose, so NMI is lower there.
