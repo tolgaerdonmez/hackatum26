@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { bucketOf, nonFeature } from '../src/groups/buckets.js';
+import { bucketOf, nonFeature, packageRoots } from '../src/groups/buckets.js';
 import { buildGroups, suggestFeatures } from '../src/groups/index.js';
 import { Collector } from '../src/imports/common.js';
 import { parseJavaFiles, resolveJava } from '../src/imports/java.js';
@@ -83,6 +83,70 @@ test('bucket rules: first matching rule wins, fixed paths and languages', () => 
     for (const [f, want] of cases) assert.equal(bucketOf(f, roots), want, f.id);
     assert.equal(nonFeature(file('web/app/x/y.yml')), undefined); // only rules 1 to 6 keep files out of inference
     assert.equal(nonFeature(file('scripts/a.ts')), 'scripts');
+});
+
+test('package roots: directories with a package.json, pom.xml or build.gradle, outside tests, templates and node_modules', () => {
+    const tracked = [
+        'package.json', // the repository root: covered by the top-level rules
+        'packages/ui/package.json',
+        'packages/ui/src/button.ts',
+        'apps/web/package.json',
+        'services/api/build.gradle.kts',
+        'services/legacy/pom.xml',
+        'platform/android/java/build.gradle',
+        'tools/py/pyproject.toml', // Python flat layout: not a package root
+        'modules/x/x.csproj', // C#: not a package root
+        'cmd/go.mod', // Go: not a package root
+        'test/configCases/a/package.json', // test fixture
+        'src/main/resources/templates/java/exercise/build.gradle', // exercise template
+        'examples/side-effects/node_modules/big-module/package.json', // third-party
+        'packages/ui/package.jsonx',
+    ];
+    const want = ['apps/web', 'packages/ui', 'platform/android/java', 'services/api', 'services/legacy'];
+    assert.deepEqual(packageRoots(tracked), want);
+    assert.deepEqual(packageRoots([...tracked].reverse()), want); // sorted whatever the input order
+});
+
+test('package roots: the directory directly below one is tested like a top-level directory, deeper ones never', () => {
+    const pkg = new Set(['packages/ui', 'packages/docs-site', 'server', 'src/main/webapp']);
+    const cases: [string, string | undefined][] = [
+        ['packages/ui/scripts/build.ts', 'scripts'],
+        ['packages/ui/docs/intro.ts', 'docs'],
+        ['packages/ui/config/vite.ts', 'config'],
+        ['packages/ui/.storybook/main.ts', undefined], // not one of the directory names
+        ['packages/ui/docker/entry.ts', 'ci'],
+        ['packages/ui/src/scripts/loader.ts', undefined], // two levels below the package root
+        ['packages/ui/src/charts/line.ts', undefined],
+        ['packages/ui/scripts.ts', undefined], // a file, not a directory, named like one
+        ['server/src/main/java/app/config/SecurityConfig.java', undefined], // a Java config package
+        ['server/gradle/wrapper.gradle', 'scripts'],
+        ['src/main/webapp/app/shared/charts/chart.component.ts', undefined], // a webapp charts folder deep in the source
+        ['src/main/webapp/charts/x.ts', 'ci'], // directly below a package root
+        ['packages/docs-site/tools/gen.ts', 'scripts'],
+        ['docs/packages/ui/x.ts', 'docs'], // the top-level directory wins
+        ['web/scripts/x.ts', undefined], // web/ is no package root
+    ];
+    for (const [id, want] of cases) assert.equal(nonFeature(file(id), pkg), want, id);
+    // without package roots only the top level counts, as before
+    assert.equal(nonFeature(file('packages/ui/scripts/build.ts')), undefined);
+    // bucketOf uses the same rules before the language fallbacks
+    assert.equal(bucketOf(file('packages/ui/config/a.yml'), [], pkg), 'config');
+    assert.equal(bucketOf(file('packages/ui/scripts/a.yml'), [], pkg), 'scripts');
+});
+
+test('groups: a scripts folder of a monorepo package never joins an inferred group', () => {
+    // packages/ui/scripts/<f>/ repeats the feature names of the two roots; with packages/ui as a package root it is scripts
+    const files: FileNode[] = [];
+    for (const root of ['server', 'client', 'packages/ui/scripts']) {
+        for (const f of ['a', 'b', 'c', 'd']) for (const n of [1, 2, 3]) files.push(file(`${root}/${f}/${f}${n}.ts`));
+    }
+    files.sort((x, y) => (x.id < y.id ? -1 : 1));
+    const fileIds = new Set(files.map((f) => f.id));
+    const before = buildGroups(files, []);
+    assert.ok(before.groups.find((g) => g.id === 'a')!.files.includes('packages/ui/scripts/a/a1.ts'));
+    const after = buildGroups(files, [], undefined, packageRoots(['packages/ui/package.json', ...fileIds]));
+    assert.deepEqual(after.groups.find((g) => g.id === 'a')!.files, ['client/a/a1.ts', 'client/a/a2.ts', 'client/a/a3.ts', 'server/a/a1.ts', 'server/a/a2.ts', 'server/a/a3.ts']);
+    assert.deepEqual(after.buckets, [{ id: 'scripts', files: 12, loc: 120 }]);
 });
 
 /*

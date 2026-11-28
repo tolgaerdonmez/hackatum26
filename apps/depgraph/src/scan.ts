@@ -20,6 +20,16 @@ const LANGS: Record<string, [string, Style]> = {
 const SKIP = /(^|\/)(node_modules|vendor)\/|(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$|\.min\.(js|css)$|\.d\.ts$/;
 const TEST = /(^|\/)(test|tests|__tests__|e2e|spec|testFixtures)\/|\.(spec|test)\.[cm]?[jt]sx?$|Test\.java$/;
 
+/** True for a path in a third-party directory (`node_modules/`, `vendor/`) or a lock or minified file the scan skips. */
+export function isSkippedPath(id: string): boolean {
+    return SKIP.test(id);
+}
+
+/** True for a test path: a test directory (`test/`, `__tests__/`, `e2e/`, ...) or a test file name (`*.spec.ts`, `*Test.java`). */
+export function isTestPath(id: string): boolean {
+    return TEST.test(id);
+}
+
 /**
  * Code templates: files a product copies or renders rather than runs (exercise templates, project scaffolds). A path is
  * a template when a directory or file name holds a placeholder (`${packageNameFolder}`, `{{cookiecutter.slug}}`) or
@@ -129,7 +139,7 @@ export function scan(repoRoot: string, listed: string[] = trackedFiles(repoRoot)
         if (!def || SKIP.test(id)) continue;
         let text: string;
         try { text = readFileSync(path.join(repoRoot, id), 'utf8'); } catch { continue; }
-        const f: FileNode = { id, lang: def[0], loc: countLoc(text, def[1]), test: TEST.test(id) };
+        const f: FileNode = { id, lang: def[0], loc: countLoc(text, def[1]), test: isTestPath(id) };
         if (isGenerated(text, def[1])) f.generated = true;
         files.push(f);
     }

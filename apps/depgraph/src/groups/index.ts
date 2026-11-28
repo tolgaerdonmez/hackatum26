@@ -4,7 +4,8 @@
  * Order of trust: declared groups (features file, in file order: `parseFeatures`) > directory-name correspondence across feature roots (dirtree.ts) >
  * import-graph placement of leftovers (attach.ts). Each step only sees files the earlier steps left unclaimed.
  * Generated files never get a group. The inference steps (directory and import graph) also skip the other files that
- * `nonFeature` (buckets.ts) names: templates and the top-level CI, scripts, docs and config directories; they see only
+ * `nonFeature` (buckets.ts) names: templates and the CI, scripts, docs and config directories at the top level or
+ * directly below a package root (`packageRoots`, from the tracked build manifests); they see only
  * the edges between the files they may place. A declared group may still claim those files.
  * Every file left without a group gets a non-feature bucket (buckets.ts).
  */
@@ -16,13 +17,16 @@ import { inferFromDirectories } from './dirtree.js';
 import { computeMetrics, cycles } from './metrics.js';
 import { cmp, type State } from './util.js';
 
+export { packageRoots } from './buckets.js';
 export { parseFeatures, type Declared, type DeclaredGroup } from './declared.js';
 export { suggestFeatures } from './suggest.js';
 
-export function buildGroups(files: FileNode[], edges: Edge[], declared?: Declared): GroupResult {
+/** `packageRoots` are the repository's package roots (`packageRoots` in buckets.ts over all tracked paths). */
+export function buildGroups(files: FileNode[], edges: Edge[], declared?: Declared, packageRoots: string[] = []): GroupResult {
     const state: State = { drafts: new Map(), assign: new Map() };
+    const pkgRoots = new Set(packageRoots);
     applyDeclared(files.filter((f) => !f.generated), declared, state);
-    const inferable = files.filter((f) => !nonFeature(f));
+    const inferable = files.filter((f) => !nonFeature(f, pkgRoots));
     const inferableIds = new Set(inferable.map((f) => f.id));
     const roots = inferFromDirectories(inferable, state);
     attachLeftovers(inferable, edges.filter((e) => inferableIds.has(e.from) && inferableIds.has(e.to)), state, roots.map((r) => r.path));
@@ -36,7 +40,7 @@ export function buildGroups(files: FileNode[], edges: Edge[], declared?: Declare
         const g = state.assign.get(f.id);
         if (g === undefined) {
             delete f.group;
-            f.bucket = bucketOf(f, rootPaths);
+            f.bucket = bucketOf(f, rootPaths, pkgRoots);
             unassigned.push(f.id);
         } else {
             f.group = g;

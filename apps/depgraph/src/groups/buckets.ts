@@ -6,24 +6,37 @@
  * | -- | --------- | ------------------------------------------------------------------------------------------------- |
  * | 1  | generated | the scan found a generated-code marker in the file's leading comment block (`FileNode.generated`)  |
  * | 2  | templates | template path: a `${...}` / `{{...}}` placeholder in a name, or a `template(s)/` dir below `resources/` |
- * | 3  | ci        | top-level directory in CI_DIRS (`.github/`, `deployment/`, `docker/`, `helm/`, ...), or a CI file   |
- * |    |           | name anywhere (`Dockerfile*`, `Jenkinsfile*`, `docker-compose*.yml`, `.gitlab-ci*.yml`, ...)        |
- * | 4  | scripts   | top-level directory in SCRIPT_DIRS (`scripts/`, `supporting_scripts/`, `tools/`, `gradle/`, ...)     |
- * | 5  | docs      | top-level directory in DOC_DIRS (`docs/`, `doc/`, `documentation/`)                                 |
- * | 6  | config    | top-level directory in CONFIG_DIRS (`config/`, `conf/`, `.idea/`, `.vscode/`, ...)                   |
+ * | 3  | ci        | home directory in CI_DIRS (`.github/`, `deployment/`, `docker/`, `helm/`, ...), or a CI file name   |
+ * |    |           | anywhere (`Dockerfile*`, `Jenkinsfile*`, `docker-compose*.yml`, `.gitlab-ci*.yml`, ...)             |
+ * | 4  | scripts   | home directory in SCRIPT_DIRS (`scripts/`, `supporting_scripts/`, `tools/`, `gradle/`, ...)          |
+ * | 5  | docs      | home directory in DOC_DIRS (`docs/`, `doc/`, `documentation/`)                                      |
+ * | 6  | config    | home directory in CONFIG_DIRS (`config/`, `conf/`, `.idea/`, `.vscode/`, ...)                        |
  * | 7  | templates | a `template(s)/` directory anywhere                                                               |
  * | 8  | config    | a `resources/` or `liquibase/` directory anywhere                                                  |
  * | 9  | scripts   | shell, PowerShell or batch script, Gradle build script; Python, Ruby or Perl outside feature roots   |
  * | 10 | config    | configuration language (YAML, XML, TOML, properties), `*.config.*` / `*rc.*` file, top-level dotfile |
  * | 11 | other     | anything else (for example test helpers or app shell files no feature claims)                     |
  *
- * Rules 1 to 6 also keep files out of inferred feature groups (`nonFeature`): generated code, templates, and the
- * repository's top-level CI, scripts, docs and config directories are never a product feature, so the directory and
- * import-graph steps skip them. Rules 7 to 10 only label files no step claimed: a `templates/` or `resources/` folder,
- * a YAML file or a Python script inside the product can belong to a feature. Directory names compare case-insensitively.
+ * A home directory (rules 3 to 6) is the top-level directory, or the directory directly below a package root. Rules 3
+ * to 6 test the top-level directory first, then the directories directly below package roots on the file's path.
+ * A package root (`packageRoots`) is a directory other than the repository root that holds a `package.json`,
+ * `pom.xml` or `build.gradle(.kts)` among the tracked files, unless it lies in a test, template or third-party
+ * directory (test fixtures and exercise templates carry their own manifests but are no packages). So
+ * `packages/ui/scripts/` of a monorepo is `scripts`, while a directory deeper down never counts: a Java `config`
+ * package (`src/main/java/app/config/`) or a webapp `charts/` folder stays in its feature.
+ * Limits: these manifests belong to ecosystems that keep source code below `src/` (npm packages often, Maven and
+ * Gradle always), so a folder directly below the package root is rarely product code. Ecosystems whose code sits in
+ * folders directly below the manifest are left out on purpose: Python (`pyproject.toml`, flat layout), Go (`go.mod`)
+ * and C# (`*.csproj`); Godot's `modules/*` have no manifest. A JavaScript package that keeps code directly in a
+ * `config/` or `tools/` folder next to its `package.json` still loses it to the bucket.
+ *
+ * Rules 1 to 6 also keep files out of inferred feature groups (`nonFeature`): generated code, templates, and the CI,
+ * scripts, docs and config home directories are never a product feature, so the directory and import-graph steps
+ * skip them. Rules 7 to 10 only label files no step claimed: a `templates/` or `resources/` folder, a YAML file or a
+ * Python script inside the product can belong to a feature. Directory names compare case-insensitively.
  * `BUCKETS` (types.ts) is the display order.
  */
-import { isTemplatePath } from '../scan.js';
+import { isSkippedPath, isTemplatePath, isTestPath } from '../scan.js';
 import { BUCKETS, type Bucket, type FileNode, type GroupResult } from '../types.js';
 
 export const CI_DIRS = new Set([
@@ -42,14 +55,50 @@ const LOOSE_SCRIPT_FILE = /\.(py|rb|pl)$/i;
 const CONFIG_LANGS = new Set(['YAML', 'XML', 'TOML', 'Properties']);
 const CONFIG_FILE = /(^|\/)[^/]+\.config\.[cm]?[jt]s$|(^|\/)\.[^/]+rc\.[cm]?js$|^\.[^/]+$/;
 
+/** Build manifests that make their directory a package root. */
+const PACKAGE_MANIFEST = /(^|\/)(package\.json|pom\.xml|build\.gradle(\.kts)?)$/;
+
+/**
+ * Package roots of a repository, sorted: every directory other than the repository root that holds a build manifest
+ * (`package.json`, `pom.xml`, `build.gradle(.kts)`) in `tracked` (all tracked paths, not only scanned source files),
+ * except in test, template and third-party directories.
+ */
+export function packageRoots(tracked: Iterable<string>): string[] {
+    const out = new Set<string>();
+    for (const p of tracked) {
+        if (!PACKAGE_MANIFEST.test(p)) continue;
+        const i = p.lastIndexOf('/');
+        if (i < 0) continue; // the repository root: the top-level rules cover it
+        const dir = p.slice(0, i);
+        if (isSkippedPath(`${dir}/`) || isTestPath(`${dir}/`) || isTemplatePath(`${dir}/`)) continue;
+        out.add(dir);
+    }
+    return [...out].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/** Lower-cased names of the directories directly below a package root on a file's path. */
+function packageChildDirs(id: string, roots: ReadonlySet<string>): string[] {
+    if (!roots.size) return [];
+    const parts = id.split('/');
+    const out: string[] = [];
+    // parts[i] must be a directory, so it is never the last part (the file name)
+    for (let i = 1; i < parts.length - 1; i++) if (roots.has(parts.slice(0, i).join('/'))) out.push(parts[i].toLowerCase());
+    return out;
+}
+
 /** Lower-cased top-level directory of a path, or '' for a file at the repository root. */
 function topDir(id: string): string {
     const i = id.indexOf('/');
     return i < 0 ? '' : id.slice(0, i).toLowerCase();
 }
 
-/** Bucket of a file that rules 1 to 6 keep out of inferred feature groups, else undefined. */
-export function nonFeature(f: FileNode): Bucket | undefined {
+const NO_ROOTS: ReadonlySet<string> = new Set();
+
+/**
+ * Bucket of a file that rules 1 to 6 keep out of inferred feature groups, else undefined. `pkgRoots` are the package
+ * roots (`packageRoots`); the directory directly below one is tested after the top-level directory.
+ */
+export function nonFeature(f: FileNode, pkgRoots: ReadonlySet<string> = NO_ROOTS): Bucket | undefined {
     if (f.generated) return 'generated';
     if (isTemplatePath(f.id)) return 'templates';
     const top = topDir(f.id);
@@ -57,12 +106,20 @@ export function nonFeature(f: FileNode): Bucket | undefined {
     if (SCRIPT_DIRS.has(top)) return 'scripts';
     if (DOC_DIRS.has(top)) return 'docs';
     if (CONFIG_DIRS.has(top)) return 'config';
+    const below = packageChildDirs(f.id, pkgRoots);
+    if (below.some((d) => CI_DIRS.has(d))) return 'ci';
+    if (below.some((d) => SCRIPT_DIRS.has(d))) return 'scripts';
+    if (below.some((d) => DOC_DIRS.has(d))) return 'docs';
+    if (below.some((d) => CONFIG_DIRS.has(d))) return 'config';
     return undefined;
 }
 
-/** Bucket of a file without a feature group. `roots` are the feature roots (directory paths) of the directory step. */
-export function bucketOf(f: FileNode, roots: string[]): Bucket {
-    const fixed = nonFeature(f);
+/**
+ * Bucket of a file without a feature group. `roots` are the feature roots (directory paths) of the directory step,
+ * `pkgRoots` the package roots (`packageRoots`).
+ */
+export function bucketOf(f: FileNode, roots: string[], pkgRoots: ReadonlySet<string> = NO_ROOTS): Bucket {
+    const fixed = nonFeature(f, pkgRoots);
     if (fixed) return fixed;
     if (TEMPLATE_DIR.test(f.id)) return 'templates';
     if (RESOURCE_DIR.test(f.id)) return 'config';

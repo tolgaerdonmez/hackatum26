@@ -5,7 +5,7 @@ import { parse as parseYaml, stringify as toYaml } from 'yaml';
 import { scan, trackedFiles } from './scan.js';
 import { defaultIgnorePath, IgnoreError, loadIgnore, matchIgnore, summariseIgnore, type IgnoreSpec } from './ignore.js';
 import { extractImports } from './imports/index.js';
-import { buildGroups, parseFeatures, suggestFeatures, type DeclaredGroup } from './groups/index.js';
+import { buildGroups, packageRoots, parseFeatures, suggestFeatures, type DeclaredGroup } from './groups/index.js';
 import { emitViewer } from './viewer/emit.js';
 import { joinFindings, readFindings, type JoinResult } from './findings.js';
 import { buildArch, sourceBase } from './arch/index.js';
@@ -132,7 +132,8 @@ const edges = imported.edges.filter((e) => kept.has(e.from) && kept.has(e.to));
 const unresolved = imported.unresolved.filter((u) => kept.has(u.from));
 const ignoredSummary = ignore ? summariseIgnore(ignore, tracked, scanned.filter((f) => !kept.has(f.id)).map((f) => ({ id: f.id, loc: f.loc.code })),
     imported.edges.filter((e) => kept.has(e.from) && !kept.has(e.to)).length) : undefined;
-const grouped = time('groups', () => buildGroups(files, edges, declared));
+// Package roots come from every tracked path: the scan keeps source files only, and package.json is not one of them.
+const grouped = time('groups', () => buildGroups(files, edges, declared, packageRoots(tracked)));
 
 const totals: Graph['totals'] = { files: files.length, loc: { code: 0, comment: 0, blank: 0 }, languages: {} };
 for (const f of files) {
