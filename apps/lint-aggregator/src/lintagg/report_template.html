@@ -1,0 +1,909 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>__LINTAGG_TITLE__</title>
+<style>
+:root {
+  color-scheme: light;
+  --bg: #f5f6f8;
+  --surface: #ffffff;
+  --ink: #1b2230;
+  --muted: #586172;
+  --faint: #7d8696;
+  --line: #e0e3e9;
+  --line-strong: #c6ccd6;
+  --accent: #1d55b4;
+  --accent-soft: #e6edfa;
+  --hover: #f1f4f9;
+  --err: #b42525;
+  --err-fill: #d24343;
+  --err-soft: #fbe8e8;
+  --warn: #855600;
+  --warn-fill: #e6a118;
+  --warn-soft: #fcf1d8;
+  --note: #46566f;
+  --note-fill: #8b99ae;
+  --note-soft: #eceff4;
+  --ok: #1b7438;
+  --ok-soft: #e3f3e8;
+  --radius: 6px;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #15191f;
+    --surface: #1c2129;
+    --ink: #e5e8ed;
+    --muted: #a3acba;
+    --faint: #7f8898;
+    --line: #2d343f;
+    --line-strong: #3c4451;
+    --accent: #84aefc;
+    --accent-soft: #1f2d47;
+    --hover: #232a35;
+    --err: #ff8a8a;
+    --err-fill: #e05a5a;
+    --err-soft: #3b2023;
+    --warn: #f2bd55;
+    --warn-fill: #d99b22;
+    --warn-soft: #382e18;
+    --note: #b0bccf;
+    --note-fill: #71819b;
+    --note-soft: #272e3a;
+    --ok: #67cf86;
+    --ok-soft: #1c3325;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+button { font: inherit; color: inherit; }
+h1, h2, h3 { margin: 0; font-weight: 600; letter-spacing: -0.005em; }
+h1 { font-size: 21px; line-height: 1.25; overflow-wrap: anywhere; }
+h2 { font-size: 15px; }
+h3 { font-size: 13px; color: var(--muted); font-weight: 600; }
+.wrap { max-width: 1440px; margin: 0 auto; padding: 0 24px; }
+header.top { background: var(--surface); border-bottom: 1px solid var(--line); }
+header.top .wrap { padding-top: 18px; }
+.meta { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 4px; color: var(--muted); font-size: 13px; }
+.meta code { font-family: var(--mono); font-size: 12px; }
+nav.tabs { display: flex; gap: 2px; margin-top: 14px; overflow-x: auto; scrollbar-width: none; }
+nav.tabs button {
+  border: 0; background: none; padding: 9px 14px 10px; cursor: pointer; color: var(--muted);
+  border-bottom: 2px solid transparent; white-space: nowrap; font-weight: 500;
+}
+nav.tabs button:hover { color: var(--ink); }
+nav.tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
+nav.tabs .count { color: var(--faint); font-weight: 400; margin-left: 6px; font-size: 12px; }
+.filterbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 0; min-height: 46px; }
+.filterbar .label { color: var(--muted); font-size: 13px; margin-right: 2px; }
+.filterbar .hint { color: var(--faint); font-size: 12px; margin-left: 4px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+  border: 1px solid var(--line-strong); background: var(--surface); border-radius: 999px;
+  padding: 2px 4px 2px 10px; font-size: 13px; cursor: pointer;
+}
+.chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 46ch; }
+.chip b { font-weight: 600; }
+.chip .x { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; color: var(--muted); font-size: 14px; line-height: 1; }
+.chip:hover .x { background: var(--hover); color: var(--ink); }
+.linkbtn { border: 0; background: none; color: var(--accent); cursor: pointer; padding: 2px 6px; font-size: 13px; }
+.linkbtn:hover { text-decoration: underline; }
+main { padding-bottom: 48px; }
+section.view[hidden] { display: none; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.panel > header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 14px 16px 8px; flex-wrap: wrap; }
+.panel > header p { margin: 0; color: var(--muted); font-size: 12.5px; }
+.panel .body { padding: 0 16px 14px; }
+.lede { font-size: 17px; line-height: 1.5; max-width: 80ch; margin: 18px 0 6px; }
+.lede strong { font-weight: 650; }
+.sublede { color: var(--muted); margin: 0 0 18px; max-width: 90ch; }
+.alert {
+  border: 1px solid var(--err-fill); background: var(--err-soft); border-radius: var(--radius);
+  padding: 10px 14px; margin: 0 0 16px;
+}
+.alert h2 { font-size: 14px; color: var(--err); }
+.alert ul { margin: 6px 0 0; padding-left: 18px; }
+.alert li { margin: 2px 0; overflow-wrap: anywhere; }
+.notice {
+  border: 1px solid var(--warn-fill); background: var(--warn-soft); border-radius: var(--radius);
+  padding: 8px 12px; margin: 0 0 12px; font-size: 13px;
+}
+.grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.stack { display: grid; gap: 16px; }
+.grid > *, .stack > * { min-width: 0; }
+@media (max-width: 1050px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+.sw-error { background: var(--err-fill); }
+.sw-warning { background: var(--warn-fill); }
+.sw-note { background: var(--note-fill); }
+.bar { display: flex; flex: 1 1 auto; gap: 2px; height: 10px; min-width: 0; }
+.bar i { display: block; height: 100%; border-radius: 2px; min-width: 2px; }
+.bar i:first-child { border-radius: 2px 0 0 2px; }
+.bar i:last-child { border-radius: 0 3px 3px 0; }
+.bar i:only-child { border-radius: 2px 3px 3px 2px; }
+.rank { list-style: none; margin: 0; padding: 0; }
+.rank li { border-top: 1px solid var(--line); }
+.rank li:first-child { border-top: 0; }
+.rank button {
+  display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 2px 10px; width: 100%;
+  text-align: left; background: none; border: 0; padding: 8px 4px; cursor: pointer; border-radius: 4px;
+}
+.rank button:hover { background: var(--hover); }
+.rank .n { color: var(--faint); text-align: right; font-size: 12px; padding-top: 1px; }
+.rank .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rank .val { text-align: right; font-weight: 600; white-space: nowrap; }
+.rank .sub { grid-column: 2 / 4; display: flex; gap: 10px; align-items: center; min-width: 0; color: var(--muted); font-size: 12px; }
+.rank .sub .bar { flex: 1 1 auto; }
+.rank .sub .facts { white-space: nowrap; }
+@media (max-width: 640px) { .rank .sub { flex-wrap: wrap; } .rank .sub .bar { flex: 1 1 100%; } .rank .sub .facts { white-space: normal; } }
+.dir { color: var(--faint); }
+.base { font-weight: 600; }
+.area { color: var(--faint); font-size: 12px; margin-left: 6px; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 14px 0 10px; }
+.toolbar select, .toolbar input[type="search"] {
+  font: inherit; font-size: 13px; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 5px 8px; max-width: 100%;
+}
+.toolbar input[type="search"] { min-width: 260px; flex: 1 1 260px; }
+.toolbar select { max-width: 220px; }
+.seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: var(--radius); overflow: hidden; }
+.seg button { border: 0; background: var(--surface); padding: 5px 10px; cursor: pointer; font-size: 13px; color: var(--muted); }
+.seg button + button { border-left: 1px solid var(--line-strong); }
+.seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--ink); font-weight: 600; }
+.tablewrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { padding: 6px 10px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+thead th { position: sticky; top: 0; background: var(--surface); z-index: 1; font-weight: 600; color: var(--muted); white-space: nowrap; border-bottom-color: var(--line-strong); }
+tbody tr:last-child td { border-bottom: 0; }
+td.num, th.num { text-align: right; white-space: nowrap; }
+th button { border: 0; background: none; padding: 0; cursor: pointer; font-weight: 600; color: inherit; display: inline-flex; gap: 4px; align-items: center; }
+th button::after { content: ""; width: 8px; color: var(--faint); font-size: 10px; }
+th[aria-sort="ascending"] button::after { content: "\25B2"; color: var(--ink); }
+th[aria-sort="descending"] button::after { content: "\25BC"; color: var(--ink); }
+tbody tr.clickable { cursor: pointer; }
+tbody tr.clickable:hover { background: var(--hover); }
+tbody tr[aria-selected="true"] { background: var(--accent-soft); }
+td .rowbtn { border: 0; background: none; padding: 0; cursor: pointer; text-align: left; color: var(--ink); font: inherit; }
+td .rowbtn:hover { color: var(--accent); }
+td.path { min-width: 260px; overflow-wrap: anywhere; }
+td.rule { min-width: 170px; max-width: 320px; }
+td.rule .mono { overflow-wrap: break-word; word-break: normal; }
+td.msg { min-width: 280px; max-width: 640px; overflow-wrap: anywhere; }
+td.mute, .mute { color: var(--muted); }
+.zero { color: var(--faint); }
+.mono { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+.sev { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-size: 12px; font-weight: 600; padding: 1px 7px 1px 5px; border-radius: 4px; }
+.sev::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: currentColor; }
+.sev.error { color: var(--err); background: var(--err-soft); }
+.sev.error::before { border-radius: 50%; background: var(--err-fill); }
+.sev.warning { color: var(--warn); background: var(--warn-soft); }
+.sev.warning::before { background: var(--warn-fill); transform: rotate(45deg) scale(.85); }
+.sev.note { color: var(--note); background: var(--note-soft); }
+.sev.note::before { background: var(--note-fill); height: 3px; border-radius: 1px; }
+.status { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 4px; white-space: nowrap; }
+.status.ok { color: var(--ok); background: var(--ok-soft); }
+.status.skipped { color: var(--note); background: var(--note-soft); }
+.status.failed { color: var(--err); background: var(--err-soft); }
+.pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 2px; color: var(--muted); font-size: 13px; }
+.pager button { border: 1px solid var(--line-strong); background: var(--surface); border-radius: var(--radius); padding: 4px 12px; cursor: pointer; }
+.pager button:disabled { opacity: .45; cursor: default; }
+.empty { padding: 28px 16px; color: var(--muted); text-align: center; }
+.small { font-size: 12px; color: var(--muted); }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; font-size: 13px; margin: 0; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; }
+footer.foot { color: var(--faint); font-size: 12px; margin-top: 28px; }
+@media (max-width: 640px) {
+  .wrap { padding: 0 12px; }
+  .lede { font-size: 15.5px; }
+  .toolbar input[type="search"] { min-width: 0; }
+  .toolbar select { max-width: 100%; flex: 1 1 140px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rank button, tbody tr.clickable, .chip { transition: background-color .12s; }
+}
+@media (forced-colors: active) {
+  .bar i, .sev::before, .legend i { forced-color-adjust: none; border: 1px solid CanvasText; }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <h1 id="title">Lint report</h1>
+    <div class="meta" id="meta"></div>
+    <nav class="tabs" role="tablist" aria-label="Report views" id="tabs"></nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="filterbar" id="filterbar" aria-live="polite"></div>
+  <noscript><p class="notice">This report needs JavaScript to show its tables. The data is embedded in the page source.</p></noscript>
+  <section class="view" id="view-overview" role="tabpanel" aria-labelledby="tab-overview"></section>
+  <section class="view" id="view-modules" role="tabpanel" aria-labelledby="tab-modules" hidden></section>
+  <section class="view" id="view-files" role="tabpanel" aria-labelledby="tab-files" hidden></section>
+  <section class="view" id="view-findings" role="tabpanel" aria-labelledby="tab-findings" hidden></section>
+  <section class="view" id="view-rules" role="tabpanel" aria-labelledby="tab-rules" hidden></section>
+  <footer class="foot" id="foot"></footer>
+</main>
+<script type="application/json" id="lintagg-data">/*__LINTAGG_DATA__*/</script>
+<script>
+(function () {
+  "use strict";
+  var D = JSON.parse(document.getElementById("lintagg-data").textContent);
+  var SEV = D.severities, SEV_LABEL = ["Error", "Warning", "Note"], SEV_PLURAL = ["errors", "warnings", "notes"];
+  var W = D.weights, PAGE = 100;
+  var nf = new Intl.NumberFormat("en-US");
+  var nf1 = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
+  var nf2 = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+
+  // ------------------------------------------------------------ data access
+  // Rollup:  [files, nloc, maxCcn, [e,w,n], score, density, byBackend[], byCategory[], byOther[], filesWithFindings]
+  // File:    [path, module, isTest, language, nloc, maxCcn, [e,w,n], score, density, byOther[], byBackend[], functions]
+  // Rule:    [backend, ruleset, rule, severity, category, url, count, production, test, files]
+  // Finding: [file, line, rule, severity, category, message]
+  var FILES = D.files, MODS = D.modules, RULES = D.rules, FIND = D.findings, MSG = D.messages;
+  var fileByPath = {}, modByPath = {}, ruleKeys = [], ruleByKey = {};
+  FILES.forEach(function (f, i) { fileByPath[f[0]] = i; });
+  MODS.forEach(function (m, i) { modByPath[m[0]] = i; });
+  RULES.forEach(function (r, i) {
+    var k = D.backends[r[0]] + ":" + r[2];
+    ruleKeys.push(k);
+    if (!(k in ruleByKey)) ruleByKey[k] = [];
+    ruleByKey[k].push(i);
+  });
+  var lower = {};
+  function lowered(name, arr, pick) {
+    if (!lower[name]) lower[name] = arr.map(function (x) { return String(pick ? pick(x) : x).toLowerCase(); });
+    return lower[name];
+  }
+  var ranks = {};
+  function rankOf(name, arr, pick) {
+    if (!ranks[name]) {
+      var idx = arr.map(function (_, i) { return i; });
+      var val = arr.map(function (x) { return String(pick ? pick(x) : x); });
+      idx.sort(function (a, b) { return val[a] < val[b] ? -1 : val[a] > val[b] ? 1 : a - b; });
+      var r = new Int32Array(arr.length);
+      idx.forEach(function (v, i) { r[v] = i; });
+      ranks[name] = r;
+    }
+    return ranks[name];
+  }
+
+  // ------------------------------------------------------------ helpers
+  function el(tag, props) {
+    var node = document.createElement(tag);
+    if (props) for (var k in props) {
+      var v = props[k];
+      if (v === null || v === undefined || v === false) continue;
+      if (k === "class") node.className = v;
+      else if (k === "text") node.textContent = v;
+      else if (k.slice(0, 2) === "on") node.addEventListener(k.slice(2), v);
+      else node.setAttribute(k, v === true ? "" : v);
+    }
+    for (var i = 2; i < arguments.length; i++) add(node, arguments[i]);
+    return node;
+  }
+  function add(node, child) {
+    if (child === null || child === undefined || child === false) return;
+    if (Array.isArray(child)) { child.forEach(function (c) { add(node, c); }); return; }
+    node.appendChild(typeof child === "object" ? child : document.createTextNode(String(child)));
+  }
+  function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); return node; }
+  function fmt(n) { return n === null || n === undefined ? "–" : nf.format(n); }
+  function fmt1(n) { return n === null || n === undefined ? "–" : nf1.format(n); }
+  function fmt2(n) { return n === null || n === undefined ? "–" : nf2.format(n); }
+  function sum(a) { var s = 0; for (var i = 0; i < a.length; i++) s += a[i]; return s; }
+  function score(sev) { return W[0] * sev[0] + W[1] * sev[1] + W[2] * sev[2]; }
+  function plural(n, one, many) { return fmt(n) + " " + (n === 1 ? one : many); }
+  function safeUrl(u) { return typeof u === "string" && /^https?:\/\//i.test(u) ? u : null; }
+  function sourceUrl(path, line) {
+    var remote = safeUrl(D.target.remote);
+    if (!remote || !D.target.commit) return null;
+    var p = path.split("/").map(encodeURIComponent).join("/");
+    return remote + "/blob/" + encodeURIComponent(D.target.commit) + "/" + p + (line > 0 ? "#L" + line : "");
+  }
+  function extLink(url, children, cls, label) {
+    var safe = safeUrl(url);
+    if (!safe) return el("span", { class: cls }, children);
+    return el("a", { href: safe, target: "_blank", rel: "noopener noreferrer", class: cls, title: label || null }, children);
+  }
+  function pathParts(path) {
+    var i = path.lastIndexOf("/");
+    return [el("span", { class: "dir", text: i >= 0 ? path.slice(0, i + 1) : "" }), el("span", { class: "base", text: path.slice(i + 1) })];
+  }
+  function sevBadge(i) { return el("span", { class: "sev " + SEV[i], text: SEV_LABEL[i] }); }
+  function cnt(n, cls) { return el("td", { class: "num" + (n ? "" : " zero") + (cls ? " " + cls : ""), text: fmt(n) }); }
+  function bar(sev, max, title) {
+    var b = el("span", { class: "bar", role: "img", "aria-label": title || null, title: title || null });
+    if (!max) return b;
+    var drawn = 0;
+    for (var i = 0; i < 3; i++) {
+      var w = W[i] * sev[i] / max * 100;
+      if (sev[i] > 0 && w >= 0.5) { b.appendChild(el("i", { class: "sw-" + SEV[i], style: "width:" + w.toFixed(2) + "%" })); drawn++; }
+    }
+    if (!drawn && score(sev) > 0) {
+      var top = sev[0] ? 0 : sev[1] ? 1 : 2;
+      b.appendChild(el("i", { class: "sw-" + SEV[top], style: "width:2px;flex:none" }));
+    }
+    var rest = 100 - score(sev) / max * 100;
+    if (rest > 0.5) b.appendChild(el("i", { style: "flex:1 1 auto;background:transparent;min-width:0" }));
+    return b;
+  }
+  function sevTitle(sev) {
+    return [0, 1, 2].map(function (i) { return plural(sev[i], SEV_LABEL[i].toLowerCase(), SEV_PLURAL[i]); }).join(", ");
+  }
+  function legend() {
+    return el("div", { class: "legend", "aria-hidden": "true" }, [0, 1, 2].map(function (i) {
+      return el("span", null, el("i", { class: "sw-" + SEV[i] }), SEV_LABEL[i] + " ×" + W[i]);
+    }));
+  }
+  function moduleName(m) { return MODS[m][1]; }
+  function moduleLabel(m) { return MODS[m][2] ? MODS[m][1] + " (" + MODS[m][2] + ")" : MODS[m][1]; }
+
+  // ------------------------------------------------------------ state and URL hash
+  var VIEWS = [["overview", "Overview"], ["modules", "Modules"], ["files", "Files"], ["findings", "Findings"], ["rules", "Rules"]];
+  var FILTERS = ["module", "file", "scope", "backend", "ruleset", "severity", "category", "rule", "q"];
+  var SORT_DEFAULT = { findings: "priority:asc", files: "score:desc", modules: "score:desc", rules: "count:desc" };
+  var S = { view: "overview", fq: "", sort: {}, page: { findings: 0, files: 0, modules: 0, rules: 0 } };
+  FILTERS.forEach(function (k) { S[k] = ""; });
+
+  function readHash() {
+    var p = new URLSearchParams(location.hash.replace(/^#/, ""));
+    var view = p.get("view") || "overview";
+    S.view = VIEWS.some(function (v) { return v[0] === view; }) ? view : "overview";
+    FILTERS.forEach(function (k) { S[k] = p.get(k) || ""; });
+    S.fq = p.get("fq") || "";
+    Object.keys(SORT_DEFAULT).forEach(function (v) { S.sort[v] = p.get("sort-" + v) || SORT_DEFAULT[v]; });
+  }
+  function hashString() {
+    var p = new URLSearchParams();
+    if (S.view !== "overview") p.set("view", S.view);
+    FILTERS.forEach(function (k) { if (S[k]) p.set(k, S[k]); });
+    if (S.fq) p.set("fq", S.fq);
+    Object.keys(SORT_DEFAULT).forEach(function (v) { if (S.sort[v] && S.sort[v] !== SORT_DEFAULT[v]) p.set("sort-" + v, S.sort[v]); });
+    var s = p.toString();
+    return s ? "#" + s : "";
+  }
+  function commit(push) {
+    var h = hashString();
+    if (h !== location.hash && !(h === "" && location.hash === "#")) {
+      var url = h || location.pathname + location.search;
+      try { if (push) history.pushState(null, "", url); else history.replaceState(null, "", url); }
+      catch (e) { location.hash = h; }
+    }
+    render();
+  }
+  function setFilter(key, value, view) {
+    S[key] = S[key] === value && !view ? "" : value;
+    S.page.findings = S.page.files = S.page.rules = 0;
+    if (view) S.view = view;
+    commit(true);
+  }
+  function go(view) { S.view = view; commit(true); }
+  window.addEventListener("popstate", function () { readHash(); render(); });
+  window.addEventListener("hashchange", function () { readHash(); render(); });
+
+  // ------------------------------------------------------------ filtering
+  function filterSpec() {
+    var f = {
+      sev: S.severity ? SEV.indexOf(S.severity) : -2,
+      cat: S.category ? D.categories.indexOf(S.category) : -2,
+      backend: S.backend ? D.backends.indexOf(S.backend) : -2,
+      ruleset: S.ruleset ? D.rulesets.indexOf(S.ruleset) : -2,
+      rule: S.rule || "",
+      module: S.module ? (S.module in modByPath ? modByPath[S.module] : -1) : -2,
+      file: S.file ? (S.file in fileByPath ? fileByPath[S.file] : -1) : -2,
+      scope: S.scope === "test" ? 1 : S.scope === "production" ? 0 : -2,
+      q: S.q.trim().toLowerCase()
+    };
+    return f;
+  }
+  var findCache = { key: null, rows: null };
+  function filteredFindings() {
+    var f = filterSpec(), key = JSON.stringify(f);
+    if (findCache.key === key) return findCache.rows;
+    var lp = f.q ? lowered("path", FILES, function (x) { return x[0]; }) : null;
+    var lr = f.q ? lowered("rule", RULES, function (x) { return x[2]; }) : null;
+    var lm = f.q ? lowered("msg", MSG) : null;
+    var out = [];
+    for (var i = 0; i < FIND.length; i++) {
+      var r = FIND[i];
+      if (f.sev !== -2 && r[3] !== f.sev) continue;
+      if (f.cat !== -2 && r[4] !== f.cat) continue;
+      var rule = RULES[r[2]];
+      if (f.backend !== -2 && rule[0] !== f.backend) continue;
+      if (f.ruleset !== -2 && rule[1] !== f.ruleset) continue;
+      if (f.rule && ruleKeys[r[2]] !== f.rule) continue;
+      if (f.file !== -2 && r[0] !== f.file) continue;
+      var file = FILES[r[0]];
+      if (f.module !== -2 && file[1] !== f.module) continue;
+      if (f.scope !== -2 && file[2] !== f.scope) continue;
+      if (f.q && lp[r[0]].indexOf(f.q) < 0 && lr[r[2]].indexOf(f.q) < 0 && lm[r[5]].indexOf(f.q) < 0) continue;
+      out.push(i);
+    }
+    findCache = { key: key, rows: out };
+    return out;
+  }
+  function filteredFiles() {
+    var f = filterSpec(), q = S.fq.trim().toLowerCase(), out = [];
+    var lp = q ? lowered("path", FILES, function (x) { return x[0]; }) : null;
+    for (var i = 0; i < FILES.length; i++) {
+      var r = FILES[i];
+      if (f.module !== -2 && r[1] !== f.module) continue;
+      if (f.scope !== -2 && r[2] !== f.scope) continue;
+      if (f.file !== -2 && i !== f.file) continue;
+      if (q && lp[i].indexOf(q) < 0) continue;
+      out.push(i);
+    }
+    return out;
+  }
+  function findingFiltersActive() {
+    return ["backend", "ruleset", "severity", "category", "rule", "q"].some(function (k) { return S[k]; });
+  }
+
+  // ------------------------------------------------------------ chrome
+  function renderHeader() {
+    var t = D.target;
+    document.title = "Lint report: " + t.name;
+    document.getElementById("title").textContent = t.name;
+    var meta = clear(document.getElementById("meta"));
+    if (t.commit) {
+      var c = el("code", { text: t.commit.slice(0, 12), title: t.commit });
+      var remote = safeUrl(t.remote);
+      add(meta, el("span", null, "Commit ", remote ? extLink(remote + "/tree/" + encodeURIComponent(t.commit), c) : c));
+    }
+    if (safeUrl(t.remote)) add(meta, el("span", null, extLink(t.remote, t.remote.replace(/^https?:\/\//i, ""))));
+    var langs = Object.keys(D.sourceFiles).map(function (k) { return fmt(D.sourceFiles[k]) + " " + k; });
+    if (langs.length) add(meta, el("span", { text: langs.join(", ") + " files" }));
+    add(meta, el("span", { text: "Scored ruleset: " + D.scoreRuleset }));
+  }
+  function renderTabs(counts) {
+    var nav = clear(document.getElementById("tabs"));
+    VIEWS.forEach(function (v, i) {
+      var b = el("button", {
+        role: "tab", id: "tab-" + v[0], "aria-selected": S.view === v[0] ? "true" : "false",
+        "aria-controls": "view-" + v[0], tabindex: S.view === v[0] ? "0" : "-1",
+        onclick: function () { go(v[0]); },
+        onkeydown: function (e) {
+          var d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+          if (!d) return;
+          e.preventDefault();
+          var next = VIEWS[(i + d + VIEWS.length) % VIEWS.length][0];
+          go(next);
+          var t = document.getElementById("tab-" + next);
+          if (t) t.focus();
+        }
+      }, v[1], counts[v[0]] !== undefined ? el("span", { class: "count", text: counts[v[0]] }) : null);
+      nav.appendChild(b);
+    });
+  }
+  var CHIP_LABEL = { module: "Module", file: "File", scope: "Code", backend: "Backend", ruleset: "Ruleset", severity: "Severity", category: "Category", rule: "Rule", q: "Text" };
+  function chipValue(k) {
+    if (k === "module" && S.module in modByPath) return moduleLabel(modByPath[S.module]);
+    if (k === "scope") return S.scope === "test" ? "test code" : S.scope === "production" ? "production code" : S.scope;
+    if (k === "q") return "“" + S.q + "”";
+    return S[k];
+  }
+  function renderFilterbar() {
+    var bar = clear(document.getElementById("filterbar"));
+    var active = FILTERS.filter(function (k) { return S[k]; });
+    if (!active.length) {
+      add(bar, el("span", { class: "label", text: S.view === "overview" ? "Click a module, file or rule to filter the report." : "No filters. Click a module, file or rule, or use the controls below." }));
+      return;
+    }
+    add(bar, el("span", { class: "label", text: "Filters" }));
+    active.forEach(function (k) {
+      add(bar, el("button", {
+        class: "chip", type: "button", "aria-label": "Remove filter " + CHIP_LABEL[k] + " " + chipValue(k),
+        onclick: function () { S[k] = ""; S.page.findings = S.page.files = S.page.rules = 0; commit(true); }
+      }, el("span", null, CHIP_LABEL[k] + ": ", el("b", { text: chipValue(k) })), el("span", { class: "x", "aria-hidden": "true", text: "×" })));
+    });
+    add(bar, el("button", { class: "linkbtn", type: "button", text: "Clear all", onclick: function () {
+      FILTERS.forEach(function (k) { S[k] = ""; }); S.page.findings = S.page.files = S.page.rules = 0; commit(true);
+    } }));
+    var hint = { overview: "The overview always shows the whole scan.", modules: "Modules use the code filter.", files: "Files use the module, file and code filters." }[S.view];
+    if (hint) add(bar, el("span", { class: "hint", text: hint }));
+  }
+
+  // ------------------------------------------------------------ generic sortable, paginated table
+  function sortState(view) { var s = (S.sort[view] || SORT_DEFAULT[view]).split(":"); return { key: s[0], dir: s[1] === "desc" ? "desc" : "asc" }; }
+  function headerRow(view, cols) {
+    var st = sortState(view);
+    return el("thead", null, el("tr", null, cols.map(function (c) {
+      var sorted = c.sort && st.key === c.sort;
+      var th = el("th", { class: c.num ? "num" : null, scope: "col", "aria-sort": sorted ? (st.dir === "asc" ? "ascending" : "descending") : (c.sort ? "none" : null), title: c.title || null });
+      if (!c.sort) { th.textContent = c.label; return th; }
+      th.appendChild(el("button", { type: "button", onclick: function () {
+        var dir = sorted ? (st.dir === "asc" ? "desc" : "asc") : (c.num ? "desc" : "asc");
+        S.sort[view] = c.sort + ":" + dir; S.page[view] = 0; commit(false);
+      } }, c.label));
+      return th;
+    })));
+  }
+  function pager(view, total, label) {
+    var page = Math.min(S.page[view], Math.max(0, Math.ceil(total / PAGE) - 1));
+    S.page[view] = page;
+    var from = total ? page * PAGE + 1 : 0, to = Math.min(total, (page + 1) * PAGE);
+    var div = el("div", { class: "pager" });
+    add(div, el("span", { text: total ? fmt(from) + "–" + fmt(to) + " of " + plural(total, label[0], label[1]) : "No " + label[1] }));
+    if (total > PAGE) {
+      add(div, el("span", null,
+        el("button", { type: "button", disabled: page === 0, onclick: function () { S.page[view]--; render(); scrollTop(view); } }, "Previous"), " ",
+        el("button", { type: "button", disabled: to >= total, onclick: function () { S.page[view]++; render(); scrollTop(view); } }, "Next")));
+    }
+    return { node: div, start: page * PAGE, end: to };
+  }
+  function scrollTop(view) { var v = document.getElementById("view-" + view); if (v && v.getBoundingClientRect().top < 0) v.scrollIntoView(); }
+  function sortRows(rows, cmp, dir) {
+    var m = dir === "desc" ? -1 : 1;
+    rows.sort(function (a, b) { return m * cmp(a, b) || a - b; });
+    return rows;
+  }
+  function numCmp(get) {
+    return function (a, b) {
+      var x = get(a), y = get(b);
+      if (x === y) return 0;
+      if (x === null || x === undefined) return -1;
+      if (y === null || y === undefined) return 1;
+      return x < y ? -1 : 1;
+    };
+  }
+
+  // ------------------------------------------------------------ overview
+  function renderOverview(root) {
+    var T = D.totals, sev = T.severity;
+    var runsBad = D.runs.filter(function (r) { return r[4] !== "ok"; });
+    if (runsBad.length) {
+      add(root, el("div", { class: "alert", role: "alert" },
+        el("h2", { text: "Incomplete scan: " + plural(runsBad.length, "backend run", "backend runs") + " did not finish. Their findings are missing from every number in this report." }),
+        el("ul", null, runsBad.map(function (r) {
+          return el("li", null, el("span", { class: "status " + r[4], text: r[4] === "failed" ? "Failed" : "Skipped" }), " ",
+            el("b", { text: r[0] + " / " + r[1] }), r[5] ? ": " + r[5] : "");
+        }))));
+    }
+    var lede = el("p", { class: "lede" });
+    add(lede, [el("strong", { text: fmt(T.scored) }), " findings in the ", D.scoreRuleset, " ruleset across ", fmt(T.files), " files: ",
+      el("strong", { text: plural(sev[0], "error", "errors") }), ", ", plural(sev[1], "warning", "warnings"), " and ", plural(sev[2], "note", "notes"), "."]);
+    add(root, lede);
+    var sub = [];
+    sub.push(fmt(sum(T.production)) + " in production code, " + fmt(sum(T.test)) + " in test code.");
+    if (T.filesWithMetrics) sub.push("Score " + fmt1(T.score) + " over " + fmt(T.nloc) + " lines of code: " + fmt2(T.density) + " per 1,000 lines.");
+    D.otherRulesets.forEach(function (r) { sub.push("The " + r + " ruleset adds " + fmt(T.byRuleset[r] || 0) + " findings, shown separately and not scored."); });
+    add(root, el("p", { class: "sublede", text: sub.join(" ") }));
+
+    var grid = el("div", { class: "grid" });
+    var left = el("div", { class: "stack" }), right = el("div", { class: "stack" });
+    add(grid, [left, right]);
+    add(root, grid);
+
+    // Where to start: hotspots, or the top production files when there are no metrics.
+    var hs = D.hotspots.slice(0, 10), usingHot = hs.length > 0;
+    var items = usingHot ? hs.map(function (h) { return h[0]; }) : FILES.map(function (_, i) { return i; })
+      .filter(function (i) { return !FILES[i][2] && FILES[i][7] > 0; })
+      .sort(function (a, b) { return FILES[b][7] - FILES[a][7] || (FILES[a][0] < FILES[b][0] ? -1 : 1); }).slice(0, 10);
+    var maxS = Math.max.apply(null, [1].concat(items.map(function (i) { return FILES[i][7]; })));
+    var p1 = el("section", { class: "panel" }, el("header", null, el("h2", { text: "Fix first: production files" }),
+      el("p", { text: usingHot ? "High on findings and complexity together. Bars show the score by severity." : "Highest score. No complexity metrics in this scan." })));
+    var list = el("ol", { class: "rank" });
+    items.forEach(function (fi, n) {
+      var f = FILES[fi];
+      var facts = "score " + fmt1(f[7]) + (f[5] !== null ? ", max complexity " + fmt(f[5]) : "") + (f[4] !== null ? ", " + fmt(f[4]) + " lines" : "");
+      add(list, el("li", null, el("button", { type: "button", title: "Show findings in " + f[0], onclick: function () { setFilter("file", f[0], "findings"); } },
+        el("span", { class: "n", text: n + 1 }), el("span", { class: "name" }, el("span", { class: "base", text: f[0].slice(f[0].lastIndexOf("/") + 1) }), el("span", { class: "area", text: f[0].slice(0, Math.max(f[0].lastIndexOf("/"), 0)) })),
+        el("span", { class: "val", text: usingHot ? fmt1(hs[n][1]) : fmt1(f[7]), title: usingHot ? "Hotspot index 0 to 100" : "Score" }),
+        el("span", { class: "sub" }, bar(f[6], maxS, sevTitle(f[6])), el("span", { class: "facts", text: moduleName(f[1]) + ", " + facts })))));
+    });
+    add(p1, el("div", { class: "body" }, items.length ? [legend(), list] : el("p", { class: "empty", text: "No findings in production code." }),
+      usingHot ? el("p", { class: "small", text: D.hotspotFormula + "." }) : null));
+    add(left, p1);
+
+    // Top modules chart.
+    var mods = D.modulesProduction.filter(function (m) { return MODS[m][4][4] > 0; }).slice(0, 12);
+    var maxM = Math.max.apply(null, [1].concat(mods.map(function (m) { return MODS[m][4][4]; })));
+    var p2 = el("section", { class: "panel" }, el("header", null, el("h2", { text: "Modules with the highest score (production)" }),
+      el("p", { text: "Click a module to see its findings." })));
+    var ml = el("ol", { class: "rank" });
+    mods.forEach(function (m, n) {
+      var r = MODS[m][4];
+      add(ml, el("li", null, el("button", { type: "button", title: "Show findings in module " + MODS[m][0], onclick: function () { setFilter("module", MODS[m][0], "findings"); } },
+        el("span", { class: "n", text: n + 1 }), el("span", { class: "name" }, el("span", { class: "base", text: MODS[m][1] }), MODS[m][2] ? el("span", { class: "area", text: MODS[m][2] }) : null),
+        el("span", { class: "val", text: fmt1(r[4]) }),
+        el("span", { class: "sub" }, bar(r[3], maxM, sevTitle(r[3])), el("span", { class: "facts", text: fmt(r[0]) + " files" + (r[5] !== null ? ", density " + fmt1(r[5]) : "") })))));
+    });
+    add(p2, el("div", { class: "body" }, mods.length ? [legend(), ml] : el("p", { class: "empty", text: "No findings in production code." })));
+    add(left, p2);
+
+    // Runs.
+    var rt = el("table", null, el("thead", null, el("tr", null, ["Backend", "Ruleset", "Tool", "Status", "Files", "Findings"].map(function (h, i) {
+      return el("th", { class: i >= 4 ? "num" : null, scope: "col", text: h });
+    }))), el("tbody", null, D.runs.map(function (r) {
+      return el("tr", null, el("td", { text: r[0] }), el("td", { text: r[1] }), el("td", { class: "mute", text: (r[2] || "") + (r[3] ? " " + r[3] : "") }),
+        el("td", null, el("span", { class: "status " + r[4], text: r[4] === "ok" ? "OK" : r[4] === "failed" ? "Failed" : "Skipped" }), r[5] ? el("div", { class: "small", text: r[5] }) : null),
+        cnt(r[6]), cnt(r[7]));
+    })));
+    add(right, el("section", { class: "panel" }, el("header", null, el("h2", { text: "Backend runs" })), el("div", { class: "body" }, el("div", { style: "overflow-x:auto" }, rt))));
+
+    // Totals by backend and category.
+    function totalsTable(title, key, rows, filterKey) {
+      var max = Math.max.apply(null, [1].concat(rows.map(function (r) { return score(r[1]); })));
+      var t = el("table", null, el("thead", null, el("tr", null, el("th", { scope: "col", text: key }),
+        el("th", { class: "num", scope: "col", text: "Errors" }), el("th", { class: "num", scope: "col", text: "Warnings" }),
+        el("th", { class: "num", scope: "col", text: "Notes" }), el("th", { scope: "col", text: "Score", style: "width:30%" }))),
+        el("tbody", null, rows.map(function (r) {
+          return el("tr", { class: "clickable", onclick: function () { setFilter(filterKey, r[0], "findings"); } },
+            el("td", null, el("button", { type: "button", class: "rowbtn", text: r[0], title: "Show " + r[0] + " findings" })),
+            cnt(r[1][0]), cnt(r[1][1]), cnt(r[1][2]),
+            el("td", null, el("span", { style: "display:flex;gap:8px;align-items:center" }, bar(r[1], max, sevTitle(r[1])), el("span", { class: "small", text: fmt1(score(r[1])) }))));
+        })));
+      return el("section", { class: "panel" }, el("header", null, el("h2", { text: title }), el("p", { text: D.scoreRuleset + " ruleset" })),
+        el("div", { class: "body" }, el("div", { style: "overflow-x:auto" }, t)));
+    }
+    if (T.byBackend.length) add(right, totalsTable("Findings by backend", "Backend", T.byBackend, "backend"));
+    if (T.byCategory.length) add(right, totalsTable("Findings by category", "Category", T.byCategory.slice().sort(function (a, b) { return score(b[1]) - score(a[1]) || (a[0] < b[0] ? -1 : 1); }), "category"));
+
+    // Top rules.
+    var top = RULES.map(function (_, i) { return i; }).filter(function (i) { return D.rulesets[RULES[i][1]] === D.scoreRuleset; }).slice(0, 8);
+    if (top.length) {
+      var rl = el("ol", { class: "rank" });
+      top.forEach(function (ri, n) {
+        var r = RULES[ri];
+        add(rl, el("li", null, el("button", { type: "button", title: "Show findings of rule " + r[2], onclick: function () { setFilter("rule", ruleKeys[ri], "findings"); } },
+          el("span", { class: "n", text: n + 1 }), el("span", { class: "name" }, el("span", { class: "base", text: r[2] }), el("span", { class: "area", text: D.backends[r[0]] })),
+          el("span", { class: "val", text: fmt(r[6]) }),
+          el("span", { class: "sub" }, sevBadge(r[3]), el("span", { class: "facts", text: D.categories[r[4]] + ", " + plural(r[9], "file", "files") })))));
+      });
+      add(right, el("section", { class: "panel" }, el("header", null, el("h2", { text: "Most frequent rules" }), el("p", null, el("button", { class: "linkbtn", type: "button", text: "All rules", onclick: function () { go("rules"); } }))),
+        el("div", { class: "body" }, rl)));
+    }
+  }
+
+  // ------------------------------------------------------------ modules
+  function renderModules(root) {
+    var part = S.scope === "test" ? 5 : S.scope === "production" ? 4 : 3;
+    var tb = el("div", { class: "toolbar" }, scopeSwitch(), el("span", { class: "small", text: D.moduleMode === "auto" ? "Modules are detected from the directory tree." : "Modules are the first " + D.moduleMode.split(" ")[1] + " directories." }));
+    add(root, tb);
+    var rows = MODS.map(function (_, i) { return i; }).filter(function (i) { return MODS[i][part][0] > 0; });
+    var st = sortState("modules");
+    var get = {
+      name: null, files: function (i) { return MODS[i][part][0]; }, nloc: function (i) { return MODS[i][part][1]; },
+      ccn: function (i) { return MODS[i][part][2]; }, e: function (i) { return MODS[i][part][3][0]; }, w: function (i) { return MODS[i][part][3][1]; },
+      n: function (i) { return MODS[i][part][3][2]; }, score: function (i) { return MODS[i][part][4]; }, density: function (i) { return MODS[i][part][5]; }
+    };
+    D.otherRulesets.forEach(function (r, k) { get["o" + k] = function (i) { return MODS[i][part][8][k]; }; });
+    var cmp = st.key === "name" ? function (a, b) { var r = rankOf("modpath", MODS, function (m) { return m[1] + "\u0000" + m[0]; }); return r[a] - r[b]; } : numCmp(get[st.key] || get.score);
+    sortRows(rows, cmp, st.dir);
+    var maxS = Math.max.apply(null, [1].concat(rows.map(function (i) { return MODS[i][part][4]; })));
+    var cols = [{ label: "Module", sort: "name" }, { label: "Files", sort: "files", num: 1 }, { label: "nloc", sort: "nloc", num: 1, title: "Lines of code without blanks and comments" },
+      { label: "Max CCN", sort: "ccn", num: 1, title: "Highest cyclomatic complexity of a function" }, { label: "Errors", sort: "e", num: 1 }, { label: "Warnings", sort: "w", num: 1 },
+      { label: "Notes", sort: "n", num: 1 }, { label: "Score", sort: "score", num: 1 }, { label: "Density", sort: "density", num: 1, title: "Score per 1,000 lines of code" }]
+      .concat(D.otherRulesets.map(function (r, k) { return { label: r, sort: "o" + k, num: 1, title: "Findings of the " + r + " ruleset (not scored)" }; }))
+      .concat([{ label: "" }]);
+    var body = el("tbody");
+    rows.forEach(function (i) {
+      var m = MODS[i], r = m[part], selected = S.module === m[0];
+      var toggle = function () { setFilter("module", m[0]); };
+      add(body, el("tr", { class: "clickable", "aria-selected": selected ? "true" : "false", onclick: toggle },
+        el("td", null, el("button", { type: "button", class: "rowbtn", "aria-pressed": selected ? "true" : "false", title: m[0], onclick: function (e) { e.stopPropagation(); toggle(); } },
+          el("span", { class: "base", text: m[1] }), m[2] ? el("span", { class: "area", text: m[2] }) : null)),
+        cnt(r[0]), el("td", { class: "num", text: fmt(r[1]) }), el("td", { class: "num", text: fmt(r[2]) }), cnt(r[3][0]), cnt(r[3][1]), cnt(r[3][2]),
+        el("td", { class: "num" }, el("b", { text: fmt1(r[4]) })), el("td", { class: "num", text: fmt2(r[5]) }),
+        D.otherRulesets.map(function (_, k) { return cnt(r[8][k]); }),
+        el("td", { style: "min-width:120px;vertical-align:middle" }, bar(r[3], maxS, sevTitle(r[3])))));
+    });
+    add(root, el("div", { class: "tablewrap" }, el("table", null, headerRow("modules", cols), body)));
+    if (!rows.length) add(root, el("p", { class: "empty", text: "No modules with " + (S.scope || "any") + " code." }));
+    var sel = S.module in modByPath ? modByPath[S.module] : -1;
+    add(root, el("p", { class: "small", text: sel >= 0 ? "Selected: " + MODS[sel][0] + ". The Files, Findings and Rules views now show this module only." : "Click a module to filter the Files, Findings and Rules views. " + D.formula + "." }));
+  }
+  function scopeSwitch() {
+    var opts = [["", "All code"], ["production", "Production"], ["test", "Test"]];
+    return el("span", { class: "seg", role: "group", "aria-label": "Code" }, opts.map(function (o) {
+      return el("button", { type: "button", "aria-pressed": S.scope === o[0] ? "true" : "false", onclick: function () { S.scope = o[0]; S.page.findings = S.page.files = S.page.rules = 0; commit(true); } }, o[1]);
+    }));
+  }
+
+  // ------------------------------------------------------------ files
+  var searchTimer = null;
+  function searchBox(key, placeholder, label) {
+    var input = el("input", { type: "search", value: S[key], placeholder: placeholder, "aria-label": label, id: "search-" + key });
+    input.addEventListener("input", function () {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(function () {
+        S[key] = input.value; S.page.findings = S.page.files = S.page.rules = 0;
+        commit(false);
+        var again = document.getElementById("search-" + key);
+        if (again) { again.focus(); try { again.setSelectionRange(again.value.length, again.value.length); } catch (e) { /* ignore */ } }
+      }, 180);
+    });
+    return input;
+  }
+  function renderFiles(root) {
+    add(root, el("div", { class: "toolbar" }, searchBox("fq", "Search file paths", "Search file paths"), scopeSwitch()));
+    var rows = filteredFiles(), st = sortState("files");
+    var get = {
+      nloc: function (i) { return FILES[i][4]; }, ccn: function (i) { return FILES[i][5]; }, e: function (i) { return FILES[i][6][0]; },
+      w: function (i) { return FILES[i][6][1]; }, n: function (i) { return FILES[i][6][2]; }, score: function (i) { return FILES[i][7]; },
+      density: function (i) { return FILES[i][8]; }, fn: function (i) { return FILES[i][11]; }
+    };
+    D.otherRulesets.forEach(function (r, k) { get["o" + k] = function (i) { return FILES[i][9][k]; }; });
+    var cmp;
+    if (st.key === "path") { var rp = rankOf("path", FILES, function (f) { return f[0]; }); cmp = function (a, b) { return rp[a] - rp[b]; }; }
+    else if (st.key === "module") { var rm = rankOf("filemod", FILES, function (f) { return MODS[f[1]][1] + "\u0000" + f[0]; }); cmp = function (a, b) { return rm[a] - rm[b]; }; }
+    else cmp = numCmp(get[st.key] || get.score);
+    sortRows(rows, cmp, st.dir);
+    var pg = pager("files", rows.length, ["file", "files"]);
+    var cols = [{ label: "File", sort: "path" }, { label: "Module", sort: "module" }, { label: "nloc", sort: "nloc", num: 1 }, { label: "Functions", sort: "fn", num: 1 },
+      { label: "Max CCN", sort: "ccn", num: 1, title: "Highest cyclomatic complexity of a function" }, { label: "Errors", sort: "e", num: 1 }, { label: "Warnings", sort: "w", num: 1 },
+      { label: "Notes", sort: "n", num: 1 }, { label: "Score", sort: "score", num: 1 }, { label: "Density", sort: "density", num: 1, title: "Score per 1,000 lines of code" }]
+      .concat(D.otherRulesets.map(function (r, k) { return { label: r, sort: "o" + k, num: 1, title: "Findings of the " + r + " ruleset (not scored)" }; }));
+    var body = el("tbody");
+    rows.slice(pg.start, pg.end).forEach(function (i) {
+      var f = FILES[i];
+      var open = function () { setFilter("file", f[0], "findings"); };
+      add(body, el("tr", { class: "clickable", onclick: open },
+        el("td", { class: "path" }, el("button", { type: "button", class: "rowbtn", title: "Show findings in this file", onclick: function (e) { e.stopPropagation(); open(); } }, pathParts(f[0])),
+          f[2] ? el("span", { class: "area", text: "test" }) : null, " ",
+          extLink(sourceUrl(f[0], 0), "source", "small", "Open at the scanned commit")),
+        el("td", { class: "mute", text: moduleName(f[1]) }), el("td", { class: "num", text: fmt(f[4]) }), el("td", { class: "num", text: fmt(f[11]) }),
+        el("td", { class: "num", text: fmt(f[5]) }), cnt(f[6][0]), cnt(f[6][1]), cnt(f[6][2]), el("td", { class: "num" }, el("b", { text: fmt1(f[7]) })),
+        el("td", { class: "num", text: fmt2(f[8]) }), D.otherRulesets.map(function (_, k) { return cnt(f[9][k]); })));
+    });
+    add(root, el("div", { class: "tablewrap" }, el("table", null, headerRow("files", cols), body)));
+    add(root, pg.node);
+  }
+
+  // ------------------------------------------------------------ findings
+  function select(key, label, options) {
+    var s = el("select", { "aria-label": label, onchange: function () { S[key] = s.value; S.page.findings = S.page.rules = S.page.files = 0; commit(true); } });
+    add(s, el("option", { value: "", text: label + ": all" }));
+    var found = false;
+    options.forEach(function (o) {
+      var opt = el("option", { value: o[0], text: label + ": " + o[1] });
+      if (o[0] === S[key]) { opt.selected = true; found = true; }
+      s.appendChild(opt);
+    });
+    if (S[key] && !found) { var extra = el("option", { value: S[key], text: label + ": " + S[key] + " (none)" }); extra.selected = true; s.appendChild(extra); }
+    return s;
+  }
+  function capNotice(root) {
+    if (D.cap.shown < D.cap.total) {
+      add(root, el("p", { class: "notice", role: "note", text: "This report embeds the " + fmt(D.cap.shown) + " most important of " + fmt(D.cap.total) +
+        " findings (errors first, then files with the highest score), so this list and filtered counts cover those only. Totals, modules, files and the unfiltered rule list count every finding; findings.json holds them all." }));
+    }
+  }
+  function findingToolbar() {
+    var ruleOpts = Object.keys(ruleByKey).sort().map(function (k) { return [k, k]; });
+    var modOpts = MODS.map(function (m, i) { return [m[0], moduleLabel(i)]; });
+    return el("div", { class: "toolbar" },
+      searchBox("q", "Search path, rule or message", "Search findings by path, rule or message"),
+      select("severity", "Severity", SEV.map(function (s, i) { return [s, SEV_LABEL[i]]; })),
+      select("backend", "Backend", D.backends.map(function (b) { return [b, b]; })),
+      D.rulesets.length > 1 ? select("ruleset", "Ruleset", D.rulesets.map(function (r) { return [r, r]; })) : null,
+      select("category", "Category", D.categories.filter(function (c, i) { return T_CAT_PRESENT[i]; }).map(function (c) { return [c, c]; })),
+      select("scope", "Code", [["production", "production"], ["test", "test"]]),
+      select("module", "Module", modOpts),
+      select("rule", "Rule", ruleOpts));
+  }
+  var T_CAT_PRESENT = D.categories.map(function () { return false; });
+  RULES.forEach(function (r) { T_CAT_PRESENT[r[4]] = true; });
+  FIND.forEach(function (r) { T_CAT_PRESENT[r[4]] = true; });
+
+  function renderFindings(root) {
+    add(root, findingToolbar());
+    capNotice(root);
+    var rows = filteredFindings().slice(), st = sortState("findings"), cmp;
+    if (st.key === "severity") cmp = function (a, b) { return FIND[a][3] - FIND[b][3]; };
+    else if (st.key === "file") { var rp = rankOf("path", FILES, function (f) { return f[0]; }); cmp = function (a, b) { return rp[FIND[a][0]] - rp[FIND[b][0]] || FIND[a][1] - FIND[b][1]; }; }
+    else if (st.key === "rule") { var rr = rankOf("rulename", RULES, function (r) { return r[2] + "\u0000" + D.backends[r[0]]; }); cmp = function (a, b) { return rr[FIND[a][2]] - rr[FIND[b][2]]; }; }
+    else if (st.key === "message") { var rmg = rankOf("msg", MSG); cmp = function (a, b) { return rmg[FIND[a][5]] - rmg[FIND[b][5]]; }; }
+    else if (st.key === "backend") cmp = function (a, b) { return RULES[FIND[a][2]][0] - RULES[FIND[b][2]][0]; };
+    else cmp = function () { return 0; };
+    sortRows(rows, cmp, st.dir);
+    var pg = pager("findings", rows.length, ["finding", "findings"]);
+    var cols = [{ label: "Severity", sort: "severity" }, { label: "Location", sort: "file" }, { label: "Rule", sort: "rule" }, { label: "Message", sort: "message" }, { label: "Backend", sort: "backend" }];
+    var body = el("tbody");
+    rows.slice(pg.start, pg.end).forEach(function (i) {
+      var r = FIND[i], f = FILES[r[0]], rule = RULES[r[2]];
+      var loc = f[0] + (r[1] > 0 ? ":" + r[1] : "");
+      add(body, el("tr", null,
+        el("td", null, sevBadge(r[3])),
+        el("td", { class: "path" }, extLink(sourceUrl(f[0], r[1]), [pathParts(f[0]), r[1] > 0 ? el("span", { class: "dir", text: ":" + r[1] }) : null], null, "Open " + loc + " at the scanned commit"),
+          el("div", { class: "small" }, moduleName(f[1]), f[2] ? ", test code" : "")),
+        el("td", { class: "rule" }, el("button", { type: "button", class: "rowbtn mono", text: rule[2], title: "Filter by this rule", onclick: function () { setFilter("rule", ruleKeys[r[2]]); } }),
+          safeUrl(rule[5]) ? [" ", extLink(rule[5], "docs", "small", "Documentation of " + rule[2])] : null),
+        el("td", { class: "msg", text: MSG[r[5]] }),
+        el("td", { class: "mute" }, D.backends[rule[0]], D.rulesets.length > 1 ? el("div", { class: "small", text: D.rulesets[rule[1]] }) : null)));
+    });
+    if (rows.length) add(root, el("div", { class: "tablewrap" }, el("table", null, headerRow("findings", cols), body)));
+    else add(root, el("div", { class: "tablewrap" }, el("p", { class: "empty", text: "No findings match these filters. Remove a filter above to see more." })));
+    add(root, pg.node);
+  }
+
+  // ------------------------------------------------------------ rules
+  function renderRules(root) {
+    var filtered = FILTERS.some(function (k) { return k !== "rule" && S[k]; });
+    var stats;
+    if (!filtered) {
+      stats = RULES.map(function (r, i) { return { i: i, count: r[6], production: r[7], test: r[8], files: r[9] }; });
+    } else {
+      capNotice(root);
+      var keep = S.rule; S.rule = "";
+      var rows = filteredFindings();
+      S.rule = keep;
+      var acc = {};
+      rows.forEach(function (fi) {
+        var r = FIND[fi], a = acc[r[2]];
+        if (!a) a = acc[r[2]] = { i: r[2], count: 0, production: 0, test: 0, files: {} };
+        a.count++;
+        if (FILES[r[0]][2]) a.test++; else a.production++;
+        a.files[r[0]] = 1;
+      });
+      stats = Object.keys(acc).map(function (k) { var a = acc[k]; a.files = Object.keys(a.files).length; return a; });
+      add(root, el("p", { class: "small", text: "Counts below are for the current filters." }));
+    }
+    var st = sortState("rules"), get = { count: function (s) { return s.count; }, production: function (s) { return s.production; }, test: function (s) { return s.test; }, files: function (s) { return s.files; } };
+    var cmp;
+    if (st.key === "rule") { var rr = rankOf("rulename", RULES, function (r) { return r[2] + "\u0000" + D.backends[r[0]]; }); cmp = function (a, b) { return rr[a.i] - rr[b.i]; }; }
+    else if (st.key === "backend") cmp = function (a, b) { return RULES[a.i][0] - RULES[b.i][0]; };
+    else if (st.key === "severity") cmp = function (a, b) { return RULES[a.i][3] - RULES[b.i][3]; };
+    else if (st.key === "category") cmp = function (a, b) { return D.categories[RULES[a.i][4]] < D.categories[RULES[b.i][4]] ? -1 : D.categories[RULES[a.i][4]] > D.categories[RULES[b.i][4]] ? 1 : 0; };
+    else { var g = get[st.key] || get.count; cmp = function (a, b) { return g(a) - g(b); }; }
+    var m = st.dir === "desc" ? -1 : 1;
+    stats.sort(function (a, b) { return m * cmp(a, b) || a.i - b.i; });
+    var pg = pager("rules", stats.length, ["rule", "rules"]);
+    var cols = [{ label: "Rule", sort: "rule" }, { label: "Backend", sort: "backend" }].concat(D.rulesets.length > 1 ? [{ label: "Ruleset" }] : [])
+      .concat([{ label: "Severity", sort: "severity" }, { label: "Category", sort: "category" }, { label: "Findings", sort: "count", num: 1 },
+        { label: "Production", sort: "production", num: 1 }, { label: "Test", sort: "test", num: 1 }, { label: "Files", sort: "files", num: 1 }, { label: "Docs" }]);
+    var body = el("tbody");
+    stats.slice(pg.start, pg.end).forEach(function (s) {
+      var r = RULES[s.i], key = ruleKeys[s.i];
+      var open = function () { setFilter("rule", key, "findings"); };
+      add(body, el("tr", { class: "clickable", "aria-selected": S.rule === key ? "true" : "false", onclick: open },
+        el("td", null, el("button", { type: "button", class: "rowbtn mono", text: r[2], title: "Show findings of this rule", onclick: function (e) { e.stopPropagation(); open(); } })),
+        el("td", { class: "mute", text: D.backends[r[0]] }), D.rulesets.length > 1 ? el("td", { class: "mute", text: D.rulesets[r[1]] }) : null,
+        el("td", null, sevBadge(r[3])), el("td", { class: "mute", text: D.categories[r[4]] }),
+        el("td", { class: "num" }, el("b", { text: fmt(s.count) })), cnt(s.production), cnt(s.test), cnt(s.files),
+        el("td", { onclick: function (e) { e.stopPropagation(); } }, safeUrl(r[5]) ? extLink(r[5], "docs", "small", "Documentation of " + r[2]) : el("span", { class: "zero", text: "–" }))));
+    });
+    if (stats.length) add(root, el("div", { class: "tablewrap" }, el("table", null, headerRow("rules", cols), body)));
+    else add(root, el("div", { class: "tablewrap" }, el("p", { class: "empty", text: "No rules match these filters." })));
+    add(root, pg.node);
+  }
+
+  // ------------------------------------------------------------ render
+  var RENDER = { overview: renderOverview, modules: renderModules, files: renderFiles, findings: renderFindings, rules: renderRules };
+  function render() {
+    renderFilterbar();
+    var counts = { modules: fmt(MODS.length), files: fmt(filteredFiles().length), findings: fmt(filteredFindings().length) };
+    renderTabs(counts);
+    VIEWS.forEach(function (v) {
+      var node = document.getElementById("view-" + v[0]);
+      if (v[0] !== S.view) { node.hidden = true; clear(node); return; }
+      node.hidden = false;
+      clear(node);
+      RENDER[v[0]](node);
+    });
+  }
+  readHash();
+  renderHeader();
+  render();
+  add(document.getElementById("foot"), "Generated by lintagg " + D.version + " from findings.json. " + D.formula + ". Production and test code are ranked separately.");
+})();
+</script>
+</body>
+</html>

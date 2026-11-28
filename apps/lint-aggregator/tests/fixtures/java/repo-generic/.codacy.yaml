@@ -1,0 +1,10 @@
+---
+# Paths every engine skips.
+exclude_paths:
+  - "src/test/**"
+engines:
+  pmd:
+    exclude_paths:
+      - "**/generated_*.java"
+  checkstyle:
+    enabled: true

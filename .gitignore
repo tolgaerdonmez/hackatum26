@@ -28,3 +28,10 @@ presentations/**/out/
 
 # Node dev tools (OpenSpec CLI)
 node_modules/
+
+# Python
+__pycache__/
+*.egg-info/
+
+# Lint aggregator output
+lintagg-out/

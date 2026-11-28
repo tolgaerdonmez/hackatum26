@@ -20,6 +20,8 @@ Read [docs/project/check24-challenge.md](docs/project/check24-challenge.md) befo
 | `docs/glossary.md` | Shared terms | A term needs a shared definition |
 | `presentations/` | Slide generators and design references; generated output stays ignored | It supports a reusable team presentation |
 | `notes/` | Free-form working notes | It is a draft, scratch or personal note |
+| `references/` | Git submodules of repositories kept for reference (shallow; init with `git submodule update --init --depth 1`) | It is an external repository we read or analyze |
+| `apps/` | Runnable components, one folder each with its own README; currently [`apps/lint-aggregator`](apps/lint-aggregator/README.md) | It is a runnable tool or service, planned as an OpenSpec change |
 | `openspec/` | OpenSpec specs (`specs/`), change proposals (`changes/`) and the project schema (`schemas/`) | It plans a code change (see "Spec-driven development with OpenSpec" below) |
 | `.agents/skills/` | Shared agent skills | It is a reusable agent workflow |
 | `.github/` | Issue and PR templates | It configures GitHub |
@@ -29,7 +31,7 @@ When a note becomes shared knowledge, move its substance into `docs/`.
 
 Reserved, not created yet (do not create them without a matching issue):
 
-- Code: one folder per component under `apps/` (runnable things) and shared libraries under `packages/`, each with its own README. Code changes start from an OpenSpec change.
+- Shared libraries under `packages/`, each with its own README. Code changes start from an OpenSpec change.
 
 ## How we work
 
