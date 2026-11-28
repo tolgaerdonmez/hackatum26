@@ -1,24 +1,25 @@
 /**
  * Feature groups: links files that belong to one feature across layers and languages.
  *
- * Order of trust: declared groups (features file) > directory-name correspondence across feature roots (dirtree.ts) >
+ * Order of trust: declared groups (features file, in file order: `parseFeatures`) > directory-name correspondence across feature roots (dirtree.ts) >
  * import-graph placement of leftovers (attach.ts). Each step only sees files the earlier steps left unclaimed.
  * Generated files never get a group. The inference steps (directory and import graph) also skip the other files that
  * `nonFeature` (buckets.ts) names: templates and the top-level CI, scripts, docs and config directories; they see only
  * the edges between the files they may place. A declared group may still claim those files.
  * Every file left without a group gets a non-feature bucket (buckets.ts).
  */
-import type { Edge, FeaturesFile, FileNode, Group, GroupResult } from '../types.js';
+import type { Edge, FileNode, Group, GroupResult } from '../types.js';
 import { attachLeftovers } from './attach.js';
 import { bucketOf, bucketTotals, nonFeature } from './buckets.js';
-import { applyDeclared } from './declared.js';
+import { applyDeclared, type Declared } from './declared.js';
 import { inferFromDirectories } from './dirtree.js';
 import { computeMetrics, cycles } from './metrics.js';
 import { cmp, type State } from './util.js';
 
+export { parseFeatures, type Declared, type DeclaredGroup } from './declared.js';
 export { suggestFeatures } from './suggest.js';
 
-export function buildGroups(files: FileNode[], edges: Edge[], declared?: FeaturesFile): GroupResult {
+export function buildGroups(files: FileNode[], edges: Edge[], declared?: Declared): GroupResult {
     const state: State = { drafts: new Map(), assign: new Map() };
     applyDeclared(files.filter((f) => !f.generated), declared, state);
     const inferable = files.filter((f) => !nonFeature(f));

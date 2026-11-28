@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import picomatch from 'picomatch';
-import { parse } from 'yaml';
-import { buildGroups, suggestFeatures } from '../src/groups/index.js';
+import { parse, stringify } from 'yaml';
+import { buildGroups, parseFeatures, suggestFeatures, type Declared } from '../src/groups/index.js';
 import { detectRoots } from '../src/groups/dirtree.js';
 import { GENERIC_NAMES, nameKey, slug, topCounts, uniqueId } from '../src/groups/util.js';
 import type { FeaturesFile, Group } from '../src/types.js';
@@ -11,7 +11,7 @@ import { assignment, deps, group, members, MIRRORED, MIRRORED_EXPECTED, nodes, s
 // Assertions stay on assignment, ids, sources and evidence; group metrics, group edges, cycles and buckets belong to
 // the metrics stage and are covered elsewhere.
 
-const run = (ids: string[], edges = MIRRORED.edges, declared?: FeaturesFile) => {
+const run = (ids: string[], edges = MIRRORED.edges, declared?: Declared) => {
     const files = nodes(ids);
     const result = buildGroups(files, deps(edges), declared);
     return { files, result, by: assignment(files) };
@@ -76,14 +76,33 @@ test('declared groups: keys that slug to the same id get distinct ids', () => {
     assert.deepEqual(result.groups.map((g) => g.name), ['Exam Mode', 'exam_mode']);
 });
 
-// BUG: declared.ts iterates Object.entries(features.groups), and JavaScript orders integer-like keys ("2024", "10")
-// before all other keys whatever their position in the YAML file. A group with such a key therefore wins every overlap
-// even when it is declared last, contrary to "first declared group wins". Enable once group order is taken from the
-// file (e.g. parse with yaml's Document API or keep an explicit order array).
-test.skip('declared groups: first match follows file order even for integer-like group keys', () => {
-    const declared = parse('groups:\n  web:\n    include: ["web/**"]\n  "2024":\n    include: ["**"]\n') as FeaturesFile;
-    const { by } = run(['web/a.ts', 'other/b.ts'], [], declared);
-    assert.deepEqual(by, { 'other/b.ts': '2024', 'web/a.ts': 'web' });
+test('declared groups: first match follows file order even for integer-like group keys', () => {
+    // JavaScript lists integer-like keys first, so a parsed object would put "2024" before "web"; parseFeatures keeps the file order
+    const text = 'groups:\n  web:\n    include: ["web/**"]\n  "2024":\n    include: ["**"]\n  10:\n    name: Ten\n    include: ["ten/**"]\n';
+    assert.deepEqual(Object.keys((parse(text) as FeaturesFile).groups), ['10', '2024', 'web']);
+    const declared = parseFeatures(text);
+    assert.deepEqual(declared, [
+        { key: 'web', include: ['web/**'], exclude: [] },
+        { key: '2024', include: ['**'], exclude: [] },
+        { key: '10', name: 'Ten', include: ['ten/**'], exclude: [] },
+    ]);
+    const { result, by } = run(['web/a.ts', 'other/b.ts', 'ten/c.ts'], [], declared);
+    assert.deepEqual(by, { 'other/b.ts': '2024', 'ten/c.ts': '2024', 'web/a.ts': 'web' });
+    assert.ok(group(result, 'web').evidence.includes('overlap: 1 file(s) also match later group "2024"; kept here (first match wins)'));
+    assert.equal(group(result, '10').evidence.at(-1), 'matched no files');
+});
+
+test('parseFeatures: empty file, no groups, YAML errors', () => {
+    assert.deepEqual(parseFeatures(''), []);
+    assert.deepEqual(parseFeatures('groups:\n'), []);
+    assert.throws(() => parseFeatures('groups:\n  a:\n    include: ["x"]\n  a:\n    include: ["y"]\n'), /unique/);
+    assert.throws(() => parseFeatures('groups: [a, b]\n'), /must be a map/);
+});
+
+test('parseFeatures: a suggested features file round-trips through YAML', () => {
+    const first = run(MIRRORED.files);
+    const declared = parseFeatures(stringify(suggestFeatures(first.result.groups, first.result.unassigned)));
+    assert.deepEqual(run(MIRRORED.files, MIRRORED.edges, declared).by, first.by);
 });
 
 test('feature roots: mirrored server and client trees are the roots, not the repository root or per-feature folders', () => {
