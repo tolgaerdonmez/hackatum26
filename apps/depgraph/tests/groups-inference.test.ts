@@ -192,17 +192,17 @@ test('attach: leftovers follow clear imports, generic groups weigh less, unclear
 test('attach: a leftover import cluster with no group to join becomes its own group, named after its directory', () => {
     const { result } = run(MIRRORED.files);
     const gen = group(result, 'gen');
-    assert.deepEqual(gen.files, MIRRORED.files.filter((f) => f.startsWith('tools/gen/')).sort());
+    assert.deepEqual(gen.files, MIRRORED.files.filter((f) => f.startsWith('plugins/gen/')).sort());
     assert.equal(gen.source, 'inferred');
     assert.match(gen.evidence[0], /^import-graph cluster: 1 Louvain community of leftover files \(seed \d+, resolution 1\), 8 files with 28 internal edges/);
-    assert.equal(gen.evidence[1], '8 of 8 files are under tools/gen/ (the deepest directory holding at least half of each community)');
+    assert.equal(gen.evidence[1], '8 of 8 files are under plugins/gen/ (the deepest directory holding at least half of each community)');
 
     // below the minimum cluster size (8 files) the files stay unassigned
     const small = MIRRORED.files.filter((f) => !/step[67]\.ts$/.test(f));
     const edges = MIRRORED.edges.filter(([a, b]) => small.includes(a) && small.includes(b));
     const { result: r2, by } = run(small, edges);
     assert.ok(!r2.groups.some((g) => g.id === 'gen'));
-    for (const f of small.filter((x) => x.startsWith('tools/gen/'))) assert.equal(by[f], null);
+    for (const f of small.filter((x) => x.startsWith('plugins/gen/'))) assert.equal(by[f], null);
 });
 
 test('suggestFeatures: applying the suggestion as declared groups reproduces the assignment', () => {
