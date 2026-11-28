@@ -167,7 +167,9 @@ export interface GodClass {
 
 export type FixKind = 'hotspot' | 'boundary' | 'cycle' | 'coupling' | 'drift' | 'agent';
 
-export type AgentFindingOrigin = 'rule-check' | 'review';
+/** rule-check: a registry rule violation (no model); review: a reviewer's finding on code a signal or rule pointed at;
+ *  agent-discovered: a reviewer's finding no signal candidate and no rule violation pointed at. */
+export type AgentFindingOrigin = 'rule-check' | 'review' | 'agent-discovered';
 
 export interface AgentFinding {
     id: string;
@@ -188,6 +190,10 @@ export interface AgentFinding {
     confirmedBy?: string[];
     confirms?: string[];
     moreLocations?: number;
+    /** Dossier candidate the reviewer answered with this finding, its verdict and the signals that named the candidate. */
+    candidate?: string;
+    verdict?: string;
+    signals?: string[];
 }
 
 export interface AgentSummary {
@@ -195,7 +201,12 @@ export interface AgentSummary {
     counts: {
         total: number;
         ruleCheck: number;
+        /** Reviewer findings, agent-discovered ones included. */
         review: number;
+        /** Reviewer findings no signal candidate and no rule violation pointed at. */
+        discovered: number;
+        /** Reviewer findings that answer a dossier candidate. */
+        verdicts: number;
         files: number;
         unmatched: number;
         commentOnly: number;
@@ -205,10 +216,11 @@ export interface AgentSummary {
 
 export interface FixItem {
     kind: FixKind;
-    /** activity x badness x reach, each in 0..1. */
+    /** activity x badness, each in 0..1: where the problem sits. */
     score: number;
     activity: number;
     badness: number;
+    /** Impact, 0..1: how widely the code is used (fan-in, module Ca or size). Shown next to the score, not part of it. */
     reach: number;
     title: string;
     /** Why it is ranked here, in one line. */
@@ -233,6 +245,9 @@ export interface FixItem {
         suggestedFix: string;
         confirmedBy?: string[];
         confirms?: string[];
+        candidate?: string;
+        verdict?: string;
+        signals?: string[];
     };
 }
 

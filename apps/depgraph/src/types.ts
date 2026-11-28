@@ -169,6 +169,9 @@ export interface DeclaredModules {
     assignment: (string | null)[];
     /** Name of the entry that assigned the file (its part, e.g. server or client), aligned with Graph.files; null = no module. */
     part: (string | null)[];
+    /** Layer of the file: the folder directly below its module root ("web", "service", ...), "(root)" for a file in the
+     *  module root itself, aligned with Graph.files; null = no module. */
+    layer: (string | null)[];
     /** Shared kernel modules (the file's `shared` list), sorted. */
     shared: string[];
 }

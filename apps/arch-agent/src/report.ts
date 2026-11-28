@@ -6,6 +6,9 @@
  *                   per cycle pair, per file for content rules) and reviewer findings (origin review)
  *   rules.json      per registry rule: what was checked and how many violations
  *   coverage.json   per unit and module: weighted and line coverage (not written with --no-review)
+ *   verdicts.json   dossier interface: every candidate with its signals and verdict, and per signal how many
+ *                   candidates were confirmed or rejected
+ *   dossiers.md     dossier interface: what each reviewer started from (written by the CLI before the review)
  *   findings.md     the same, readable: fix first, modules, review findings, rule-check findings, registry, coverage
  *   cost.json, evidence.json, rejected.json, run.json
  */
@@ -13,7 +16,8 @@ import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { totals, writeJson, type RunState } from './run-state.ts';
 import type { RuleResult, Violation } from './registry.ts';
-import { links, moduleLink, rank, stableId, uniqueIds } from './rank.ts';
+import { isReview, links, moduleLink, rank, stableId, uniqueIds } from './rank.ts';
+import { verdictSummary } from './dossier.ts';
 
 export function costSummary(run: RunState) {
     const t = totals(run);
@@ -25,7 +29,8 @@ export function costSummary(run: RunState) {
         s.totalTokens += c.totalTokens; s.cost += c.cost; s.ms += c.ms;
     }
     const toolCalls: Record<string, number> = {};
-    for (const e of run.evidence.values()) toolCalls[e.tool] = (toolCalls[e.tool] ?? 0) + 1;
+    // The dossier is registered as evidence so its lines can be cited; it is the first message, not a tool call.
+    for (const e of run.evidence.values()) if (e.tool !== 'dossier') toolCalls[e.tool] = (toolCalls[e.tool] ?? 0) + 1;
     return {
         note: 'Cost is computed by pi from its model catalog prices (usage.cost), not billed amounts from the provider.',
         budget: run.budget, budgetExceeded: run.budgetExceeded ?? null,
@@ -175,6 +180,8 @@ export function writeReport(run: RunState, extra: Record<string, unknown> = {}):
     writeJson(run, 'rules.json', run.ruleResults.map((r) => ({ id: r.rule.id, kind: r.rule.kind, origin: r.rule.origin, source: r.rule.source, statement: r.rule.statement, checked: r.checked, checkedUnit: checkedUnit(r), checkedFiles: r.checkedFiles, checkedFilesUnit: r.rule.kind === 'cycle' ? `${r.rule.level ?? 'module'}s` : 'files', violations: r.violations.length, findings: run.findings.filter((f) => f.rule_id === r.rule.id && f.origin === 'rule-check').length, error: r.error ?? null })));
     const cov = coverageSummary(run);
     if (cov) writeJson(run, 'coverage.json', cov);
+    const verdicts = run.dossiers?.size ? verdictSummary(run) : null;
+    if (verdicts) writeJson(run, 'verdicts.json', verdicts);
     writeJson(run, 'cost.json', costSummary(run));
     writeJson(run, 'evidence.json', [...run.evidence.values()].map((e) => ({ id: e.id, tool: e.tool, args: e.args, session: run.sessions.get(e.sessionId)?.agent ?? e.sessionId, paths: e.paths.size, locations: e.lines.size, chars: e.chars })));
     writeJson(run, 'rejected.json', run.rejected);
@@ -184,7 +191,7 @@ export function writeReport(run: RunState, extra: Record<string, unknown> = {}):
         graphDir: path.relative(run.outDir, run.analysis.graphDir).split(path.sep).join('/'),
         ignore: run.analysis.ignore?.source ?? null, registry: run.registry ? `${run.registry.repo} (${run.registry.rules.length} rules)` : null,
         budgetExceeded: run.budgetExceeded ?? null, ...extra,
-        counts: { findings: run.findings.length, ruleCheckFindings: run.findings.filter((f) => f.origin === 'rule-check').length, ruleViolations: run.ruleResults.reduce((s, r) => s + r.violations.length, 0), reviewFindings: run.findings.filter((f) => f.origin === 'review').length, rejectedWrites: run.rejected.length, evidence: run.evidence.size },
+        counts: { findings: run.findings.length, ruleCheckFindings: run.findings.filter((f) => f.origin === 'rule-check').length, ruleViolations: run.ruleResults.reduce((s, r) => s + r.violations.length, 0), reviewFindings: run.findings.filter(isReview).length, discovered: run.findings.filter((f) => f.origin === 'agent-discovered').length, ...(verdicts ? { verdicts: verdicts.counts } : {}), rejectedWrites: run.rejected.length, evidence: run.evidence.size },
         top10: fixFirst(run.findings, run.modules, (f) => ownerModules(run, f)).picked.map(fixFirstKey),
     });
     writeFileSync(path.join(run.outDir, 'findings.md'), markdown(run, cov, extra));
@@ -222,7 +229,8 @@ function impactText(f: any) {
 
 function findingBlock(run: RunState, f: any, maxLocs: number, position?: number): string[] {
     const L = [`#### ${position ? `${position}. ` : `${f.rank}. `}${esc(f.title)}`, ''];
-    L.push(`\`${f.id}\` · overall rank ${f.rank} of ${run.findings.length} · ${f.origin} · ${f.kind}${f.rule_id ? ` · rule \`${f.rule_id}\`${f.rule_origin ? ` (${f.rule_origin})` : ''}` : ''} · score ${f.score} (${impactText(f)})${f.origin === 'review' ? ` · reviewer confidence ${f.confidence}` : ''}`, '');
+    L.push(`\`${f.id}\` · overall rank ${f.rank} of ${run.findings.length} · ${f.origin} · ${f.kind}${f.rule_id ? ` · rule \`${f.rule_id}\`${f.rule_origin ? ` (${f.rule_origin})` : ''}` : ''} · score ${f.score} (${impactText(f)})${isReview(f) ? ` · reviewer confidence ${f.confidence}` : ''}${f.candidate ? ` · verdict on candidate \`${f.candidate}\` (${(f.signals ?? []).join(', ')})` : ''}`, '');
+    if (f.origin === 'agent-discovered' && f.static_gap) L.push(`*Beyond the metrics.* Why no signal shows it: ${f.static_gap}`, '');
     L.push(f.explanation, '', ...locList(f, maxLocs), '', `**Fix:** ${f.suggested_fix}`, '');
     for (const id of f.confirmed_by ?? []) {
         const r = run.findings.find((x) => x.id === id);
@@ -255,7 +263,7 @@ function moduleRows(run: RunState) {
         return {
             module: m, link: moduleLink(a, run.outDir, m, run.part), files: files.length, loc: files.reduce((s, f) => s + f.loc, 0), dependsOn: outM.size, usedBy: inM.size, topOut: top(outM), topIn: top(inM),
             cycles: mine.filter((f) => f.kind === 'cycle' && f.level === 'module').length,
-            ruleFindings: mine.filter((f) => f.origin === 'rule-check').length, reviewFindings: mine.filter((f) => f.origin === 'review').length,
+            ruleFindings: mine.filter((f) => f.origin === 'rule-check').length, reviewFindings: mine.filter(isReview).length,
             best: mine.length ? Math.min(...mine.map((f) => f.rank)) : null,
         };
     });
@@ -272,7 +280,7 @@ export function fixFirst(findings: any[], modules: string[] | null, owners: (f: 
     const inScope = (f: any) => !scope || [...(f.modules ?? []), ...owners(f)].some((m: string) => scope.has(m));
     const reviewPool: any[] = [], seenFiles = new Set<string>();
     for (const f of findings) {
-        if (f.origin !== 'review' || !inScope(f)) continue;
+        if (!isReview(f) || !inScope(f)) continue;
         const key = f.locations?.[0]?.path ?? f.id;
         if (seenFiles.has(key)) continue;
         seenFiles.add(key); reviewPool.push(f);
@@ -292,13 +300,13 @@ export function fixFirst(findings: any[], modules: string[] | null, owners: (f: 
 }
 
 /** Key of a Fix-first entry that stays comparable across runs: a rule-check id, or a review finding's primary file. */
-export const fixFirstKey = (f: any) => (f.origin === 'review' ? `review|${f.locations?.[0]?.path}` : f.id);
+export const fixFirstKey = (f: any) => (isReview(f) ? `review|${f.locations?.[0]?.path}` : f.id);
 
 function markdown(run: RunState, cov: ReturnType<typeof coverageSummary>, extra: Record<string, any>): string {
     const a = run.analysis;
     const c = costSummary(run).total;
     const L: string[] = [];
-    const review = run.findings.filter((f) => f.origin === 'review');
+    const review = run.findings.filter(isReview);
     const checks = run.findings.filter((f) => f.origin === 'rule-check');
     const commentOnly = checks.filter((f) => f.comment_only);
     const violations = run.ruleResults.reduce((s, r) => s + r.violations.length, 0);
@@ -320,7 +328,7 @@ function markdown(run: RunState, cov: ReturnType<typeof coverageSummary>, extra:
         const l = dep ? { path: l0.target_path, ...links(a, run.outDir, { path: l0.target_path }) } : l0;
         const label = l ? `${l.path.split('/').pop()}${dep ? '' : `:${l.start_line}`}` : '';
         const badge = f.confirmed_by?.length ? ' ✔ confirmed by review' : f.confirms?.length ? ` (confirms ${f.confirms.map((x: string) => `\`${x}\``).join(', ')})` : '';
-        return `| ${pos.get(f.id)} | ${esc(f.title)} (\`${f.id}\`)${badge} | ${f.kind} | ${esc(impactText(f))}${f.origin === 'review' ? `; confidence ${f.confidence}` : ''} | ${l ? `[${esc(label)}](${l.code_url ?? l.graph_url}) · [graph](${l.graph_url})` : '-'} |`;
+        return `| ${pos.get(f.id)} | ${esc(f.title)} (\`${f.id}\`)${badge} | ${f.kind} | ${esc(impactText(f))}${isReview(f) ? `; confidence ${f.confidence}` : ''} | ${l ? `[${esc(label)}](${l.code_url ?? l.graph_url}) · [graph](${l.graph_url})` : '-'} |`;
     };
     const head = ['| # | Finding | Kind | Impact | Where |', '| ---: | --- | --- | --- | --- |'];
     L.push('', '## Fix first', '', `${picked.length} findings${run.modules ? ` that involve ${run.modules.join(', ')}` : ''}: the highest-ranked rule-check findings (at most three per rule)${reviewRows.length ? ', then the highest-ranked review findings (one per file)' : ''}. Entries are ordered by the deterministic score; the overall rank among all ${run.findings.length} findings is in each entry below.`);
@@ -346,6 +354,17 @@ function markdown(run: RunState, cov: ReturnType<typeof coverageSummary>, extra:
             else L.push(...findingBlock(run, f, 6));
         }
         if (review.length > 40) L.push(`… ${review.length - 40} more in findings.json.`, '');
+    }
+
+    if (run.dossiers?.size) {
+        const v = verdictSummary(run);
+        const disc = review.filter((f) => f.origin === 'agent-discovered');
+        L.push('## Candidates and verdicts', '', `The reviewers started from ${v.counts.candidates} candidates that depgraph's combined signals name (\`dossiers.md\`): ${v.counts.confirmed} confirmed with lines, ${v.counts.rejected} rejected with a reason, ${v.counts.open} left without a verdict. ${plural(disc.length, 'review finding')} sit where no candidate and no rule violation pointed (origin agent-discovered, "beyond the metrics").`, '');
+        L.push('| Signal | Candidates | Confirmed | Rejected | Open |', '| --- | ---: | ---: | ---: | ---: |');
+        for (const [k, s] of Object.entries(v.perSignal)) L.push(`| ${k} | ${s.candidates} | ${s.confirmed} | ${s.rejected} | ${s.open} |`);
+        L.push('', '| Candidate | What | Signals | Verdict | Findings or reason |', '| --- | --- | --- | --- | --- |');
+        for (const c of v.candidates) L.push(`| \`${c.candidate}\` | ${c.path ? `\`${c.path.split('/').pop()}\`` : `${c.pair![0]} and ${c.pair![1]}`} | ${c.signals.map((s) => `${s.signal} ${s.score.toFixed(2)}`).join(', ')} | ${c.verdict} | ${c.verdict === 'rejected' ? esc(c.reason ?? '') : c.findings.map((id) => `\`${id}\``).join(', ') || '-'} |`);
+        L.push('');
     }
 
     L.push('## Rule-check findings by rule', '', 'The five highest-ranked findings of each rule; all of them are in findings.json (origin rule-check).', '');
@@ -377,7 +396,11 @@ function markdown(run: RunState, cov: ReturnType<typeof coverageSummary>, extra:
         const nc = checks.filter((f) => f.rule_id === r.rule.id).length, nr = review.filter((f) => f.rule_id === r.rule.id).length;
         L.push(`| \`${r.rule.id}\` | ${r.rule.kind} | ${r.rule.origin} | ${esc(r.rule.statement)} | ${r.rule.kind === 'manual' ? 'by review' : `${r.checked} ${checkedUnit(r)}`} | ${r.rule.kind === 'manual' ? '-' : r.violations.length} | ${r.rule.kind === 'manual' ? '-' : nc} | ${nr} |`);
     }
-    if (cov) {
+    if (cov && run.dossiers?.size) {
+        // The dossier interface has no coverage target: a reviewer is done when every candidate has a verdict.
+        L.push('', '## What the reviewers read', '', `Files read ${cov.total.filesRead} of ${cov.total.files}, lines ${cov.total.linesRead} of ${cov.total.lines} (${(cov.total.lineShare * 100).toFixed(1)}%). A reviewer reads its candidates' files, a few others as context and, after its verdicts, a sample of the files no signal named; it is done when every candidate has a verdict.`, '', '| Unit | Candidates | Files read | Of them beyond the candidates | Lines | Findings |', '| --- | ---: | ---: | ---: | ---: | ---: |');
+        for (const u of cov.units) { const d = run.dossiers.get(u.unit); L.push(`| ${u.unit} | ${d?.candidates.length ?? '-'} | ${u.filesRead}/${u.files} | ${d ? `${d.other.size} of ${d.freeReads} allowed` : '-'} | ${(u.lineShare * 100).toFixed(0)}% | ${review.filter((f) => f.unit === u.unit).length} |`); }
+    } else if (cov) {
         L.push('', `## Review coverage (target ${(cov.target * 100).toFixed(0)}% weighted)`, '', `Weighted ${(cov.total.weighted * 100).toFixed(1)}%, lines ${(cov.total.lineShare * 100).toFixed(1)}% (${cov.total.linesRead} of ${cov.total.lines}), files read ${cov.total.filesRead} of ${cov.total.files}; ${cov.unitsReached} of ${cov.units.length} units reached the target. Weight: ${cov.weighting}.`, '', '| Unit | Files read | Weighted | Lines | Findings |', '| --- | ---: | ---: | ---: | ---: |');
         for (const u of cov.units) L.push(`| ${u.unit} | ${u.filesRead}/${u.files} | ${(u.weighted * 100).toFixed(0)}% | ${(u.lineShare * 100).toFixed(0)}% | ${review.filter((f) => f.unit === u.unit).length} |`);
     }

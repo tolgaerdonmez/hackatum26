@@ -194,8 +194,8 @@
       const chips = Object.keys(KIND).filter((k) => counts[k]).map((k) => `<button type="button" class="mchip k-${k}${st.kinds.indexOf(k) >= 0 ? ' on' : ''}" data-mact="kind" data-k="${k}" title="Show or hide ${KIND[k].toLowerCase()} items (alt-click: only this kind)">${KIND[k]} <small>${counts[k]}</small></button>`).join('');
       const rows = items.slice(0, st.limit.problems).map(({ it, i }) => {
         const sub = it.drift ? ` <span class="msub">${DRIFT[it.drift.type]}</span>`
-          : it.agent ? ` <span class="msub">${it.agent.origin === 'review' ? 'LLM review' : 'Agent rule'}${it.agent.ruleId ? ' · ' + esc(it.agent.ruleId) : ''}</span>` : '';
-        const how = `priority ${r2(it.score)} = activity ${r2(it.activity)} × badness ${r2(it.badness)} × reach ${r2(it.reach)}, each a percentile within the repository`;
+          : it.agent ? ` <span class="msub">${(it.agent.origin === 'rule-check' ? 'Agent rule' : it.agent.origin === 'agent-discovered' ? 'Beyond the metrics' : it.agent.verdict ? 'Verdict: ' + it.agent.verdict : 'LLM review')}${it.agent.ruleId ? ' · ' + esc(it.agent.ruleId) : ''}</span>` : '';
+        const how = `priority ${r2(it.score)} = activity ${r2(it.activity)} × badness ${r2(it.badness)}, each a percentile within the repository; impact ${r2(it.reach)} (how widely the code is used) is not part of the priority`;
         const fix = it.agent && it.agent.suggestedFix ? `<div class="why"><b>Fix:</b> ${esc(it.agent.suggestedFix)}</div>` : '';
         return `<li class="mprob">
           <span class="rk">${i + 1}</span>

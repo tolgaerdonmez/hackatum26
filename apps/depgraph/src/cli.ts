@@ -10,6 +10,7 @@ import { emitViewer } from './viewer/emit.js';
 import { joinFindings, readFindings, type JoinResult } from './findings.js';
 import { buildArch, sourceBase } from './arch/index.js';
 import { readAgentFindings, type RawAgentFinding } from './arch/agent.js';
+import { computeSignals } from './arch/signals.js';
 import { readHistory } from './arch/history.js';
 import { productionCode, scanDeclarations } from './arch/metrics.js';
 import { validateRules } from './arch/rules.js';
@@ -170,6 +171,8 @@ const arch = time('architecture', () => buildArch(graph, {
     drift: runs ? { cg: runs.cg, nodeFile: runs.nodeFile, runs: runs.runs, refs: runs.refs, groupings: intendedGroupings(graph, graph.modules?.shared ?? []), baseline } : null,
 }));
 writeFileSync(path.join(outDir, 'architecture.json'), JSON.stringify(arch));
+const signals = computeSignals(graph, arch);
+writeFileSync(path.join(outDir, 'signals.json'), JSON.stringify(signals));
 if (arch.drift) {
     let date: string | null = null;
     try { date = execFileSync('git', ['-C', repoRoot, 'log', '-1', '--format=%cI']).toString().trim() || null; } catch { /* not a git repo */ }
@@ -193,7 +196,7 @@ if (joined) {
 if (arch.agent) {
     const c = arch.agent.counts;
     const extra = [c.commentOnly ? `${c.commentOnly} comment-only skipped` : '', c.ignored ? `${c.ignored} ignored` : '', c.unmatched ? `${c.unmatched} unmatched` : ''].filter(Boolean).join(', ');
-    console.log(`agent-findings: ${c.total} attached (${c.ruleCheck} rule-check, ${c.review} review) across ${c.files} files${extra ? `; ${extra}` : ''}`);
+    console.log(`agent-findings: ${c.total} attached (${c.ruleCheck} rule-check, ${c.review} review${c.verdicts ? `, ${c.verdicts} of them verdicts on candidates` : ''}${c.discovered ? `, ${c.discovered} beyond the metrics` : ''}) across ${c.files} files${extra ? `; ${extra}` : ''}`);
 }
 const rp = arch.repo;
 console.log(`architecture: propagation cost ${rp.propagationCost}, largest file cycle ${rp.largestCycle}, ${rp.mutualPairs} mutual group pairs (cut ${rp.cutImports} imports)`
@@ -218,6 +221,10 @@ if (arch.drift) {
     const d = arch.drift, g = d.groupings.find((x) => x.id === d.primary)!, s = g.summary;
     console.log(`drift (${g.name.toLowerCase()}, ${d.runs} runs): ${s.misplaced} misplaced files, ${s.splitGroups} split groups, ${s.fusedClusters} fused clusters; agreement ${s.agreement.toFixed(2)}, ${Math.round(s.crossShare * 100)}% of dependencies cross groups`);
     if (d.history) { const h = d.history; console.log(`drift since ${h.baseline.date ?? h.baseline.commit}: ${h.newMisplaced.length} newly misplaced existing files, ${h.misplacedNewFiles} misplaced new files, ${h.stillMisplaced} still misplaced, ${h.resolved} resolved`); }
+}
+{
+    const top = (k: 'hotspot' | 'godClass' | 'fatController'): string => [...signals.files].sort((a, b) => b.scores[k] - a.scores[k] || a.path.localeCompare(b.path))[0]?.path.split('/').pop() ?? '-';
+    console.log(`signals: ${signals.files.length} files with a signal (top hotspot ${top('hotspot')}, god class ${top('godClass')}, fat controller ${signals.population.entryFiles ? top('fatController') : 'n/a: no entry layer'}), ${signals.pairs.length} module pairs${signals.pairs[0] ? ` (top ${signals.pairs[0].a} and ${signals.pairs[0].b})` : ''}`);
 }
 if (graph.modules) console.log(`modules: ${graph.modules.modules.length} declared modules, ${graph.modules.assigned} of ${files.length} files assigned (${modulesPath})`);
 console.log(`viewer: ${path.join(outDir, 'index.html')}`);

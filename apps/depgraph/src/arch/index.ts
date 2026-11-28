@@ -64,7 +64,7 @@ export function buildArch(graph: Graph, inp: ArchInputs): ArchResult {
     const joinedAgent = inp.agentFindings ? joinAgentFindings(graph, inp.agentFindings, fg, inp.isIgnored) : null;
 
     const fix = fixFirst(graph, {
-        prod, fileGroup: fg, fanIn: gm.fanIn, revisions, complexity, complexityLabel: lizard ? 'complexity' : 'lines of code',
+        prod, fileGroup: fg, fanIn: gm.fanIn, fanOut: gm.fanOut, violationsOut, violationsIn, revisions, complexity, complexityLabel: lizard ? 'complexity' : 'lines of code',
         findingsScore: inp.lint ? cl.score : null, worst: cl.worst, godClasses: cl.godClasses, groupCa: gm.groups.map((g) => g.ca), rules, mutual: gm.mutual,
         coupling: hist ? hist.coupling : [], months: hist ? hist.meta.months : null,
         drift: drift ? drift.groupings.find((g) => g.id === drift.primary)! : null,

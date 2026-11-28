@@ -29,6 +29,10 @@ export interface RawAgentFinding {
     comment_only?: boolean;
     confirmed_by?: string[];
     confirms?: string[];
+    /** Dossier candidate this finding answers (arch-agent's dossier interface), its verdict and the candidate's signals. */
+    candidate?: string;
+    verdict?: string;
+    signals?: string[];
     locations: RawAgentLocation[];
 }
 
@@ -43,8 +47,8 @@ export function validateAgentFindings(raw: unknown): RawAgentFinding[] {
         for (const k of ['id', 'origin', 'kind', 'title'] as const) {
             if (typeof item[k] !== 'string' || !item[k]) fail(`findings[${i}].${k} must be a non-empty string`);
         }
-        if (item.origin !== 'rule-check' && item.origin !== 'review') {
-            fail(`findings[${i}].origin must be rule-check or review`);
+        if (item.origin !== 'rule-check' && item.origin !== 'review' && item.origin !== 'agent-discovered') {
+            fail(`findings[${i}].origin must be rule-check, review or agent-discovered`);
         }
         if (!Array.isArray(item.locations)) return fail(`findings[${i}].locations must be an array`);
         item.locations.forEach((loc, j) => {
@@ -84,6 +88,8 @@ export function joinAgentFindings(
     const touchedFiles = new Set<number>();
     let ruleCheck = 0;
     let review = 0;
+    let discovered = 0;
+    let verdicts = 0;
     let unmatched = 0;
     let commentOnly = 0;
     let ignored = 0;
@@ -137,6 +143,8 @@ export function joinAgentFindings(
 
         if (raw.origin === 'rule-check') ruleCheck++;
         else review++;
+        if (raw.origin === 'agent-discovered') discovered++;
+        if (raw.origin !== 'rule-check' && raw.candidate) verdicts++;
 
         touchedFiles.add(file);
         for (const v of matched) {
@@ -164,6 +172,9 @@ export function joinAgentFindings(
             ...(raw.confirmed_by?.length ? { confirmedBy: [...raw.confirmed_by] } : {}),
             ...(raw.confirms?.length ? { confirms: [...raw.confirms] } : {}),
             ...(moreLocations ? { moreLocations } : {}),
+            ...(typeof raw.candidate === 'string' && raw.candidate ? { candidate: raw.candidate } : {}),
+            ...(typeof raw.verdict === 'string' && raw.verdict ? { verdict: raw.verdict } : {}),
+            ...(Array.isArray(raw.signals) && raw.signals.length ? { signals: raw.signals.map(String) } : {}),
         });
     }
 
@@ -179,6 +190,8 @@ export function joinAgentFindings(
                 total: findings.length,
                 ruleCheck,
                 review,
+                discovered,
+                verdicts,
                 files: touchedFiles.size,
                 unmatched,
                 commentOnly,

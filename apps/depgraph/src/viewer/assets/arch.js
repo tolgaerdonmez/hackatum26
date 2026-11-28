@@ -334,12 +334,12 @@
     // ------------------------------------------------------------ Fix first list (the landing panel)
     const KIND_ORDER = Object.keys(KIND);
     const RANK_WHY = {
-      hotspot: 'Activity: how often the file changed. Badness: its complexity (and lint score). Reach: how many files depend on it.',
-      boundary: 'Activity: how often the importing files changed. Badness: this pair’s share of all rule-breaking imports. Reach: how widely the reached internal files are used.',
-      cycle: 'Activity: how often the files of the cut changed. Badness: fewer imports to cut rank higher. Reach: how widely the two modules are used.',
-      coupling: 'Activity: how many commits the two files share. Badness: how often one changes with the other. Reach: how widely the two files are used.',
-      drift: 'Activity: how often the drifting files changed (it only lifts the item). Badness: how clear and stable the drift is across clustering runs. Reach: how much code it touches.',
-      agent: 'Activity: git changes in the cited files (it only lifts the item). Badness: arch-agent deterministic impact score. Reach: how widely the primary or target file is used.',
+      hotspot: 'Activity: how often the file changed. Badness: how much it imports times the rule-breaking imports it makes or receives (complexity and lint score in a repository without rule violations). Impact: how many files depend on it.',
+      boundary: 'Activity: how often the importing files changed. Badness: this pair’s share of all rule-breaking imports. Impact: how widely the reached internal files are used.',
+      cycle: 'Activity: how often the files of the cut changed. Badness: fewer imports to cut rank higher. Impact: how widely the two modules are used.',
+      coupling: 'Activity: how many commits the two files share. Badness: how often one changes with the other. Impact: how widely the two files are used.',
+      drift: 'Activity: how often the drifting files changed (it only lifts the item). Badness: how clear and stable the drift is across clustering runs. Impact: how much code it touches.',
+      agent: 'Activity: git changes in the cited files (it only lifts the item). Badness: arch-agent deterministic impact score. Impact: how widely the primary or target file is used.',
     };
     // a link into the code: "File.java:55" for a line, "open file" when the item has no line (hotspots, change coupling)
     function evLink(f, line, label) {
@@ -356,11 +356,11 @@
     const ruleTag = (ri) => (A.rules.length > 1 ? `<span style="color:${VIOL}">${esc(A.rules[ri].id)}</span>` : '');
     function fixCard(it, i) {
       const v = it.at[0];
-      const sub = it.agent ? `<span class="asub">${it.agent.origin === 'review' ? 'Review' : 'Rule'}</span> ` : '';
+      const sub = it.agent ? `<span class="asub">${it.agent.origin === 'rule-check' ? 'Rule' : it.agent.origin === 'agent-discovered' ? 'Beyond the metrics' : it.agent.verdict ? 'Verdict' : 'Review'}</span> ` : '';
       return `<div class="afcard" data-act="afix" data-i="${i}">
         <span class="rk">${i + 1}</span>
         <span class="aft"><span class="akind k-${it.kind}">${esc(KIND[it.kind] || it.kind)}</span>${sub}${esc(it.title)}</span>
-        <span class="apri" title="Priority from 0 to 1 (activity × badness × reach)">${r2(it.score)}</span>
+        <span class="apri" title="Priority from 0 to 1 (activity × badness); the impact is shown with the item">${r2(it.score)}</span>
         <span class="afw">${esc(it.why)}</span>
         ${v ? `<span class="afe">${evLink(v.from, v.line)}</span>` : ''}
       </div>`;
@@ -603,8 +603,8 @@
         <div class="ftw">${esc(it.why)}</div>
         ${evidenceHTML(it)}${clLink}
         <details class="ahow"><summary>Why this ranks</summary>
-          <div class="ftf">priority <b>${r2(it.score)}</b> = activity ${r2(it.activity)} × badness ${r2(it.badness)} × reach ${r2(it.reach)}</div>
-          <div class="note">${esc(RANK_WHY[it.kind] || '')} Each factor is a percentile within this repository, from 0 to 1. Kinds take turns in the list, so the priorities of neighbouring items are not in order.</div>
+          <div class="ftf">priority <b>${r2(it.score)}</b> = activity ${r2(it.activity)} × badness ${r2(it.badness)}; impact ${r2(it.reach)}</div>
+          <div class="note">${esc(RANK_WHY[it.kind] || '')} Each factor is a percentile within this repository, from 0 to 1. The impact says how widely the code is used; it is not part of the priority, because being widely used does not locate a problem. Kinds take turns in the list, so the priorities of neighbouring items are not in order.</div>
         </details>
       </div>`;
     }
@@ -825,7 +825,7 @@
       return '';
     }
     const fixChip = (i) => (i >= 0 ? ` <span class="badge chip afchip" data-act="afix" data-i="${i}">Fix first #${i + 1}</span>` : '');
-    const agentOriginBadge = (af) => `<span class="badge ${af.origin === 'review' ? 'agent-rev' : 'agent-rule'}">${af.origin === 'review' ? 'LLM review' : 'Agent rule'}</span>`;
+    const agentOriginBadge = (af) => `<span class="badge ${af.origin === 'rule-check' ? 'agent-rule' : 'agent-rev'}">${(af.origin === 'rule-check' ? 'Agent rule' : af.origin === 'agent-discovered' ? 'Beyond the metrics' : af.verdict ? 'Verdict: ' + af.verdict : 'LLM review')}</span>${af.candidate ? ` <span class="badge" title="Candidate of the reviewer's dossier and the signals that named it">${esc(af.candidate)}${af.signals && af.signals.length ? ' · ' + esc(af.signals.join(', ')) : ''}</span>` : ''}`;
     function agentItemsHTML(afs, showFiles) {
       if (!afs.length) return '';
       const renderOne = (af) => {
@@ -834,7 +834,7 @@
         const cross = af.confirmedBy && af.confirmedBy.length ? `<div class="note">Confirmed by review (${esc(af.confirmedBy.join(', '))})</div>`
           : af.confirms && af.confirms.length ? `<div class="note">Confirms rule finding (${esc(af.confirms.join(', '))})</div>` : '';
         return `<div class="agent-item">
-          <div class="agent-head">${agentOriginBadge(af)}${af.ruleId ? ` <span class="badge">${esc(af.ruleId)}</span>` : ''}${af.origin === 'review' ? ` <span class="note" style="display:inline">conf ${r2(af.confidence)}</span>` : ''}${fixChip(fi)}</div>
+          <div class="agent-head">${agentOriginBadge(af)}${af.ruleId ? ` <span class="badge">${esc(af.ruleId)}</span>` : ''}${af.origin !== 'rule-check' ? ` <span class="note" style="display:inline">conf ${r2(af.confidence)}</span>` : ''}${fixChip(fi)}</div>
           <div class="agent-title">${esc(af.title)}</div>
           <div class="agent-why">${esc(af.explanation)}</div>
           ${af.suggestedFix ? `<div class="agent-fix"><b>Fix:</b> ${esc(af.suggestedFix)}</div>` : ''}

@@ -3,7 +3,7 @@
 Architecture analysis of a repository on top of our own static analysis, in three steps:
 
 1. **`rules`, once per repository:** an LLM session chooses the architecture style(s) from a fixed [rubric](rubric/styles.md) and writes the repository's rule registry: every rule the repository states itself (its architecture tests, with their exemptions), the rubric rules of its style and observed conventions, each precise enough to check mechanically. A person reviews it; it is stored as `analysis/rules/<repo>.yml`.
-2. **`analyze`, every run:** every stored rule is checked deterministically over the whole scope (no LLM), then reviewer sessions, one per module or slice of a large module, read the code each module is built around until a weighted coverage target and record the architecture problems they confirm. The report then ranks every finding deterministically ([Ranking](#ranking-and-report)): no model ranks anything.
+2. **`analyze`, every run:** every stored rule is checked deterministically over the whole scope and each review unit (a module or a slice of a large one) gets a [dossier](#reviewer-dossier) of candidates from depgraph's combined signals (no LLM). Then one reviewer session per unit gives every candidate a verdict with the lines that show the problem, or the reason it is none, and records what it finds beyond the metrics. The report then ranks every finding deterministically ([Ranking](#ranking-and-report)): no model ranks anything.
 3. **`eval`:** scores runs against the [golden sets](../../analysis/goldens/README.md) (recall, recall of the serious items, look-alikes reported, overlap between runs).
 
 It runs [pi](https://github.com/earendil-works/pi) programmatically through its SDK (`@earendil-works/pi-coding-agent`), not the pi TUI, and traces every model call and tool call to a local [Arize Phoenix](https://github.com/Arize-ai/phoenix).
@@ -11,9 +11,10 @@ It runs [pi](https://github.com/earendil-works/pi) programmatically through its 
 ## How it works
 
 ```text
-depgraph out dir (graph.json, architecture.json) ─┐
+depgraph out dir (graph.json, architecture.json, ─┐
+                  signals.json)                    │
 checkout (read-only) + analysis/ignore/<repo>.yml ┴─> Analysis (src/analysis.ts): agent scope = production code,
-lint aggregator findings.json (optional) ─────────────> lint_findings tool          tests hidden except rule sources
+lint aggregator findings.json (optional) ─────────────> dossier evidence            tests hidden except rule sources
 
 rules    rule-deriver session (prompts/rules.md + rubric/styles.md)
            orient, list_rule_sources + read_file on the architecture tests, check_rule on every draft rule
@@ -21,21 +22,27 @@ rules    rule-deriver session (prompts/rules.md + rubric/styles.md)
 
 analyze  analysis/rules/<repo>.yml ─> checkRule for every dependency / content / cycle rule (src/registry.ts, no LLM)
            ─> one finding per forbidden target file, cycle pair or file (origin rule-check)
-         planUnits: modules, large ones split by layer (≤ --unit-lines) ─> reviewer sessions, --concurrency at a time
-           (prompts/reviewer.md): structure, read_file the weighted core, grep / ast-grep, record_finding (origin review)
-           coverage below target ─> asked again with the next files (twice at most)
-         rank every finding (src/rank.ts, no LLM) ─> findings.json, findings.md, rules.json, coverage.json, cost.json,
-           evidence.json, rejected.json, run.json
+         planUnits: modules, large ones split by layer (≤ --unit-lines)
+         buildDossier per unit (src/dossier.ts, no LLM): candidates K1..Kn from signals.json with their evidence ─> dossiers.md
+         reviewer sessions, --concurrency at a time (prompts/reviewer-dossier.md), each starting from its dossier:
+           read_file the candidates, record_verdict per candidate (origin review, with candidate, verdict, signals)
+           candidates without a verdict ─> named again (twice at most)
+           exploration round over files no signal named ─> record_finding (origin agent-discovered)
+         rank every finding (src/rank.ts, no LLM) ─> findings.json, findings.md, rules.json, verdicts.json, coverage.json,
+           cost.json, evidence.json, rejected.json, run.json
+
+         --interface tools: the earlier reviewer (prompts/reviewer.md) with 17 analysis tools and a coverage target
 
 eval     findings.json of one or more runs + analysis/goldens/<repo>/ ─> eval-<runs>.json
 every LLM and tool call ─> src/tracing-extension.ts ─> OpenInference spans ─> Phoenix (http://localhost:6006)
 ```
 
 - **Scope**: every tool hides what `analysis/ignore/<repo>.yml` ignores (generated code, docs, exercise templates, migrations, translations, ...) and what its `agent` section hides from agents: by default test code, plus content the file lists (for Artemis the problem-statement assets). The `rule_sources` globs (for Artemis the ArchUnit architecture tests) stay readable so the `rules` step can read the rules they state. depgraph's graph is used without the hidden files and every edge touching them.
-- **Tools** (`src/extension.ts`): `repo_overview`, `list_dir`, `list_modules`, `module_summary`, `module_dependencies`, `layer_matrix`, `file_info` (Layer 1 metrics, god-class data), `rule_violations` (depgraph's declared rules), `clusters`, `hotspots` (depgraph's Fix-first list), `read_file`, `search_code` (ripgrep), `ast_search` ([ast-grep](https://ast-grep.github.io), pinned in `package.json`; Java, TypeScript, HTML, Kotlin, Python and Dart) and `lint_findings` (PMD, Checkstyle, ESLint, lizard via the [lint aggregator](../lint-aggregator/README.md)). The `rules` step adds `list_rule_sources`, `check_rule` and `record_registry`; reviewers add `rule_hits`, `coverage_status` and `record_finding`.
+- **Reviewer tools** (`src/extension.ts`), seven with the dossier interface: `read_file`, `search_code` (ripgrep), `ast_search` ([ast-grep](https://ast-grep.github.io), pinned in `package.json`; Java, TypeScript, HTML, Kotlin, Python and Dart), `candidate` (everything the analysis has on one candidate), `neighbors` (what a file imports and what imports it, with lines), `record_verdict` and `record_finding`.
+- **Analysis tools** (the `rules` step and `--interface tools`): `repo_overview`, `list_dir`, `list_modules`, `module_summary`, `module_dependencies`, `layer_matrix`, `file_info` (Layer 1 metrics, god-class data), `rule_violations` (depgraph's declared rules), `clusters`, `hotspots` (depgraph's Fix-first list), `read_file`, `search_code`, `ast_search` and `lint_findings` (PMD, Checkstyle, ESLint, lizard via the [lint aggregator](../lint-aggregator/README.md)). The `rules` step adds `list_rule_sources`, `check_rule` and `record_registry`; reviewers of the tools interface add `rule_hits`, `coverage_status` and `record_finding`.
   A layer is the package or folder directly below a module root (`api`, `service`, `web`, `repository`, ...), taken from depgraph's declared modules file (`apps/depgraph/modules/<repo>.yml`).
-- **Read-only**: pi's built-in `read`, `bash`, `edit` and `write` tools are not enabled. The only writes are `record_registry` and `record_finding`, which validate their input and write fixed files in the run's output directory.
-- **Evidence and validation**: each analysis tool result gets an id (`E<n>`) and remembers the paths and `file:line` locations it showed. `record_finding` rejects a finding (and tells the model what to fix) when an evidence id does not exist, a cited path is missing or outside the scope or not shown by the cited evidence, a line range is outside the file or overlaps no line the cited evidence showed, a `target_path` is not a file in the scope, an `import_line` is not a real dependency to `target_path`, or `rule_id` is not a registry rule. `record_registry` rejects an invalid registry, a declared rule without a `path:line` source, and a dependency, content or cycle rule that checks nothing.
+- **Read-only**: pi's built-in `read`, `bash`, `edit` and `write` tools are not enabled. The only writes are `record_registry`, `record_verdict` and `record_finding`, which validate their input and write fixed files in the run's output directory.
+- **Evidence and validation**: each analysis tool result, and the dossier itself, gets an id (`E<n>`) and remembers the paths and `file:line` locations it showed. `record_verdict` and `record_finding` reject a finding (and tells the model what to fix) when an evidence id does not exist, a cited path is missing or outside the scope or not shown by the cited evidence, a line range is outside the file or overlaps no line the cited evidence showed, a `target_path` is not a file in the scope, an `import_line` is not a real dependency to `target_path`, or `rule_id` is not a registry rule. With the dossier interface a location may span at most 120 lines (the lines that show the problem, not the file), a confirmed verdict must cite lines in its candidate, and a rejected verdict needs its reason. A `target_path` given as a class name resolves to the one file of that name the citing file imports; two rule ids in one field keep the first as `rule_id` and the rest as `related_rules`. `record_registry` rejects an invalid registry, a declared rule without a `path:line` source, and a dependency, content or cycle rule that checks nothing.
 - **Cost and budget**: every assistant message's token usage and pi's catalog cost go into the LLM span, `cost.json` (per call, per agent, reviewers together) and the run summary. When `--budget-usd` or `--budget-tokens` is reached, running sessions are aborted, further tool calls are blocked, waiting units are skipped and the report is written with what was recorded. Phoenix's trace total equals `cost.json` (LLM spans report prompt tokens as input + cache reads + cache writes; roll-ups on agent and run spans use `arch.*` names).
 - **Jev compaction** (`--compact-at N`): every session the agent starts (the rule deriver and each reviewer) compacts its context once it passes N tokens, keeping the newest `--keep-recent` tokens untouched.
   The compaction runs through [fast-jev-compaction-pi](https://github.com/zaycruz/fast-jev-compaction-pi), pinned in `package.json` and reviewed before it was added. TypeSafe's Jev decides which old tool calls and results to drop or truncate, and everything kept stays verbatim. Settings are in `.pi/fast-jev-compaction.json`.
@@ -93,6 +100,40 @@ rules:
 
 A selector's fields (`paths` globs, `parts`, `modules`, `layers`, `annotations` on the main type or Angular decorators, `name` regex on the class name) must all match; the values inside one field are alternatives.
 
+## Reviewer dossier
+
+The reviewers do not start from an empty context. depgraph combines its metrics into four signals ([`signals.json`](../depgraph/README.md)): architectural hotspot, god class and fat controller per file, boundary erosion per pair of modules. `src/dossier.ts` turns the signals of a review unit into its dossier, without a model:
+
+- **Candidates**: the unit's files by the three file signals in turn (the best of each, then the second best, ...), at most `--candidates` (default 6) and only files with a score of at least 0.25; then the module's pairs with a boundary signal of at least two kinds of evidence, at most `--pairs` (default 3). The same build gives the same candidates in the same order.
+- **Evidence per candidate**: the signals and scores; the numbers behind them (complexity, files and other modules imported, data-access files imported, changes; fan-in as impact); the god class declaration and the most complex functions with their lines; the registry violations already recorded in the file with their lines; for an entry-layer file the repositories it imports; for a pair the rule-breaking imports with their lines, the most imported internals, files that change together and files the clustering places in the other module; and one question per signal that the numbers cannot answer.
+- **Verdicts**: `record_verdict` answers a candidate. `confirmed` is a finding with kind, lines, the broken rule, explanation and fix (origin `review`, with `candidate`, `verdict` and `signals`); a candidate with several distinct problems gets one per problem. `rejected` needs the reason (the role, rule or exemption that makes the code fine) and is no finding; it is kept in `verdicts.json`.
+- **Reading allowance and stop rule**: the candidates' files are free; beyond them a reviewer may read `--free-reads` files (default 6): half as context while it judges, the rest in one exploration round after its verdicts, over a stable sample of the unit's files that are below the threshold of every signal. A reviewer is done when every candidate has a verdict and the exploration round is over; candidates left open are named again, twice at most.
+- **Beyond the metrics**: a finding recorded with `record_finding` gets origin `agent-discovered` only when no cited file reaches the threshold of any signal and the finding does not land on a recorded rule violation. A finding in a candidate's file counts as a confirmed verdict on that candidate; one in a file a signal names below the dossier's cut stays origin `review` with `pointed_by: signal`; one that lands on a recorded rule violation gets `pointed_by: rule-check`. Each carries `static_gap`: what a deterministic check would have to look at to catch it.
+- **Output**: `dossiers.md` (what each reviewer started from; also written with `--no-review`), `verdicts.json` (every candidate with its verdict, and per signal how many candidates were confirmed and rejected: the measured precision of a signal) and the "Candidates and verdicts" section of `findings.md`. `depgraph --agent-findings` shows a verdict with its candidate and signals.
+
+Measured on the three golden modules of Artemis (quiz, lecture, plagiarism; `hackatum/gpt-6-luna`, concurrency 4, 2026-11-28), three runs each on the same build ([metrics study](../../docs/research/2026-11-28-metrics-study.md)):
+
+| Per run | `--interface tools` | `--interface dossier` |
+| --- | --- | --- |
+| Tool calls | 182 / 172 / 167 | 97 / 113 / 93 |
+| Model calls | 53 / 54 / 49 | 48 / 49 / 50 |
+| Tokens | 2.57M / 2.34M / 2.12M | 1.95M / 2.21M / 1.89M |
+| Cost | $0.094 / 0.087 / 0.085 | $0.081 / 0.094 / 0.080 |
+| Time | 75 / 99 / 89 s | 111 / 106 / 125 s |
+| Files read | 94 / 89 / 90 | 54 / 52 / 49 |
+| Golden recall (19 items) | 84 / 84 / 89% | 100 / 100 / 100% |
+| Golden recall, reviewer findings only | 42 / 47 / 47% | 84 / 84 / 79% |
+| Reviewer findings | 12 / 13 / 12 | 29 / 32 / 28 |
+| Verdicts (39 candidates) | - | 28 / 28 / 27 confirmed, 11 / 11 / 12 rejected, none open |
+| Findings beyond the metrics (`agent-discovered`) | - | 0 / 0 / 0 |
+
+How to read it:
+
+- The dossier halves the reading and the tool calls and more than doubles what the reviewers record; cost stays about the same, and a run takes longer because the reviewers write more.
+- The recall on this golden set is optimistic for the dossier: the signals were designed after reading the set. Matching is by location (same file, lines within 10); of the three items the dossier gained, two describe the golden problem and one (lecture-G06) only cites the same lines for a different reason.
+- 33 of the 39 candidates got the same verdict in all three runs. Every fat-controller and boundary candidate was confirmed in every run, which may also mean the reviewer agrees too easily with these two signals; 11 or 12 of the 30 god-class candidates were rejected.
+- No finding met the bar for `agent-discovered`. The exploration rounds read 15 to 18 files per run that no signal names and recorded nothing there; the 4 findings reviewers recorded outside their candidates sit in files a signal names below the dossier's cut. In these modules only 19 of the 272 files no signal names have 60 lines or more.
+
 ## Ranking and report
 
 Registry violations become one finding per thing to fix: a dependency rule's violations are grouped by the forbidden target file (one fix: expose it through the module's api or move it), a cycle rule's per pair of modules or packages (located at the weaker direction, the cheapest cut), a content rule's per file. Every finding, reviewer findings included, then gets a deterministic impact (dependents, modules spanned, hotspot, LOC, effort), a score and a rank (`src/rank.ts`):
@@ -105,13 +146,13 @@ review      log2(2 + fan-in + fan-out(primary)) x (1 + hotspot(primary)) x (1 + 
 w           rule origin: declared 1, rubric 0.6, inferred 0.4
 ```
 
-A review finding's primary file is the cited file of the reviewed module with the highest structural weight, not the model's first location, and the model's confidence is shown but not scored: what a reviewer reports varies between runs, how a file ranks does not. A review finding that cites the same import line (or a short range containing it) or forbidden target as a rule-check finding confirms it; both keep their own score and the report shows each under the other. An import the importer uses only in comments (Javadoc `{@link}`) is marked `comment_only` and does not count; a dependency or cycle finding made only of such imports scores 0 and is listed as a likely false positive (bytecode-based tests such as ArchUnit do not see these imports). Ties are broken by id; rule-check ids are hashes of the rule and the target, pair or file, so they stay the same across runs, and review ids hash the kind and primary location.
+A review finding's primary file is the cited file of the reviewed module with the highest structural weight, not the model's first location, and the model's confidence is shown but not scored: what a reviewer reports varies between runs, how a file ranks does not. A review finding that cites the same import line (or a short range containing it) or forbidden target as a rule-check finding confirms it; both keep their own score and the report shows each under the other. An import the importer uses only in comments (Javadoc `{@link}`) is marked `comment_only` and does not count; a dependency or cycle finding made only of such imports scores 0 and is listed as a likely false positive (bytecode-based tests such as ArchUnit do not see these imports). Ties are broken by id; rule-check ids are hashes of the rule and the target, pair or file, so they stay the same across runs, and review ids hash the kind and primary location. Findings of origin `agent-discovered` are reviewer findings and are scored like origin `review`.
 
-`findings.md` opens with ten findings to fix first: the highest-ranked rule-check findings (at most three per rule), then the highest-ranked review findings (one per primary file, at most half the list); with `--modules`, only findings involving those modules. Entries are numbered 1 to 10 and carry their overall rank. After that come the modules in scope (size and imports within the analysed part, cycles, findings, each finding counted for its target module, both modules of a cycle, else its primary location's module), the ranked review findings, the five highest-ranked findings of each rule, the likely false positives, the registry, coverage and styles. `run.json` lists the Fix-first entries as `top10` (rule-check ids, `review|<primary file>` for review entries); `eval` recomputes each run's Fix first with the current formula and reports how many entries two runs share. Every location links to the code at the analysed commit (`code_url`, from depgraph's `sourceBase`) and to the file in depgraph's viewer (`graph_url`, relative to the run directory); both are stored per location in `findings.json`. A failed or stopped run, or a unit that was not reviewed completely, says so at the top of the report, and the CLI exits with 1.
+`findings.md` opens with ten findings to fix first: the highest-ranked rule-check findings (at most three per rule), then the highest-ranked review findings (one per primary file, at most half the list); with `--modules`, only findings involving those modules. Entries are numbered 1 to 10 and carry their overall rank. After that come the modules in scope (size and imports within the analysed part, cycles, findings, each finding counted for its target module, both modules of a cycle, else its primary location's module), the ranked review findings, the candidates with their verdicts (dossier interface), the five highest-ranked findings of each rule, the likely false positives, the registry, coverage and styles. `run.json` lists the Fix-first entries as `top10` (rule-check ids, `review|<primary file>` for review entries); `eval` recomputes each run's Fix first with the current formula and reports how many entries two runs share. Every location links to the code at the analysed commit (`code_url`, from depgraph's `sourceBase`) and to the file in depgraph's viewer (`graph_url`, relative to the run directory); both are stored per location in `findings.json`. A failed or stopped run, or a unit that was not reviewed completely, says so at the top of the report, and the CLI exits with 1.
 
 ## Review coverage
 
-Reviewers do not read every file. A unit's coverage is weighted by structural importance:
+With `--interface tools` a reviewer reads until a coverage target; with the dossier interface there is no target, and `coverage.json` and the report only say what was read. A unit's coverage is weighted by structural importance:
 
 ```text
 weight(file)      = sqrt(LOC) x (1 + log2(1 + fan-in)) x (1 + hotspot)
@@ -166,10 +207,12 @@ npm run arch-agent -- eval --run out/artemis/<run 1> --run out/artemis/<run 2>
 | --- | --- |
 | `--graph <dir>` | depgraph output directory (`rules`, `analyze`) |
 | `--repo <dir>`, `--ignore <file>`, `--registry <file>` | Checkout (default `repo.root` in `graph.json`), ignore file (default `analysis/ignore/<repo>.yml`), registry (default `analysis/rules/<repo>.yml`) |
-| `--lint <file>` | Lint aggregator `findings.json` for the `lint_findings` tool |
+| `--lint <file>` | Lint aggregator `findings.json`: the complex functions in the dossiers, and the `lint_findings` tool |
+| `--interface <dossier\|tools>` | How reviewers work: `dossier` (default) or the earlier `tools` interface |
+| `--candidates <n>`, `--pairs <n>`, `--free-reads <n>` | Dossier: most file candidates per unit (default 6), most module-pair candidates per module (default 3), files a reviewer may read beyond its candidates (default 6) |
 | `--scope <part>`, `--modules <a,b>` | Part to analyse (`server` or `client`, default `server`) and optionally only some modules |
-| `--coverage <x>`, `--unit-lines <n>`, `--concurrency <n>` | Weighted coverage target per unit (default 0.4), largest unit before a module is split (default 12,000 lines), reviewers at a time (default 6) |
-| `--no-review` | `analyze` without reviewers: deterministic rule checks only |
+| `--coverage <x>`, `--unit-lines <n>`, `--concurrency <n>` | Weighted coverage target per unit of the tools interface (default 0.4), largest unit before a module is split (default 12,000 lines), reviewers at a time (default 6) |
+| `--no-review` | `analyze` without reviewers: the deterministic rule checks and the dossiers (`dossiers.md`) only |
 | `--compact-at <n>`, `--keep-recent <n>` | Compact a session's context with Jev once it passes n tokens (default 0, off), keeping the newest n tokens (default 12,000) |
 | `--write` | `rules`: also store the registry as `analysis/rules/<repo>.yml` |
 | `--model <provider/id>`, `--thinking <level>` | Model (default `hackatum/gpt-6-luna`) and thinking level (default `high` for `rules`, `medium` for reviewers) |
@@ -187,4 +230,7 @@ The console prints the Phoenix trace id; open Phoenix, project `arch-agent`, to 
 - Annotations are read from the lines above a Java file's first type declaration, Angular decorators anywhere in the file, decorators above a Python file's first top-level class and annotations above a Dart file's first class, mixin or enum (for example `injectable`, `LazySingleton`, `freezed`); meta-annotations are not resolved.
 - Modules and layers come from the modules file depgraph used (`graph.json` `modules.file`, else `apps/depgraph/modules/<repo>.yml`); `--scope` takes any entry name of that file. In a layer-first layout (Clean architecture with `domain/`, `infrastructure/`, `presentation/` at the top) the modules are the layers and the "layers" below them are feature folders, so the rubric's layer rules are written with `modules` selectors.
 - Golden sets are made and checked by models, not by the repository's maintainers.
+- The dossier interface needs `signals.json` in the depgraph output (written by every build since 2026-11-28) and declared modules with layers; a repository without a modules file gets no fat-controller candidates. It was measured on three modules of one repository; the default of 6 candidates per unit was chosen on those modules (6, 8 and 10 point at the same 16 of 19 golden items before any model call, 4 at 13).
+- A finding in a file that is a candidate of another unit is not linked to that candidate; it is recorded as outside the candidates (`pointed_by: signal`).
+- The module root in a dossier's first line is the first eight path segments of the unit's files, which for Artemis is the parent of all modules.
 - Cost is pi's catalog price for the model (for the CHECK24 endpoint: its listed input and output prices, with estimated cache prices), not the provider's bill.

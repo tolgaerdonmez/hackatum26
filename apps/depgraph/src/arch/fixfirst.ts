@@ -1,6 +1,9 @@
 /**
- * "Fix first": one ranked list over four kinds of root cause, each scored activity x badness x reach (each 0..1),
- * the combination rule of the layer 1 research (docs/research/2026-11-27-architecture-analysis/layer-1-rules.md).
+ * "Fix first": one ranked list over the kinds of root cause, each scored activity x badness (each 0..1): where the
+ * problem sits. `reach` (how widely the code is used, fan-in for files and Ca for modules) is the impact of fixing it;
+ * it is reported next to the priority and not multiplied in, because fan-in does not locate problems: on Artemis it
+ * ranked the files of the golden problems below average, and a hotspot multiplied by it found 7 of 19 golden items in
+ * 20 files where the form below finds 15 (metrics study, 2026-11-28).
  *
  * Percentiles are repo-relative: pct(x) = share of the population with a value <= x; pctPos is the same but 0 for 0,
  * so "never changed" or "no findings" contributes nothing. The formulas per kind are in the README table.
@@ -26,6 +29,12 @@ export interface FixInputs {
     prod: boolean[];
     fileGroup: number[];
     fanIn: number[];
+    /** Distinct production files each file imports; with the rule violations it makes the hotspot's badness. Without it
+     *  (or without any rule violation in the repository) the badness is complexity and lint score. */
+    fanOut?: number[];
+    /** Rule-violating imports per file, as importer and as target. */
+    violationsOut?: number[];
+    violationsIn?: number[];
     revisions: number[];
     complexity: number[];
     complexityLabel: string;
@@ -63,13 +72,17 @@ export function fixFirst(graph: Graph, x: FixInputs): FixItem[] {
     const godAt = new Map<number, { line: number; wmc: number | null }>();
     for (const gc of x.godClasses ?? []) { const o = godAt.get(gc.file); if (!o || gc.line < o.line) godAt.set(gc.file, { line: gc.line, wmc: gc.wmc }); }
 
-    // hotspots: active, complex (and finding-heavy) files many others depend on
+    // hotspots: active files that reach for a lot and take part in rule violations (as importer or as target). A
+    // repository without rule violations falls back to complexity (and lint score) as the badness.
+    const viol = graph.files.map((_, f) => (x.violationsOut?.[f] ?? 0) + (x.violationsIn?.[f] ?? 0));
+    const architectural = !!x.fanOut && viol.some((v, f) => x.prod[f] && v > 0);
+    const pOut = percentiles(x.fanOut ?? [], isProd, false), pViol = percentiles(viol, isProd, true);
     graph.files.forEach((_, f) => {
         if (!x.prod[f] || !x.revisions[f]) return;
         const activity = pRev[f];
-        const badness = pScore ? (pCx[f] + pScore[f]) / 2 : pCx[f];
+        const badness = architectural ? pOut[f] * pViol[f] : pScore ? (pCx[f] + pScore[f]) / 2 : pCx[f];
         const reach = pFan[f];
-        const score = activity * badness * reach;
+        const score = activity * badness;
         if (score <= 0) return;
         // the line to open: the most complex function when lizard reports one, else the god class declaration
         const w = x.worst[f], gc = godAt.get(f);
@@ -77,7 +90,7 @@ export function fixFirst(graph: Graph, x: FixInputs): FixItem[] {
         items.push({
             kind: 'hotspot', score: r4(score), activity: r4(activity), badness: r4(badness), reach: r4(reach), file: f,
             title: base(graph, f),
-            why: `${x.revisions[f]} changes in ${window}, ${x.complexityLabel} ${x.complexity[f]}${pScore && x.findingsScore![f] ? `, lint score ${x.findingsScore![f]}` : ''}, ${x.fanIn[f]} files depend on it${where}`,
+            why: `${x.revisions[f]} changes in ${window}${architectural ? `, imports ${x.fanOut![f]} files, ${viol[f]} rule-breaking ${viol[f] === 1 ? 'import' : 'imports'} (${x.violationsOut![f]} made, ${x.violationsIn![f]} received)` : ''}, ${x.complexityLabel} ${x.complexity[f]}${pScore && x.findingsScore![f] ? `, lint score ${x.findingsScore![f]}` : ''}; impact: ${x.fanIn[f]} files depend on it${where}`,
             at: [{ from: f, to: f, line: w ? w.line : gc ? gc.line : 1 }],
         });
     });
@@ -92,7 +105,7 @@ export function fixFirst(graph: Graph, x: FixInputs): FixItem[] {
             const activity = mean(importers.map((f) => pRev[f]));
             const badness = pPair[pi];
             const reach = mean(targets.map((f) => pFan[f]));
-            const score = activity * badness * reach;
+            const score = activity * badness;
             if (score <= 0) return;
             const fromG = x.fileGroup[p.violations[0].from], toG = x.fileGroup[p.violations[0].to];
             items.push({
@@ -110,7 +123,7 @@ export function fixFirst(graph: Graph, x: FixInputs): FixItem[] {
         const activity = mean(uniq(m.cut.map((v) => v.from)).map((f) => pRev[f]));
         const badness = 1 / (1 + Math.log2(m.cut.length));
         const reach = (pCa[m.a] + pCa[m.b]) / 2;
-        const score = activity * badness * reach;
+        const score = activity * badness;
         if (score <= 0) continue;
         items.push({
             kind: 'cycle', score: r4(score), activity: r4(activity), badness: r4(badness), reach: r4(reach), pair: [m.cutFrom, m.cutTo],
@@ -126,7 +139,7 @@ export function fixFirst(graph: Graph, x: FixInputs): FixItem[] {
         const activity = pShared[ci];
         const badness = Math.min(1, c.degree);
         const reach = (pFan[c.a] + pFan[c.b]) / 2;
-        const score = activity * badness * reach;
+        const score = activity * badness;
         if (score <= 0) return;
         items.push({
             kind: 'coupling', score: r4(score), activity: r4(activity), badness: r4(badness), reach: r4(reach), file: c.a,
@@ -158,7 +171,7 @@ export function fixFirst(graph: Graph, x: FixInputs): FixItem[] {
                 reach = ci >= 0 ? pSize[ci] : 0;
             }
             const badness = it.badness * it.stability;
-            const score = activity * badness * reach;
+            const score = activity * badness;
             if (score <= 0) return;
             const a = dg(it.group), b = dg(it.target);
             items.push({
@@ -182,7 +195,7 @@ export function fixFirst(graph: Graph, x: FixInputs): FixItem[] {
             const badness = af.score > 0 ? pAgent[index] : 1 / (1 + Math.log2(Math.max(1, af.rank || index + 1)));
             const reachRaw = af.file !== undefined && x.prod[af.file] ? pFan[af.file] : mean(locs.map((f) => pFan[f]));
             const reach = 0.2 + 0.8 * reachRaw;
-            const score = activity * badness * reach;
+            const score = activity * badness;
             if (score <= 0) return;
             items.push({
                 kind: 'agent', score: r4(score), activity: r4(activity), badness: r4(badness), reach: r4(reach),
@@ -196,11 +209,14 @@ export function fixFirst(graph: Graph, x: FixInputs): FixItem[] {
                     id: af.id, origin: af.origin, kind: af.kind,
                     ...(af.ruleId ? { ruleId: af.ruleId } : {}),
                     rank: af.rank,
-                    ...(af.origin === 'review' ? { confidence: af.confidence } : {}),
+                    ...(af.origin !== 'rule-check' ? { confidence: af.confidence } : {}),
                     explanation: af.explanation,
                     suggestedFix: af.suggestedFix,
                     ...(af.confirmedBy?.length ? { confirmedBy: af.confirmedBy } : {}),
                     ...(af.confirms?.length ? { confirms: af.confirms } : {}),
+                    ...(af.candidate ? { candidate: af.candidate } : {}),
+                    ...(af.verdict ? { verdict: af.verdict } : {}),
+                    ...(af.signals?.length ? { signals: af.signals } : {}),
                 },
             });
         });
