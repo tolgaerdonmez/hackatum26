@@ -3,7 +3,8 @@
  * Groupings view is on, and it draws over the main graph (which keeps its lens state underneath).
  * Each pane has its own cytoscape instance and grouping: one box per group (Louvain or Leiden cluster, developer module,
  * feature group), sized by files, with the file edges between boxes aggregated (the threshold slider hides light ones).
- * Files without a feature group get one box per non-feature bucket (config, CI, generated, ...).
+ * Calculated clusters under SMALL files share one "small clusters (n)" box; files without a feature group get one box
+ * per non-feature bucket (config, CI, generated, ...).
  * Double-clicking a box opens it: its files (a large box first shows one bundle per colour group, which opens into its
  * files), the edges between them and the most connected other boxes around it. Every node is a pie of the colour
  * grouping (feature groups when a pane shows calculated clusters, else the first calculated clustering).
@@ -17,8 +18,7 @@
   const BUNDLE_CAP = 24;  // otherwise into one bundle per colour group, this many at most (the rest share one)
   const OPEN_CAP = 200;   // files shown when a bundle is opened; the smaller rest stays bundled
   const RING_CAP = 16;    // other boxes drawn around an opened box: the most connected ones
-  const NAME_MAX = 3;     // a cluster is named by up to this many feature groups ...
-  const NAME_SHARE = 0.1; // ... after the largest, each holding at least this share of its files
+  const SMALL = 5;        // calculated clusters with fewer files are folded into one "small clusters" box
   const MAX_PANES = 4;
   const BG = '#0f1215';
   const FONT = 'Inter, "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
@@ -85,6 +85,7 @@
       { selector: 'node.lbl', style: { 'z-index': 7 } },
       { selector: 'node.box', style: { 'border-width': 2 } },
       { selector: 'node.nonebox', style: { 'border-style': 'dotted', 'border-color': '#7f8892', color: '#98a1ac' } },
+      { selector: 'node.smallbox', style: { 'border-style': 'double', 'border-width': 3 } },
       { selector: 'node.bundle', style: { shape: 'round-rectangle', 'corner-radius': 6 } },
       // generated code: never a legend colour, a neutral dashed node of its own
       { selector: 'node.gen', style: { 'background-color': '#202328', 'border-color': '#8a929c', 'border-style': 'dashed', color: '#98a1ac' } },
@@ -118,7 +119,7 @@
   }
 
   function create(ctx) {
-    const { H, GR, esc, fmt, short, fBase, fPath, fCode, fGen, eFrom, eTo, PALETTE, OTHER, MUTED, nameLabel, featureShow } = ctx;
+    const { H, GR, esc, fmt, short, fBase, fPath, fCode, fGen, eFrom, eTo, PALETTE, OTHER, MUTED, nameLabel, featureShow, nameCluster } = ctx;
     const plural = (n, one, many) => fmt(n) + ' ' + (n === 1 ? one : many || (one.endsWith('y') ? one.slice(0, -1) + 'ies' : one + 's'));
     const SLICES = PALETTE.length + 1;
     const STYLE = makeStyle(SLICES);
@@ -143,18 +144,18 @@
     function partOf(gid) {
       let p = parts.get(gid);
       if (p) return p;
-      const g = gr(gid);
-      const P = H.partition(g.boxLabels);
+      const g = gr(gid), calc = g.kind === 'calculated';
+      const P = calc ? H.foldSmall(H.partition(g.boxLabels), SMALL) : H.partition(g.boxLabels);
       const boxes = P.boxes.map((b, k) => {
         let name, tag = null;
         if (b.none) name = g.noneName;
-        else if (g.kind === 'calculated') {
-          const t = H.topLabels(b.files, nameLabel, NAME_MAX, NAME_SHARE);
-          name = t.top.length ? t.top.map((x) => featureShow(x.label)).join(' + ') : 'not a feature';
+        else if (b.small) name = `small clusters (${b.small})`;
+        else if (calc) {
+          name = nameCluster(gid, b.files);
           tag = g.show(b.label);
         } else name = g.show(b.label);
         // faint: files without a group, or a non-feature bucket; their dependencies are drawn faintly
-        return { k, label: b.label, none: b.none, faint: b.none || !!(g.faint && g.faint(b.label)), files: b.files, name, tag };
+        return { k, label: b.label, none: b.none, small: b.small || 0, faint: b.none || !!(g.faint && g.faint(b.label)), files: b.files, name, tag };
       });
       p = { gid, g, of: P.of, boxes, edges: new Map(), vis: new Map() };
       parts.set(gid, p);
@@ -222,7 +223,7 @@
         const n = vis[k].length;
         if (!n) return;
         const r = Math.sqrt(n / maxN);
-        els.push({ group: 'nodes', data: blankPie({ id: 'b:' + k, k, label: boxLabel(b, n), size: 28 + 100 * r, fs: 16 + 7 * r, fs0: 16 + 7 * r, px: 11 + 2 * r }, SLICES, MUTED), classes: 'box' + (b.faint ? ' nonebox' : '') });
+        els.push({ group: 'nodes', data: blankPie({ id: 'b:' + k, k, label: boxLabel(b, n), size: 28 + 100 * r, fs: 16 + 7 * r, fs0: 16 + 7 * r, px: 11 + 2 * r }, SLICES, MUTED), classes: 'box' + (b.faint ? ' nonebox' : '') + (b.small ? ' smallbox' : '') });
       });
       const maxW = list.length ? list[0].edges.length : 1, mw = currentMinW(pane), lay = defaultMinW(pane);
       for (const e of list) {
@@ -393,7 +394,7 @@
       for (const l of ext.values()) maxX = Math.max(maxX, l.length);
       for (const ob of ring) {
         const r = Math.sqrt(vis[ob].length / maxN), bo = p.boxes[ob];
-        els.push({ group: 'nodes', data: blankPie({ id: 'b:' + ob, k: ob, label: bo.tag ? `${bo.tag} ${bo.name}` : bo.name, size: 18 + 40 * r, fs: 18 + 3 * r, fs0: 18 + 3 * r, px: 11.5 }, SLICES, MUTED), classes: 'box ring' + (bo.faint ? ' nonebox' : '') });
+        els.push({ group: 'nodes', data: blankPie({ id: 'b:' + ob, k: ob, label: bo.tag ? `${bo.tag} ${bo.name}` : bo.name, size: 18 + 40 * r, fs: 18 + 3 * r, fs0: 18 + 3 * r, px: 11.5 }, SLICES, MUTED), classes: 'box ring' + (bo.faint ? ' nonebox' : '') + (bo.small ? ' smallbox' : '') });
         for (const dir of [0, 1]) {
           const l = ext.get(ob * 2 + dir);
           if (!l) continue;
@@ -781,10 +782,10 @@
     return {
       show, hide, on: () => active, setColour, paint, fit: fitAll, escape, filtersChanged, revealFile, place, threshold,
       panes: () => panes.map((p) => ({ gid: p.gid, open: p.open ? p.open.k : null, cy: p.cy })),
-      boxesOf: (gid) => partOf(gid).boxes.map((b) => ({ name: b.name, tag: b.tag, none: b.none, faint: b.faint, files: b.files.length })),
+      boxesOf: (gid) => partOf(gid).boxes.map((b) => ({ name: b.name, tag: b.tag, none: b.none, small: b.small, faint: b.faint, files: b.files.length })),
       MAX_PANES,
     };
   }
 
-  window.DepgraphBoxes = { create };
+  window.DepgraphBoxes = { create, SMALL };
 })();

@@ -154,3 +154,69 @@ test('regrouping: file edges are aggregated between boxes', () => {
     const kept = GH.boxEdges(of, from, to, (e: number) => e !== 0 && e !== 6);
     assert.deepEqual(kept.map((p: { a: number; b: number; edges: number[] }) => [p.a, p.b, p.edges.length]), [[0, 1, 1], [1, 0, 1], [1, 2, 1], [2, 0, 1]]);
 });
+
+test('cluster names: the dominant folder and the side a cluster sits on', () => {
+    const paths = [
+        'src/main/webapp/app/exercise/a.ts', 'src/main/webapp/app/course/b.ts', 'src/main/webapp/app/quiz/c.ts', 'src/main/webapp/app/exam/d.ts',
+        'src/main/java/app/exercise/E.java', 'src/main/java/app/core/F.java', 'src/main/java/app/core/G.java', 'README.md',
+    ];
+    const all = paths.map((_, i) => i);
+    // over all files: src/main holds 7 of 8, then neither webapp (4) nor java (3) holds 80%
+    assert.equal(GH.dominantPrefix(all, paths, 0.8), 'src/main');
+    assert.equal(GH.dominantPrefix(all, paths, 0.5), 'src/main/webapp/app');
+    assert.equal(GH.dominantPrefix([], paths, 0.8), '');
+    // the side is the first folder below the trunk, by its short name
+    assert.equal(GH.sideOf([0, 1, 2, 3], paths, 'src/main', 0.8), 'client');
+    assert.equal(GH.sideOf([4, 5, 6], paths, 'src/main', 0.8), 'server');
+    assert.equal(GH.sideOf([0, 1, 4, 5], paths, 'src/main', 0.8), null, 'no side holds 80%');
+    assert.equal(GH.sideOf([7], paths, 'src/main', 0.8), null, 'outside the trunk');
+    // a repository without client and server trees: the folder name itself
+    const other = ['lib/optimize/a.js', 'lib/optimize/b.js', 'lib/util/c.js', 'test/d.js', 'test/e.js'];
+    const trunk = GH.dominantPrefix([0, 1, 2, 3, 4], other, 0.8);
+    assert.equal(trunk, '');
+    assert.equal(GH.sideOf([0, 1, 2], other, trunk, 0.8), 'lib');
+});
+
+test('cluster names: mixed below 30%, the largest groups otherwise, prefixed with the side', () => {
+    const show = (l: string) => (l.startsWith('~') ? l.slice(1) : l);
+    // a client cluster of 10 files where no group holds 30% (the Artemis cluster #1 case)
+    const mixed = ['exercise', 'exercise', 'course', 'course', 'quiz', 'quiz', 'exam', 'admin', 'shared', null];
+    const files = mixed.map((_, i) => i);
+    const m = GH.clusterName(files, mixed, { show, side: 'client' });
+    assert.equal(m.name, 'client: mixed (course, exercise, …)');
+    assert.equal(m.mixed, true);
+    assert.equal(m.share, 0.2);
+    // exactly two groups: no ellipsis
+    assert.equal(GH.clusterName([0, 1, 2, 3, 4], ['a', 'b', 'c', 'c', null], { mixedBelow: 0.5 }).name, 'mixed (c, a, …)');
+    assert.equal(GH.clusterName([0, 1, 2, 3], ['a', 'a', 'b', 'b'], { mixedBelow: 0.6 }).name, 'mixed (a, b)');
+    // a dominant group: the largest, then up to two more with at least 10% each (shares of all files)
+    // (non-feature files carry their bucket, "~generated"; ties go by label)
+    const dom = ['exercise', 'exercise', 'exercise', 'exercise', 'exercise', '~generated', '~generated', 'text', 'assessment', null];
+    const d = GH.clusterName(files, dom, { show, side: 'server' });
+    assert.equal(d.name, 'server: exercise + generated + assessment');
+    assert.equal(d.mixed, false);
+    assert.equal(GH.clusterName(files, dom, { show, minShare: 0.15 }).name, 'exercise + generated');
+    // the side is left out when it only repeats the name; nothing known gives the fallback
+    assert.equal(GH.clusterName([0, 1], ['client', 'client'], { side: 'client' }).name, 'client');
+    assert.equal(GH.clusterName([0, 1], [null, null], { side: 'server', none: 'not a feature' }).name, 'server: not a feature');
+    // deterministic: the same input gives the same name
+    assert.deepEqual(GH.clusterName(files, mixed, { show, side: 'client' }), m);
+});
+
+test('regrouping: clusters under five files are folded into one box', () => {
+    // clusters: #1 x6, #2 x5, #3 x2, #4 x1, #5 x1, no cluster x2
+    const labels = ['#1', '#1', '#1', '#1', '#1', '#1', '#2', '#2', '#2', '#2', '#2', '#3', '#3', '#4', '#5', null, null];
+    const P = GH.foldSmall(GH.partition(labels), 5);
+    assert.deepEqual(P.boxes.map((b: { label: string | null; small?: number; none: boolean; files: number[] }) => [b.label, b.small ?? 0, b.none, b.files.length]), [
+        ['#1', 0, false, 6], ['#2', 0, false, 5], [null, 3, false, 4], [null, 0, true, 2],
+    ]);
+    assert.deepEqual(P.boxes[2].labels, ['#3', '#4', '#5']);
+    assert.deepEqual(P.boxes[2].files, [11, 12, 13, 14]);
+    P.boxes.forEach((b: { files: number[] }, k: number) => b.files.forEach((f) => assert.equal(P.of[f], k)));
+    // one small cluster alone is not folded
+    const one = GH.partition(['a', 'a', 'a', 'a', 'a', 'b']);
+    assert.equal(GH.foldSmall(one, 5), one);
+    // nothing small at all
+    const none = GH.partition(['a', 'a', null]);
+    assert.equal(GH.foldSmall(none, 1), none);
+});

@@ -764,6 +764,7 @@ table.cltab td.l { text-align: left; }
 .mprob .score { color: var(--faint); font-size: 11px; margin-left: auto; }
 .mbody .showmore { margin-top: 12px; }
 @media (max-width: 760px) { .mhead { padding: 10px 16px; } .mbody { padding: 14px 16px 30px; } .mfilter { margin-left: 0; } .mfilter input { width: 200px; } }
+.list .it .cname { color: var(--muted); font-weight: 400; margin-left: 4px; }
 /* ---------- generated code and non-feature buckets ---------- */
 .badge.gen { color: #b8c0c9; border-color: #5f6873; border-style: dashed; }
 .sw.gen { width: 9px; height: 9px; background: #202328; border-color: #8a929c; border-style: dashed; }
