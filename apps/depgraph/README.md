@@ -8,6 +8,8 @@ Promoted from the dependency-graph spike; planned in the OpenSpec change [add-qu
 
 ## Usage
 
+[`apps/pipeline`](../pipeline/README.md) runs the linters, depgraph and the rule checks with one command; this page describes depgraph on its own.
+
 Needs Node.js with npm.
 
 ```sh
@@ -22,6 +24,7 @@ npm run depgraph -- --help
 | Option | Meaning |
 | --- | --- |
 | `<repo>` | Git checkout to analyse (default: current directory) |
+| `--name <name>` | Repository name, which picks the default config files and is stored in `graph.json` (default: the checkout's directory name) |
 | `--out <dir>` | Output directory (default `out/<repo name>/`, git-ignored) |
 | `--features <file>` | Declared feature groups as YAML (default `features/<repo name>.yml` when it exists) |
 | `--modules <file>` | The developers' declared modules as YAML ([format](modules/README.md); default `modules/<repo name>.yml` when it exists); adds them to the [groupings comparison](#clustering-cross-check) |
