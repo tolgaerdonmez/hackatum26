@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { compareClusterings, compareGroupings, SAME_CUT_SHARE, type ClusterGraph, type NodeGrouping } from '../src/clustering/index.js';
+import { clusterGraph, compareClusterings, compareGroupings, SAME_CUT_SHARE, type ClusterGraph, type NodeGrouping } from '../src/clustering/index.js';
 import { assignModules, validateModules } from '../src/modules.js';
 import type { Graph } from '../src/types.js';
 import { makeGraph } from './fixtures/build.js';
@@ -53,3 +53,13 @@ test('by construction needs the same name for at least 95% of the files labelled
     assert.equal(compareGroupings(cg, [modules(0), { ...features, inferred: undefined }]).pairs[0].byConstruction, undefined);
 });
 
+
+test('generated files are left out of the clustered graph like tests', () => {
+    const g = makeGraph(
+        [{ id: 'a/A.java', group: 'a' }, { id: 'a/B.java', group: 'a' }, { id: 'a/Gen.java', generated: true }, { id: 'a/T.java', group: 'a', test: true }],
+        [['a/A.java', 'a/B.java'], ['a/Gen.java', 'a/A.java'], ['a/B.java', 'a/Gen.java'], ['a/T.java', 'a/A.java']],
+    );
+    assert.deepEqual(clusterGraph(g).nodes, ['a/A.java', 'a/B.java']);
+    assert.equal(clusterGraph(g).unconnected, 0); // generated files are out of scope, not unconnected
+    assert.deepEqual(clusterGraph(g, true).nodes, ['a/A.java', 'a/B.java', 'a/T.java']);
+});

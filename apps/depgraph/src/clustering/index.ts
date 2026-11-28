@@ -4,7 +4,9 @@
  * The file graph is grouped twice by community detection, which never sees directory names or feature groups, and the
  * groupings are compared with the feature groups:
  *
- * - Graph: production files (test files only with `tests`), all edge kinds, undirected. The weight of a file pair is
+ * - Graph: production files (test files only with `tests`), all edge kinds, undirected. Generated files (FileNode.generated)
+ *   are always left out, like tests: their imports reflect a generator, not a design decision, and they are neither
+ *   counted as clustered nor as unconnected. The weight of a file pair is
  *   the number of directions in which one depends on the other (1 or 2), however many import lines are behind it.
  *   Files without any dependency in scope are left out. Nodes are sorted by path and edges by node, so every run sees
  *   the same input order.
@@ -67,9 +69,9 @@ export interface ClusterOptions {
     detect?: (algorithm: Algorithm, cg: ClusterGraph, seeds: number[]) => number[][];
 }
 
-/** The undirected weighted file graph that is clustered. */
+/** The undirected weighted file graph that is clustered: hand-written files (tests only with `tests`). */
 export function clusterGraph(graph: Graph, tests = false): ClusterGraph {
-    const inScope = new Map(graph.files.filter((f) => tests || !f.test).map((f) => [f.id, f]));
+    const inScope = new Map(graph.files.filter((f) => !f.generated && (tests || !f.test)).map((f) => [f.id, f]));
     const directed = new Set<string>();
     for (const e of graph.edges) {
         if (e.from === e.to || !inScope.has(e.from) || !inScope.has(e.to)) continue;
