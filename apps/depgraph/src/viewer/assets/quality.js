@@ -51,8 +51,9 @@
  *                            score, 50 for density (tiny files otherwise dominate); tests false (default, production
  *                            only, as the aggregator ranks them separately) | true (both) | 'only'. Hidden and
  *                            unanalysed files are always excluded. -> [{file, path, group, findings, score, density, code}]
- *   V.hotGroups({by, limit}) by 'density' (default) | 'score'; groups with analysed code incl. unassigned.
- *                            -> [GroupStat & {group, unassigned: boolean}]
+ *   V.hotGroups({by, limit, minCode})  by 'density' (default) | 'score'; groups with analysed code incl. unassigned;
+ *                            minCode (default 0) drops groups with less analysed code (the Heat panel's size floor
+ *                            THRESHOLDS.groupDensityMinCode for the density sort). -> [GroupStat & {group, unassigned}]
  *   V.summary()              { findings, score, files, analysedFiles, code, analysedCode, density,
  *                              notAnalysed: { files, code, byLang: [{lang, files, code}] } }   (visible files only)
  *   V.dependents()           { direct: Int32Array(NF), transitive: Int32Array(NF), cycleSize: Int32Array(NF), ms }
@@ -135,6 +136,7 @@
     systemic: { groupShareAtLeast: 0.5, topShareBelow: 0.25 },
     flag: { topQuarter: 0.25, ratioAtLeast: 2 },
     densityMinCode: 50,
+    groupDensityMinCode: 10000,
   };
   const FORMULAS = {
     score: 'score = 5 x errors + 2 x warnings + 0.5 x notes',
@@ -579,9 +581,9 @@
       }
 
       function hotGroups(opts) {
-        const o = opts || {}, by = o.by === 'score' ? 'score' : 'density', limit = o.limit || 20;
+        const o = opts || {}, by = o.by === 'score' ? 'score' : 'density', limit = o.limit || 20, minCode = o.minCode || 0;
         const rows = [];
-        heat.groups.forEach((s, g) => { if (s.density != null) rows.push(Object.assign({ group: g, unassigned: g === UN }, s)); });
+        heat.groups.forEach((s, g) => { if (s.density != null && s.analysedCode >= minCode) rows.push(Object.assign({ group: g, unassigned: g === UN }, s)); });
         const other = by === 'density' ? 'score' : 'density';
         rows.sort((a, b) => b[by] - a[by] || b[other] - a[other] || a.group - b.group);
         return rows.slice(0, limit);

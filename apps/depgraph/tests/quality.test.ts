@@ -102,6 +102,19 @@ test('unanalysed files are a separate state, not zero findings', () => {
     assert.deepEqual(V.hotFiles({ tests: 'only' }).map((r: { path: string }) => r.path), ['a/test/A1Test.java']);
 });
 
+test('the group ranking takes a size floor on analysed code', () => {
+    const V = Q.view({});
+    const all = V.hotGroups({ limit: 100 });
+    const codes = all.map((g: { analysedCode: number }) => g.analysedCode);
+    const floor = Math.max(...codes);
+    assert.ok(codes.some((c: number) => c < floor), 'fixture has groups of different sizes');
+    const kept = V.hotGroups({ limit: 100, minCode: floor });
+    assert.ok(kept.length >= 1 && kept.length < all.length);
+    assert.ok(kept.every((g: { analysedCode: number }) => g.analysedCode >= floor));
+    assert.equal(V.hotGroups({ by: 'score', limit: 100 }).length, all.length, 'no floor unless asked for');
+    assert.equal(DQ.THRESHOLDS.groupDensityMinCode, 10000);
+});
+
 test('quantile steps over non-zero analysed densities', () => {
     const st = DQ.quantileSteps([0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, NaN]);
     assert.deepEqual(st.breaks, [2, 4, 6, 8]);
