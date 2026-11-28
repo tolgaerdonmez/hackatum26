@@ -1,0 +1,583 @@
+# Architecture rule registry of Artemis (ls1intum/Artemis), server, at d8fc4519. Derived by arch-agent rules (hackatum/gpt-6-luna, 2026-11-28),
+# then merged and adjusted by hand as its notes say. Not yet reviewed by the team: review every rule, then set reviewed: true.
+# Format: apps/arch-agent/README.md ("Rule registry"); how it is made: README.md in this folder.
+version: 1
+repo: artemis
+commit: d8fc451956
+derived_by: arch-agent rules
+reviewed: false
+notes: The registry captures the declared module/public-surface constraints, selected high-value server architecture tests, and the
+  modular-monolith rubric rules. The static checker reported existing debt for mutual dependencies (151 module pairs and 267 package pairs),
+  three repository-to-service dependencies, one module-surface dependency on exam.web.ExamResource, and 15 direct imports of REST
+  controllers; these are preserved as findings, not hidden as exemptions. Strict layer-edge prohibitions were not encoded because the
+  dependency matrix shows substantial existing cross-layer use; responsibility boundaries are reviewed manually. Test-only Spring context,
+  test autowiring, test waiting, and test naming rules were left out because the requested registry scope is production server architecture.
+  Package-level bans on external library namespaces and reflective/semantic rules that the selectors cannot faithfully represent are manual
+  review rules where architecturally important. Merged by hand from two derivations (rules-2 as the base; the three server-layered rubric
+  rules from rules-1, which rules-2 left out); service-no-web exempts *WebsocketTopics per WebsocketTopicArchitectureTest. Not yet reviewed
+  by the team.
+styles:
+  - id: server-modular-monolith
+    part: server
+    name: Modular monolith
+    description: The Spring server is one deployable organized into feature packages directly under de.tum.cit.aet.artemis, with shared core
+      infrastructure and module-specific public contracts. The repository explicitly defines a cross-module api/domain/dto access boundary
+      for twelve modules. Conventional web/service/repository/domain packages are present, but evidence shows this is not a strict
+      layer-only dependency graph, so layer responsibilities are reviewed rather than asserted as uniformly enforced edges.
+    sources:
+      - src/test/java/de/tum/cit/aet/artemis/shared/architecture/module/AbstractModuleAccessArchitectureTest.java:28-60
+      - src/test/java/de/tum/cit/aet/artemis/shared/architecture/module/ModuleArchitectureTest.java:17-47
+      - src/test/java/de/tum/cit/aet/artemis/shared/architecture/module/AbstractModuleRepositoryArchitectureTest.java:138-159
+  - id: server-layered
+    part: server
+    name: Layered (inside each module)
+    description: Inside each feature module the server uses web, service, repository and domain packages; dependencies point from web to service
+      to repository to domain. The repository-to-service direction is tested by Artemis itself; the other directions come from the layered
+      rubric.
+    sources:
+      - "rubric: Layered"
+      - src/test/java/de/tum/cit/aet/artemis/shared/architecture/module/AbstractModuleRepositoryArchitectureTest.java:137
+rules:
+  - id: server-module-public-surface
+    style: server-modular-monolith
+    origin: declared
+    source: src/test/java/de/tum/cit/aet/artemis/shared/architecture/module/AbstractModuleAccessArchitectureTest.java:30-60
+    statement: For athena, atlas, exam, fileupload, hyperion, iris, lecture, lti, modeling, plagiarism, text, and tutorialgroup, code outside a
+      module may depend on its api, domain, or dto packages, plus only the explicitly ignored classes listed for that module.
+    rationale: The abstract architecture test limits outside dependencies to those packages and getIgnoredClasses(); the exact applying modules
+      and each allowlisted class are specified in the module API architecture subclasses. The checker found one remaining dependency on
+      exam.web.ExamResource.
+    kind: dependency
+    from:
+      parts:
+        - server
+    to:
+      parts:
+        - server
+      modules:
+        - athena
+        - atlas
+        - exam
+        - fileupload
+        - hyperion
+        - iris
+        - lecture
+        - lti
+        - modeling
+        - plagiarism
+        - text
+        - tutorialgroup
+    allow:
+      - layers:
+          - api
+          - domain
+          - dto
+      - name: AthenaAuthorizationInterceptor|AthenaEnabled|AtlasNotPresentException|ExamApiNotPresentException|PyrisAuthorizationInterceptor|IrisEnabled|NewResultEvent|LectureApiNotPresentException|LtiResource|CustomLti13Configurer|PlatformOrigins|ApollonEnabled|ModelingApiNotPresentException|ProgrammingLanguageNotSupportedForPlagiarismDetectionException|PlagiarismResultResponseBuilder|PlagiarismApiNotPresentException|TextApiNotPresentException
+    relation: cross_module
+  - id: server-module-access-no-repository-exceptions
+    style: server-modular-monolith
+    origin: declared
+    source: src/test/java/de/tum/cit/aet/artemis/shared/architecture/module/AbstractModuleAccessArchitectureTest.java:63-78
+    statement: A module-access ignored-class allowlist must never include a repository; cross-module repository access must go through the module api.
+    rationale: The test asserts that ignored classes are not repositories because a repository dependency can break startup when an optional
+      module is disabled. Review the ignored class lists in each of the twelve module API architecture tests.
+    kind: manual
+    review: Inspect each module's getIgnoredClasses() result; none may reside in .repository or implement Spring Data Repository. Do not use
+      this exemption to bypass the public api.
+  - id: server-module-api-contract-shape
+    style: server-modular-monolith
+    origin: declared
+    source: src/test/java/de/tum/cit/aet/artemis/shared/architecture/module/AbstractModuleAccessArchitectureTest.java:81-90
+    statement: For the twelve modules with module-access tests, API classes outside api.dtos must extend AbstractApi and must be abstract or
+      annotated @Controller, except the module's explicitly ignored API classes.
+    rationale: The base test enforces both API inheritance and abstract/controller shape; module-specific ignored class sets are in the API
+      architecture subclasses.
+    kind: manual
+    review: Review API classes outside api.dtos. Verify they inherit AbstractApi and are abstract or @Controller; honor only the module-specific
+      getIgnoredClasses() exemptions.
+  - id: server-module-cycle-free
+    style: server-modular-monolith
+    origin: rubric
+    source: "rubric: Modular monolith / Modules do not depend on each other in both directions"
+    statement: Server modules must not depend on one another in both directions.
+    rationale: Acyclic module dependencies preserve module boundaries. At this revision the static graph reports 151 mutual module pairs; retain
+      this as an explicit architecture debt signal rather than treating the current graph as compliant.
+    kind: cycle
+    files:
+      parts:
+        - server
+    level: module
+  - id: server-package-cycle-free
+    style: server-modular-monolith
+    origin: rubric
+    source: "rubric: Every style / No mutual dependency between packages"
+    statement: Server packages must not have mutual dependencies.
+    rationale: Package cycles create hidden change coupling. The graph at this revision contains 267 mutual package pairs, which are existing
+      findings for this rule.
+    kind: cycle
+    files:
+      parts:
+        - server
+    level: package
+  - id: server-repository-no-service
+    style: server-modular-monolith
+    origin: declared
+    source: src/test/java/de/tum/cit/aet/artemis/shared/architecture/module/AbstractModuleRepositoryArchitectureTest.java:137-141
+    statement: Repository classes must not depend on service classes within modules that apply the shared repository architecture test.
+    rationale: The shared rule forbids repository-annotated classes accessing @Service classes. It is applied by the module-specific repository
+      architecture tests; the checker found three such edges at this revision.
+    kind: dependency
+    from:
+      parts:
+        - server
+      modules:
+        - admin
+        - aiworker
+        - assessment
+        - athena
+        - atlas
+        - buildagent
+        - communication
+        - core
+        - course
+        - exam
+        - exercise
+        - fileupload
+        - hyperion
+        - iris
+        - jenkins
+        - lecture
+        - localci
+        - localvc
+        - lti
+        - modeling
+        - notification
+        - plagiarism
+        - programming
+        - quiz
+        - text
+        - tutorialgroup
+        - videosource
+      annotations:
+        - Repository
+    to:
+      parts:
+        - server
+      annotations:
+        - Service
+    relation: same_module
+  - id: server-no-rest-controller-imports
+    style: server-modular-monolith
+    origin: declared
+    source: src/test/java/de/tum/cit/aet/artemis/shared/architecture/ArchitectureTest.java:961-992
+    statement: Server classes must not directly depend on @RestController classes, except the specifically named resource-focused test classes
+      exempted by the architecture test.
+    rationale: The test forbids direct dependencies on REST controllers and defines its test-class and resource-behavior exemptions at lines
+      963-981. The static check found 15 production dependencies at this revision.
+    kind: dependency
+    from:
+      parts:
+        - server
+    to:
+      parts:
+        - server
+      annotations:
+        - RestController
+    except_from:
+      - "**/AccountResourceIntegrationTest.java"
+      - "**/AdminResourceArchitectureTest.java"
+      - "**/AndroidAppSiteAssociationResourceTest.java"
+      - "**/AppleAppSiteAssociationResourceTest.java"
+      - "**/AbstractModuleResourceArchitectureTest.java"
+      - "**/CommunicationResourceArchitectureTest.java"
+      - "**/CourseResourceArchitectureTest.java"
+      - "**/LocalCIResourceArchitectureTest.java"
+      - "**/LocalVCResourceArchitectureTest.java"
+      - "**/NotificationResourceArchitectureTest.java"
+      - "**/PlagiarismApiArchitectureTest.java"
+      - "**/LtiApiArchitectureTest.java"
+      - "**/IrisTutorSuggestionIntegrationTest.java"
+      - "**/IrisAutonomousTutorPipelineIntegrationTest.java"
+      - "**/HyperionCodeGenerationResourceTest.java"
+      - "**/HyperionExerciseGenerationResourceTest.java"
+      - "**/AssessmentUploadConstructorTest.java"
+      - "**/AuxiliaryRepositoryResourceTest.java"
+      - "**/BuildJobQueueResourceTest.java"
+      - "**/CourseArchiveResourceTest.java"
+      - "**/ProgrammingExerciseParticipationResourceResetTest.java"
+      - "**/PublicProgrammingExerciseResultResourceTest.java"
+      - "**/RepositoryProgrammingExerciseParticipationResourceTest.java"
+      - "**/IrisGlobalSearchResourceTest.java"
+      - "**/IngestionCoverageResourceTest.java"
+      - "**/PyrisInternalIngestionWorkerResourceTest.java"
+      - "**/GlobalSearchResourceCandidateTest.java"
+      - "**/FaqImportResourceTest.java"
+      - "**/AthenaSecretHandlingTest.java"
+      - "**/SharingSupportResourceTest.java"
+      - "**/ParticipationResourceGenerationGuardTest.java"
+      - "**/ProgrammingExerciseCreationResourceMutationGuardTest.java"
+      - "**/ProgrammingExerciseDeletionResourceMutationGuardTest.java"
+      - "**/ProgrammingExerciseBuildConfigResourceMutationGuardTest.java"
+      - "**/ProgrammingExercisePartialUpdateResourceTest.java"
+      - "**/ProgrammingExerciseTestCaseResourceTest.java"
+      - "**/ProgrammingExerciseUpdateResourceTest.java"
+      - "**/RepositoryResourceMutationGuardTest.java"
+      - "**/StaticCodeAnalysisResourceMutationGuardTest.java"
+      - "**/SubmissionPolicyResourceMutationGuardTest.java"
+      - "**/AdminHyperionLiveSaveRecoveryTest.java"
+      - "**/ProgrammingGradingLiveSaveCoordinationTest.java"
+      - "**/StudentExamConductionResourceTest.java"
+  - id: server-aiworker-public-surface
+    style: server-modular-monolith
+    origin: declared
+    source: src/test/java/de/tum/cit/aet/artemis/aiworker/architecture/AiWorkerAccessArchitectureTest.java:25-38
+    statement: Code outside aiworker may depend only on aiworker api, dto, or domain contracts.
+    rationale: The AI Worker access test permits those three contract packages and forbids dependencies on its internal packages; zero
+      violations were found.
+    kind: dependency
+    from:
+      parts:
+        - server
+    to:
+      parts:
+        - server
+      modules:
+        - aiworker
+    allow:
+      - layers:
+          - api
+          - dto
+          - domain
+    relation: cross_module
+  - id: server-aiworker-no-workload
+    style: server-modular-monolith
+    origin: declared
+    source: src/test/java/de/tum/cit/aet/artemis/aiworker/architecture/AiWorkerArchitectureTest.java:27-32
+    statement: Reusable aiworker code must not depend on the workload modules hyperion, programming, exercise, iris, athena, localci, or localvc.
+    rationale: The AI Worker architecture test explicitly separates reusable infrastructure from workload modules; zero violations were found.
+    kind: dependency
+    from:
+      parts:
+        - server
+      modules:
+        - aiworker
+    to:
+      parts:
+        - server
+      modules:
+        - hyperion
+        - programming
+        - exercise
+        - iris
+        - athena
+        - localci
+        - localvc
+  - id: server-hyperion-worker-public-contracts
+    style: server-modular-monolith
+    origin: declared
+    source: src/test/java/de/tum/cit/aet/artemis/hyperion/architecture/WorkerToolchainArchitectureTest.java:14-18
+    statement: Hyperion workload consumers must not depend on aiworker.service or aiworker.config internals.
+    rationale: The worker-toolchain architecture check permits Hyperion consumers to use public worker contracts rather than implementation
+      packages; zero violations were found.
+    kind: dependency
+    from:
+      parts:
+        - server
+      modules:
+        - hyperion
+    to:
+      parts:
+        - server
+      modules:
+        - aiworker
+      layers:
+        - service
+        - config
+  - id: server-hyperion-lifecycle-no-toolchain
+    style: server-modular-monolith
+    origin: declared
+    source: src/test/java/de/tum/cit/aet/artemis/hyperion/architecture/WorkerToolchainArchitectureTest.java:20-26
+    statement: Hyperion worker lifecycle, messaging, and worker configuration code must not depend on worker toolchain implementations.
+    rationale: The architecture test separates worker lifecycle from toolchain code; the checker found no violations.
+    kind: dependency
+    from:
+      paths:
+        - src/main/java/de/tum/cit/aet/artemis/hyperion/service/worker/**
+        - src/main/java/de/tum/cit/aet/artemis/hyperion/config/worker/**
+      parts:
+        - server
+    to:
+      paths:
+        - src/main/java/de/tum/cit/aet/artemis/hyperion/service/worker/toolchain/**
+      parts:
+        - server
+    except_from:
+      - src/main/java/de/tum/cit/aet/artemis/hyperion/service/worker/toolchain/**
+  - id: server-websocket-broker-centralized
+    style: server-modular-monolith
+    origin: declared
+    source: src/test/java/de/tum/cit/aet/artemis/shared/architecture/WebsocketTopicArchitectureTest.java:64-68
+    statement: Only WebsocketMessagingService may depend on SimpMessageSendingOperations.
+    rationale: Broker sending is centralized so websocket destinations are declared topics carrying their access rules; zero violations were found.
+    kind: dependency
+    from:
+      parts:
+        - server
+    to:
+      name: SimpMessageSendingOperations
+    except_from:
+      - "**/WebsocketMessagingService.java"
+  - id: server-module-layer-responsibilities
+    style: server-modular-monolith
+    origin: rubric
+    source: "rubric: Modular monolith / A module's internal layers follow the layered rules"
+    statement: Within feature modules, preserve the responsibility boundaries among web, service, repository, and domain packages; lower-level
+      persistence/domain code should not acquire presentation or application-service responsibilities.
+    rationale: The codebase has explicit web/service/repository/domain packages and declared repository-to-service protection. The observed
+      dependency matrix also contains cross-layer edges, so full layering is not claimed as an already satisfied mechanical rule.
+    kind: manual
+    review: "Review cross-layer dependencies and responsibilities: controllers should be HTTP adapters; business rules belong in services;
+      repositories own persistence access; domain types should not depend on web/service/repository adapters. Treat direct web-to-repository
+      and other existing cross-layer usages as findings to judge, not as silently assumed forbidden edges."
+  - id: server-spring-service-conventions
+    style: server-modular-monolith
+    origin: declared
+    source: src/test/java/de/tum/cit/aet/artemis/shared/architecture/module/AbstractModuleServiceArchitectureTest.java:28-65
+    statement: In modules with the shared service architecture test, Spring services belong in service packages and their names end in Service;
+      concrete Service classes are Spring @Service beans, not final, @Component, or @RestController. Six named infrastructure services are
+      exempt from the package-placement check.
+    rationale: The shared test enforces service naming, package placement, correct Spring annotation, and modifier/annotation constraints. Its
+      exact package-placement exemptions are MigrationService, SecurityMetersService, OAuth2JWKSService, JWTCookieService,
+      ResultWebsocketService, and LocalCIWebsocketMessagingService.
+    kind: manual
+    review: Check @Service classes are named *Service and reside under service, except the six named placement exceptions; concrete *Service
+      classes use Spring @Service and are not final, @Component, or @RestController. The module list is exactly the service-test subclasses.
+  - id: server-repository-conventions
+    style: server-modular-monolith
+    origin: declared
+    source: src/test/java/de/tum/cit/aet/artemis/shared/architecture/module/AbstractModuleRepositoryArchitectureTest.java:44-66
+    statement: In modules with the shared repository architecture test, repository implementations/interfaces are named Repository and placed in
+      repository packages; repository interfaces use @Repository or @NoRepositoryBean.
+    rationale: The abstract test separately enforces annotated repository naming, placement, and annotation shape, allowing empty modules. The
+      exact module scope is the set of RepositoryArchitectureTest subclasses.
+    kind: manual
+    review: Verify Repository-annotated classes end in Repository and reside in a repository package; repository interfaces ending in Repository
+      are annotated @Repository or @NoRepositoryBean. Also check module-level repository transaction rules in the transaction rule.
+  - id: server-rest-resource-conventions
+    style: server-modular-monolith
+    origin: declared
+    source: src/test/java/de/tum/cit/aet/artemis/shared/architecture/module/AbstractModuleResourceArchitectureTest.java:88-155
+    statement: In modules with the shared resource architecture test, REST controllers are *Resource classes under web and obey the shared
+      endpoint and route conventions, including ResponseEntity return shape and verb-specific mappings.
+    rationale: The base test enforces resource naming/package placement, public mapping methods, response shape, class/method paths, kebab case,
+      collection/id pairing, verb-specific mappings, and body/return constraints. LinkPreviewResource and AthenaResource are excluded from
+      the ResponseEntity check; PushNotificationResource#unregister is the sole DELETE-body baseline; path-prefix exemptions are supplied by
+      module subclasses.
+    kind: manual
+    review: Check @RestController classes end in Resource and live under web. Mapping methods are public and use HTTP shortcut annotations;
+      paths use module api prefix (unless a module subclass's prefix exemption applies), are kebab-case, omit leading/trailing slashes at
+      method level, and pair entity ids with their plural collection. Public methods return ResponseEntity except LinkPreviewResource and
+      AthenaResource; GET and DELETE bodies are prohibited except PushNotificationResource#unregister; ModelAndView is forbidden. GET/DELETE
+      method names must match their verbs, and @ManualConfig only appears on endpoint methods.
+  - id: server-dto-record-convention
+    style: server-modular-monolith
+    origin: declared
+    source: src/test/java/de/tum/cit/aet/artemis/shared/architecture/module/AbstractModuleCodeStyleTest.java:18-47;
+      src/test/java/de/tum/cit/aet/artemis/aiworker/architecture/AiWorkerContractArchitectureTest.java:44-47
+    statement: In modules with the DTO code-style test, dto-package classes are named *DTO; concrete DTO classes ending in DTO are records
+      annotated @JsonInclude, subject to each module's exact ratcheted threshold. AI Worker domain/dto contracts use the zero-exception
+      form.
+    rationale: The shared test requires DTO records and @JsonInclude plus names ending DTO; Admin currently has configured threshold exceptions
+      in AdminCodeStyleArchitectureTest.java:12-21. AI Worker separately requires all contract DTOs to satisfy the conventions.
+    kind: manual
+    review: Honor each module subclass's exact dtoAsAnnotatedRecordThreshold and dtoNameEndingThreshold; reduce but do not increase those
+      baselines. Confirm DTO package names end in DTO and DTO records use JsonInclude(NON_EMPTY) as required by the shared convention.
+  - id: server-rest-dtos-not-entities
+    style: server-modular-monolith
+    origin: declared
+    source: src/test/java/de/tum/cit/aet/artemis/shared/architecture/module/AbstractModuleEntityUsageArchitectureTest.java:93-161;
+      src/test/java/de/tum/cit/aet/artemis/shared/architecture/module/AbstractModuleEntityUsageArchitectureTest.java:165-310;
+      src/test/java/de/tum/cit/aet/artemis/shared/architecture/AllowedScopesArchitectureTest.java:47-55
+    statement: In modules with entity-usage checks, REST endpoints should not expose JPA entities in return types or @RequestBody/@RequestPart
+      parameters, and DTO fields should not reference entities; honor the exact module ratchet counts. @AllowedScopes endpoints may only use
+      DTOs, not domain objects.
+    rationale: The module test checks nested generic entity types and records exact per-module violation counts as a ratchet; the AllowedScopes
+      test separately disallows domain objects in endpoint bodies.
+    kind: manual
+    review: Compare controller returns, request bodies/parts, and DTO fields against each module's exact expected entity-usage count; counts may
+      only decrease. For @AllowedScopes methods, ensure neither return nor request body exposes a DomainObject or @Entity.
+  - id: server-transaction-boundaries
+    style: server-modular-monolith
+    origin: declared
+    source: src/test/java/de/tum/cit/aet/artemis/shared/architecture/ArchitectureTest.java:372-447;
+      src/test/java/de/tum/cit/aet/artemis/shared/architecture/module/AbstractModuleRepositoryArchitectureTest.java:143-177
+    statement: Production transaction boundaries belong on repository interfaces/methods only; do not place @Transactional on
+      services/controllers or class-level non-repository types, and do not use programmatic transaction management or transaction
+      synchronization.
+    rationale: The global architecture test has no transaction exceptions, limits annotation boundaries to repository interfaces, bans
+      programmatic transaction APIs, and forbids transaction synchronization. The shared repository test also disallows Jakarta
+      Transactional.
+    kind: manual
+    review: Inspect both method- and class-level transaction boundaries. Permit only Spring @Transactional on repository interfaces/methods.
+      Reject Jakarta Transactional, TransactionTemplate/PlatformTransactionManager use, or transaction synchronization outside the stated
+      repository boundary; the global production rule has no exemptions.
+  - id: server-no-direct-entitymanager-fields
+    style: server-modular-monolith
+    origin: declared
+    source: src/test/java/de/tum/cit/aet/artemis/shared/architecture/ArchitectureTest.java:1003-1015
+    statement: Production code must not inject EntityManager or EntityManagerFactory directly; only RepositoryImpl and CustomPostRepositoryImpl
+      are exempt.
+    rationale: The test checks field types and directs persistence operations through Spring Data repositories. The field-level reflection
+      semantics cannot be represented by the dependency selector without broadening the rule.
+    kind: manual
+    review: Check declared field types for EntityManager and EntityManagerFactory. Exempt only core.repository.base.RepositoryImpl and
+      communication.repository.CustomPostRepositoryImpl.
+  - id: server-mvc-delegation
+    style: server-modular-monolith
+    origin: rubric
+    source: "rubric: MVC (web layer) / Controllers handle HTTP and delegate; business rules live in services"
+    statement: REST controllers should handle HTTP concerns and delegate business rules to services rather than owning business logic or
+      transaction boundaries.
+    rationale: The server has distinct web and service packages with shared architecture checks for Resource and Service conventions; the
+      rubric's responsibility rule needs code review rather than a reliable line-level matcher.
+    kind: manual
+    review: Review controller methods for business policy, orchestration, persistence work, and transaction boundaries that belong in
+      services/repositories. Keep controllers focused on HTTP mapping, validation, authorization annotations, and delegation.
+  - id: server-distributed-data-provider
+    style: server-modular-monolith
+    origin: declared
+    source: src/test/java/de/tum/cit/aet/artemis/shared/architecture/DistributedDataProviderArchitectureTest.java:18-34;
+      src/test/java/de/tum/cit/aet/artemis/shared/architecture/DistributedDataProviderArchitectureTest.java:36-84
+    statement: Application code must use DistributedDataProvider rather than directly depending on Hazelcast or Redis libraries; only the
+      explicit provider-adapter/bootstrap allowlist may access those libraries.
+    rationale: The test enumerates exact infrastructure exceptions at lines 64-70, and forbids provider-library dependencies elsewhere. External
+      package selectors cannot be faithfully represented by the registry's source-package selectors, so this is retained as a manual rule.
+    kind: manual
+    review: Search production dependencies and provider calls for com.hazelcast, org.redisson, Spring Data Redis, and Boot Redis APIs. Allow
+      only the exact classes/packages in INFRASTRUCTURE_ALLOWED_TO_USE_A_PROVIDER_LIBRARY_DIRECTLY in
+      DistributedDataProviderArchitectureTest; do not widen the allowlist without an architectural reason.
+  - id: server-llm-client-centralization
+    style: server-modular-monolith
+    origin: declared
+    source: src/test/java/de/tum/cit/aet/artemis/shared/architecture/LlmClientArchitectureTest.java:14-24;
+      src/test/java/de/tum/cit/aet/artemis/shared/architecture/LlmClientArchitectureTest.java:45-56
+    statement: Only core.service.llm and core.config.llm may construct/use provider LLM clients or read LLM endpoint URLs and keys; other
+      modules use LlmClientService and presets.
+    rationale: The architecture test confines provider clients and endpoint access to the LLM core with no exceptions. External library package
+      boundaries and method-based endpoint access require review not expressible by the registry dependency selectors.
+    kind: manual
+    review: Verify provider clients/models and direct endpoint URL/key reads occur only in core.service.llm or core.config.llm. Callers select
+      presets and use LlmClientService; no exceptions are permitted.
+  - id: server-websocket-topic-contracts
+    style: server-modular-monolith
+    origin: declared
+    source: src/test/java/de/tum/cit/aet/artemis/shared/architecture/WebsocketTopicArchitectureTest.java:41-43;
+      src/test/java/de/tum/cit/aet/artemis/shared/architecture/WebsocketTopicArchitectureTest.java:48-91
+    statement: Websocket topics are public static final constants in lazy *WebsocketTopics providers under web; handlers use declared
+      application destinations and WebsocketMessagingService rather than raw broker destinations or subscription mappings.
+    rationale: The tests constrain provider placement/markers, prohibit SubscribeMapping and broker-send annotations, require void
+      MessageMapping handlers, and validate application destinations. Only the broker interface dependency is mechanically checked
+      separately.
+    kind: manual
+    review: Check each WebsocketTopic/WebsocketUserTopic is a public static final constant in a @Component @Lazy *WebsocketTopics provider under
+      web. Reject @SubscribeMapping, @SendTo/@SendToUser, non-void MessageMapping handlers, or broker destinations in application mappings;
+      send through WebsocketMessagingService.
+  - id: server-entity-ownership
+    style: server-modular-monolith
+    origin: declared
+    source: src/test/java/de/tum/cit/aet/artemis/shared/architecture/EntityOwnershipArchitectureTest.java:16-30;
+      src/test/java/de/tum/cit/aet/artemis/shared/architecture/EntityOwnershipArchitectureTest.java:74-111;
+      src/test/java/de/tum/cit/aet/artemis/shared/architecture/EntityOwnershipDatabaseTest.java:25-38
+    statement: Every JPA entity must either be an @AggregateRoot or declare its @Parent ownership; an entity cannot be both. Parents must be
+      required in the mapping and enforced by the migrated database except for the explicitly baselined remaining cases.
+    rationale: The architecture and integration tests jointly validate mapping declarations and actual database constraints. They allow only the
+      four named entity-without-parent and four named still-nullable parent baselines, which are pinned not to grow.
+    kind: manual
+    review: For each entity, verify it is an aggregate root or has a Parent association, never both. Required parents must be non-nullable in
+      Hibernate and the Liquibase-produced schema, or have the named alternative-parent check constraint. Preserve the existing pinned
+      exception sets; they may only shrink.
+  - id: server-json-shape-and-column-compatibility
+    style: server-modular-monolith
+    origin: declared
+    source: src/test/java/de/tum/cit/aet/artemis/shared/architecture/JacksonTreeModelArchitectureTest.java:14-24;
+      src/test/java/de/tum/cit/aet/artemis/shared/architecture/JsonColumnCompatibilityArchitectureTest.java:26-56
+    statement: Production JSON handling should use typed DTOs/records rather than Jackson tree-model nodes, and every Artemis type stored
+      recursively in a JSON column must tolerate unknown properties with @JsonIgnoreProperties(ignoreUnknown = true).
+    rationale: The tree-model restrictions include both type dependencies and calls; persisted JSON compatibility walks nested stored types.
+      Both semantics exceed reliable line-regex/dependency matching for these external library packages and reflective type graphs.
+    kind: manual
+    review: Reject production JsonNode/ObjectNode/ArrayNode use and Jackson tree construction/read methods in favor of typed records. For every
+      JSON-column root, recursively check Artemis field/component types carry @JsonIgnoreProperties(ignoreUnknown=true).
+  - id: server-module-internal-responsibilities
+    style: server-modular-monolith
+    origin: rubric
+    source: "rubric: Every style / Responsibilities sit in the right place"
+    statement: Keep persistence, domain, application-service, and web-adapter responsibilities in their appropriate server packages; do not let
+      a module's service/controller become a god class or its domain model own infrastructure behavior.
+    rationale: This is the responsibility rule common to the selected modular style. The repository has clear package conventions, but detecting
+      misplaced business logic and god classes requires review.
+    kind: manual
+    review: Inspect high-churn/complex services, resources, repositories, and domain types. Look for business policy in controllers, persistence
+      operations in domain objects, infrastructure dependencies in domain, and classes combining unrelated responsibilities; keep behavior
+      with the appropriate module and layer.
+  - id: server-service-no-web
+    style: server-layered
+    origin: rubric
+    source: "rubric: Layered / A lower layer never depends on a higher one"
+    statement: Service-layer code must not depend on REST web-layer code within the same module.
+    rationale: "Application/business services are below presentation and should not import controllers or web implementation types. Exempt: the
+      *WebsocketTopics classes, which Artemis requires to live in web packages
+      (src/test/java/de/tum/cit/aet/artemis/shared/architecture/WebsocketTopicArchitectureTest.java:58-61) and which services use to
+      publish."
+    kind: dependency
+    from:
+      parts:
+        - server
+      layers:
+        - service
+    to:
+      parts:
+        - server
+      layers:
+        - web
+    relation: same_module
+    except_to:
+      - "**/*WebsocketTopics.java"
+  - id: server-domain-no-outer-layers
+    style: server-layered
+    origin: rubric
+    source: "rubric: Layered / A lower layer never depends on a higher one"
+    statement: Domain-layer code must not depend on web, service, or repository layers in the same module.
+    rationale: The domain is the innermost layer; presentation, application services, and persistence are outside it.
+    kind: dependency
+    from:
+      parts:
+        - server
+      layers:
+        - domain
+    to:
+      parts:
+        - server
+      layers:
+        - web
+        - service
+        - repository
+    relation: same_module
+  - id: server-repository-no-web
+    style: server-layered
+    origin: rubric
+    source: "rubric: Layered / A lower layer never depends on a higher one"
+    statement: Repository-layer code must not depend on REST web-layer code within the same module.
+    rationale: Persistence is below presentation in the server's web/service/repository layering.
+    kind: dependency
+    from:
+      parts:
+        - server
+      layers:
+        - repository
+    to:
+      parts:
+        - server
+      layers:
+        - web
+    relation: same_module
