@@ -1,3 +1,7 @@
+import contextlib
+import io
+import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -67,6 +71,53 @@ class CoverageTest(unittest.TestCase):
                          "nobody reviewed", "Shallow clone"):
             self.assertIn(expected, text)
         self.assertNotIn("no PMD ruleset", text)
+
+
+class OptionsTest(unittest.TestCase):
+    def usage_error(self, argv):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
+            analyze.main(argv)
+        return raised.exception.code
+
+    def test_invalid_combinations_are_usage_errors(self):
+        self.assertEqual(self.usage_error(["repo", "--reference"]), 2)
+        self.assertEqual(self.usage_error(["repo", "--no-lint", "--lint-findings", "f.json"]), 2)
+        self.assertEqual(self.usage_error(["repo", "--budget-usd", "0"]), 2)
+        self.assertEqual(self.usage_error(["repo", "--history-months", "-1"]), 2)
+
+    def test_a_review_that_stopped_early_is_partial_only_with_its_findings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            findings = Path(tmp) / "findings.json"
+            self.assertIsNone(analyze.agent_status(0, findings, False))
+            findings.write_text("[]")
+            self.assertEqual(analyze.agent_status(0, findings, False), "ok")
+            self.assertEqual(analyze.agent_status(1, findings, True), "partial")
+            self.assertIsNone(analyze.agent_status(1, findings, False))
+            self.assertIsNone(analyze.agent_status(2, findings, True))
+
+
+@unittest.skipUnless((analyze.DEPGRAPH / "node_modules").is_dir(), "depgraph is not installed (npm ci in apps/depgraph)")
+class RunTest(unittest.TestCase):
+    def test_without_linters_the_graph_is_built_and_the_manifest_lists_the_stages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp).resolve()  # macOS: /var is a symlink to /private/var
+            repo = tmp / "shop"
+            (repo / "src").mkdir(parents=True)
+            (repo / "src" / "a.ts").write_text("import { b } from './b';\nexport const a = b;\n")
+            (repo / "src" / "b.ts").write_text("export const b = 1;\n")
+            git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
+            subprocess.run(git + ["init", "-q"], check=True)
+            subprocess.run(git + ["add", "."], check=True)
+            subprocess.run(git + ["commit", "-q", "-m", "one"], check=True)
+            out = tmp / "out"
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(analyze.main([str(repo), "--no-lint", "--no-viewer", "--out", str(out)]), 0)
+            manifest = json.loads((out / "manifest.json").read_text())
+            self.assertEqual(manifest["stages"], [{"name": "depgraph", "status": "ok", "detail": ""}])
+            self.assertEqual(manifest["outputs"]["graph"], str(out / "graph"))
+            self.assertIn("Linters were left out (--no-lint).", manifest["gaps"])
+            self.assertTrue((out / "graph" / "architecture.json").is_file())
+            self.assertFalse((out / "graph" / "index.html").exists())
 
 
 if __name__ == "__main__":
