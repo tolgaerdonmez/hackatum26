@@ -89,7 +89,7 @@ It uses these heuristics over the tracked files:
 | docs | `.gitattributes` `linguist-documentation`; top-level `docs`, `doc`, `documentation`, `website`; `*.md`, `*.mdx`, `*.rst`, `*.adoc` |
 | templates | directories named `templates`, `template` or `skeletons` holding code in 4 or more programming languages |
 | examples | `.storybook`, `examples`, `samples`, `demo` directories (not packages inside a Java or Kotlin source root); `*.stories.*` |
-| migrations | `liquibase`, `flyway` directories that are mostly data; `migrations`, `alembic`, `db/migration`; `*changelog*.xml` when there are at least 3 |
+| migrations | `liquibase`, `flyway`, `drizzle` directories that are mostly data; `migrations`, `alembic`, `db/migration`; `*changelog*.xml` when there are at least 3 |
 | i18n | `i18n`, `l10n`, `locale(s)`, `translations` directories that are mostly data (not code); `*.po`, `*.pot`, `*.mo`; `messages_*.properties` when there are at least 3 |
 | fixtures | `test/resources` directories; `fixtures`, `testdata`, `test-data`, `__snapshots__` directories that are mostly data |
 | assets | image, font, media and archive file types |

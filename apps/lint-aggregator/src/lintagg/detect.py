@@ -239,7 +239,7 @@ def detect(root: Path) -> Detection:
         "directory and file names")
 
     # ---- migrations
-    mig = named("liquibase", "flyway", data_only=True) + named("migrations", "alembic")
+    mig = named("liquibase", "flyway", "drizzle", data_only=True) + named("migrations", "alembic")
     mig += [d + "/**" for d in shallowest([d for d in files_in if d.endswith("db/migration") or d.endswith("db/migrate")])]
     if sum(1 for p in paths if re.search(r"changelog[^/]*\.xml$", p, re.I)) >= 3:
         mig.append("**/*changelog*.xml")
