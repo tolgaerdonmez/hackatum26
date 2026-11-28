@@ -11,6 +11,8 @@ REGISTRY: Dict[str, str] = {
     "pmd": "lintagg.backends.pmd:PmdBackend",
     "checkstyle": "lintagg.backends.checkstyle:CheckstyleBackend",
     "lizard": "lintagg.backends.lizard:LizardBackend",
+    "ruff": "lintagg.backends.ruff:RuffBackend",
+    "dart": "lintagg.backends.dart:DartBackend",
 }
 
 
