@@ -29,6 +29,7 @@ Arguments:
   <repo>               Path to the git checkout to analyse (default: current directory)
 
 Options:
+  --name <name>        Repository name, which picks the default config files (default: the checkout's directory name)
   --out <dir>          Output directory (default: out/<repo name>)
   --features <file>    Declared feature groups, YAML (default: features/<repo name>.yml if it exists)
   --modules <file>     The developers' declared modules, YAML (default: modules/<repo name>.yml if it exists)
@@ -45,11 +46,11 @@ Options:
   -h, --help           Show this help
 `;
 
-interface Options { repo: string; out?: string; features?: string; modules?: string; findings?: string; 'agent-findings'?: string; rules?: string; ignore?: string; 'history-months'?: string; seeds?: string; 'drift-baseline'?: string; noClustering?: boolean; noIgnore?: boolean; noViewer?: boolean }
+interface Options { repo: string; name?: string; out?: string; features?: string; modules?: string; findings?: string; 'agent-findings'?: string; rules?: string; ignore?: string; 'history-months'?: string; seeds?: string; 'drift-baseline'?: string; noClustering?: boolean; noIgnore?: boolean; noViewer?: boolean }
 
 function parseArgs(argv: string[]): Options {
     const opts: Partial<Options> = {};
-    const valued = new Set(['out', 'features', 'modules', 'findings', 'agent-findings', 'rules', 'ignore', 'history-months', 'seeds', 'drift-baseline']);
+    const valued = new Set(['name', 'out', 'features', 'modules', 'findings', 'agent-findings', 'rules', 'ignore', 'history-months', 'seeds', 'drift-baseline']);
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         if (a === '-h' || a === '--help') { process.stdout.write(USAGE); process.exit(0); }
@@ -76,7 +77,8 @@ function fail(msg: string): never {
 const opts = parseArgs(process.argv.slice(2));
 const repoRoot = path.resolve(opts.repo);
 if (!existsSync(repoRoot)) fail(`repository not found: ${repoRoot}`);
-const name = path.basename(repoRoot);
+const name = opts.name ?? path.basename(repoRoot);
+if (!/^[\w.-]+$/.test(name)) fail(`--name may hold letters, digits, '.', '_' and '-' only, got ${name}`);
 const outDir = path.resolve(opts.out ?? path.join('out', name));
 const featuresPath = opts.features ?? path.join('features', `${name}.yml`);
 if (opts.features && !existsSync(featuresPath)) fail(`features file not found: ${featuresPath}`);
@@ -198,7 +200,7 @@ if (joined) {
 if (arch.agent) {
     const c = arch.agent.counts;
     const extra = [c.commentOnly ? `${c.commentOnly} comment-only skipped` : '', c.ignored ? `${c.ignored} ignored` : '', c.unmatched ? `${c.unmatched} unmatched` : ''].filter(Boolean).join(', ');
-    console.log(`agent-findings: ${c.total} attached (${c.ruleCheck} rule-check, ${c.review} review${c.verdicts ? `, ${c.verdicts} of them verdicts on candidates` : ''}${c.discovered ? `, ${c.discovered} beyond the metrics` : ''}) across ${c.files} files${extra ? `; ${extra}` : ''}`);
+    console.log(`agent-findings: ${c.total} attached (${c.ruleCheck} rule-check, ${c.review} review${c.verdicts ? `, ${c.verdicts} of them verdicts on candidates` : ''}${c.discovered ? `, ${c.discovered} beyond the metrics` : ''}${c.reference ? `, ${c.reference} from the reference architecture only` : ''}) across ${c.files} files${extra ? `; ${extra}` : ''}`);
 }
 const rp = arch.repo;
 console.log(`architecture: propagation cost ${rp.propagationCost}, largest file cycle ${rp.largestCycle}, ${rp.mutualPairs} mutual group pairs (cut ${rp.cutImports} imports)`

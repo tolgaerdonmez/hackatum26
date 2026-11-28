@@ -5,16 +5,19 @@ import { matchHttp } from './http.js';
 import { extractTs } from './typescript.js';
 import { extractPython } from './python.js';
 import { extractDart } from './dart.js';
+import { extractCpp } from './cpp.js';
 
 const TS_EXT = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|astro|vue|svelte)$/;
 const TS_LANGS = new Set(['TypeScript', 'JavaScript', 'Astro', 'Vue', 'Svelte']);
+const C_LANGS = new Set(['C', 'C++', 'Objective-C']);
 
 /**
  * Extracts file-to-file dependencies with tree-sitter:
  * Java imports (plus same-package type references), TS/JS imports (also from the script blocks of Astro, Vue and
  * Svelte components), Angular templateUrl/styleUrl(s), and HttpClient calls matched to Spring controller endpoints;
- * Python imports and Dart directives with small tokenizers (python.ts, dart.ts). `tracked` (every tracked path) finds
- * Dart packages by their pubspec.yaml. Files that cannot be read or parsed are skipped.
+ * Python imports, Dart directives and C-family includes with small tokenizers (python.ts, dart.ts, cpp.ts). `tracked`
+ * (every tracked path) finds Dart packages by their pubspec.yaml and includes of third-party code. Files that cannot be
+ * read or parsed are skipped.
  */
 export function extractImports(repoRoot: string, files: FileNode[], tracked: readonly string[] = []): ImportResult {
     const fileIds = new Set(files.map((f) => f.id));
@@ -33,6 +36,7 @@ export function extractImports(repoRoot: string, files: FileNode[], tracked: rea
     );
     extractPython(repoRoot, files.filter((f) => f.lang === 'Python'), out);
     extractDart(repoRoot, files.filter((f) => f.lang === 'Dart'), tracked, out);
+    extractCpp(repoRoot, files.filter((f) => C_LANGS.has(f.lang)), tracked, out);
 
     if (out.failures.length) {
         console.error(`imports: skipped ${out.failures.length} file(s) that could not be read or parsed, e.g. ${out.failures[0].id} (${out.failures[0].reason})`);
