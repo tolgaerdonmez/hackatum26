@@ -38,3 +38,7 @@ lintagg-out/
 
 # Dependency graph / quality map output
 apps/depgraph/out/
+
+# Reference repositories: local clones and their per-machine paths (see REFERENCE.md)
+.references
+references/

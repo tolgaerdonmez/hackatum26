@@ -7,6 +7,7 @@ Instructions for every AI agent working in this repository (Claude Code, Codex, 
 
 This is a HackaTUM 2026 team repository for the CHECK24 challenge: analyze and judge the code quality of three large repositories, and deliver an interactive visualization plus a quality report for each.
 Read [docs/project/check24-challenge.md](docs/project/check24-challenge.md) before doing project work; it is the source of truth for the task and the judging criteria.
+The repositories we analyze are listed in [REFERENCE.md](REFERENCE.md). Their local paths are in the git-ignored `.references` file (one directory per line); before working with a reference repository, follow REFERENCE.md to set up any that are missing.
 
 ## How we'll be judged
 
@@ -32,7 +33,7 @@ Check every design and PR against these five criteria.
 | `docs/glossary.md` | Shared terms | A term needs a shared definition |
 | `presentations/` | Slide generators and design references; generated output stays ignored | It supports a reusable team presentation |
 | `notes/` | Free-form working notes | It is a draft, scratch or personal note |
-| `references/` | Git submodules of repositories kept for reference (shallow; init with `git submodule update --init --depth 1`) | It is an external repository we read or analyze |
+| `references/` | Git-ignored default location for local clones of the reference repositories; see [REFERENCE.md](REFERENCE.md) | Never: reference checkouts are not committed |
 | `apps/` | Runnable components, one folder each with its own README; currently [`apps/lint-aggregator`](apps/lint-aggregator/README.md) and [`apps/depgraph`](apps/depgraph/README.md) | It is a runnable tool or service |
 | `openspec/` | OpenSpec specs (`specs/`), change proposals (`changes/`) and the project schema (`schemas/`) | A developer explicitly asked for OpenSpec for a code change (see "Spec-driven development with OpenSpec" below) |
 | `.agents/skills/` | Shared agent skills | It is a reusable agent workflow |

@@ -32,7 +32,7 @@ npm run depgraph -- --help
 The output directory gets `graph.json`, `architecture.json`, `features.suggested.yml` and the viewer (`index.html`, `app.js`, `quality.js`, `lenses.js`, `arch.js`, `groupings.js`, `clusters.js`, `boxes.js`, `styles.css`, `cytoscape.min.js`, `graph-data.js`).
 Open `index.html` directly from disk; it needs no server or network.
 The output is deterministic: the same checkout, findings file and rules file give byte-identical files (the history window ends at the HEAD commit, not at the time of the run).
-History needs the commits of the window: a shallow clone (`--depth 1`, as the `references/` submodules) has none, so clone with `--shallow-since` or full history; the build warns when the window is truncated.
+History needs the commits of the window: a shallow clone (`--depth 1`, the default in [REFERENCE.md](../../REFERENCE.md)) has none, so clone with `--shallow-since` or full history; the build warns when the window is truncated.
 
 ## Data flow
 

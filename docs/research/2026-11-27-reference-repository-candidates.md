@@ -37,4 +37,4 @@ Why these two:
 - "Code LOC" is cloc's code-line total (blank lines and comments excluded) and still includes test code, HTML and CSS. Production code alone is smaller, but every candidate stays well above 300k.
 - License, creation date and commit counts come from the GitHub API and each repository's license file.
 
-Keycloak and Zulip were first added as shallow submodules. On 2026-11-28 they were replaced in `references/` by [webpack/webpack](https://github.com/webpack/webpack) (`references/webpack`) and [godotengine/godot](https://github.com/godotengine/godot) (`references/godot`); this note does not measure those two.
+Keycloak and Zulip were first added as shallow submodules. On 2026-11-28 the team chose [webpack/webpack](https://github.com/webpack/webpack) and [godotengine/godot](https://github.com/godotengine/godot) instead, and the submodules were replaced by local clones listed in [REFERENCE.md](../../REFERENCE.md); this note does not measure webpack or Godot.
