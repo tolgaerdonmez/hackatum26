@@ -220,8 +220,11 @@
     { selector: 'node.frame:selected', style: { 'border-width': 2, 'border-color': '#5b9cf0' } },
     { selector: 'edge:selected', style: { 'line-color': '#f2f4f7', 'target-arrow-color': '#f2f4f7', opacity: 1, 'z-index': 10 } },
   ];
+  // findings layer (viewer data built with --findings): analytics in quality.js, lens UI in lenses.js
+  const Q = D.findings && window.DepgraphQuality && window.DepgraphLenses ? window.DepgraphQuality.create(D) : null;
+  let L = null;
   const cy = cytoscape({
-    container: $('cy'), style: STYLE, minZoom: 0.03, maxZoom: 6, boxSelectionEnabled: false, selectionType: 'single', textureOnViewport: false,
+    container: $('cy'), style: Q ? STYLE.concat(window.DepgraphLenses.STYLE) : STYLE, minZoom: 0.03, maxZoom: 6, boxSelectionEnabled: false, selectionType: 'single', textureOnViewport: false,
   });
 
   // Fit elements into the part of the stage not covered by the breadcrumb (top) and legend/slider (bottom) overlays.
@@ -269,6 +272,7 @@
     cy.endBatch();
     if (!overviewPos) layoutOverview();
     else cy.nodes().forEach((n) => { const p = overviewPos[n.id()]; if (p) n.position(p); });
+    if (L) L.paint();
     renderCrumbs();
     fitView();
     syncThreshold();
@@ -522,6 +526,7 @@
     cy.add(els);
     cy.endBatch();
     layoutGroupView();
+    if (L) L.paint();
     renderCrumbs();
     fitView();
     syncThreshold();
@@ -628,7 +633,7 @@
   }
 
   function showOthersPanel() {
-    S.edgePanel = null;
+    S.edgePanel = null; S.redraw = showOthersPanel;
     const gi = GV.gi;
     const rows = GV.rest.map((o) => { const po = pairOf(gi, o), pi = pairOf(o, gi); return { o, out: po ? po.edges.length : 0, inc: pi ? pi.edges.length : 0 }; });
     setPanel(`
@@ -646,6 +651,7 @@
       cy.elements().removeClass('faded hl reveal');
       if (!ele || ele.removed()) return;
       if (ele.isNode() && ele.hasClass('frame')) return;
+      if (L && L.customFocus(ele)) return;
       let keep;
       if (ele.isNode()) {
         keep = ele.closedNeighborhood();
@@ -660,33 +666,40 @@
   function refocus() { if (focused && !focused.removed()) focus(focused); }
   function select(ele) {
     cy.$(':selected').unselect();
-    if (!ele || ele.empty()) { focus(null); return; }
+    if (!ele || ele.empty()) { focus(null); if (L) L.selectionChanged(); return; }
     if (ele.isNode() && ele.hasClass('unit')) {
       showUnitDetail(ele.data('ui'));
       ele = cy.$id(ele.id());
     } else if (!(ele.isEdge() && ele.hasClass('detail'))) cy.edges('.detail').remove();
     ele.select();
     focus(ele);
+    if (L) L.selectionChanged();
   }
   function centerOn(ele, around) {
     if (!ele || ele.empty()) return;
     if (around) { fitView(ele.closedNeighborhood().nodes().not('.ring').union(ele), 1.1); }
     else cy.center(ele);
   }
+  function panIntoView(n) {
+    const ext = cy.extent(), p = n.position();
+    if (p.x < ext.x1 || p.x > ext.x2 || p.y < ext.y1 || p.y > ext.y2) cy.center(n);
+  }
   cy.on('tap', (ev) => {
     if (ev.target === cy) { select(null); showDefaultPanel(); return; }
     const t = ev.target;
+    if (t.isNode() && t.hasClass('frame')) { select(null); showGroupPanel(t.data('gi')); return; }
+    select(t);
+    panelFor(t);
+  });
+  // the detail panel for a selected element; a lens may take it over (blast radius, flagged dependency)
+  function panelFor(t) {
+    if (L && L.onSelect(t)) return;
     if (t.isNode()) {
-      if (t.hasClass('frame')) { select(null); showGroupPanel(t.data('gi')); return; }
-      select(t);
       if (t.hasClass('others')) showOthersPanel();
       else if (t.hasClass('grp')) showGroupPanel(t.data('gi'));
       else if (t.hasClass('unit')) showUnitPanel(GV.units[t.data('ui')]);
-    } else {
-      select(t);
-      showEdgePanelFor(t.id());
-    }
-  });
+    } else showEdgePanelFor(t.id());
+  }
   cy.on('dbltap', 'node', (ev) => {
     const t = ev.target;
     if (t.hasClass('grp')) { expandGroup(t.data('gi')); return; }
@@ -720,6 +733,7 @@
     } else {
       html = `<b>${plural(t.data('weight'), 'file-level dependency')}</b>${t.hasClass('cycle') ? ' <span style="color:var(--cycle)">· in a cycle</span>' : ''}<br><span class="m">Click to list files and lines</span>`;
     }
+    if (L) { const x = L.tooltipHTML(t); if (x) html += '<div class="tl">' + x + '</div>'; }
     tip.innerHTML = html; tip.hidden = false;
     const p = ev.renderedPosition || t.renderedMidpoint?.() || { x: 0, y: 0 };
     tip.style.left = Math.min(p.x + 14, $('cy').clientWidth - 370) + 'px';
@@ -733,16 +747,19 @@
     const c = $('crumbs');
     if (S.view === 'overview') {
       const shown = G.filter((g) => AG.cnt[g.idx] > 0 && g.idx !== UN).length;
-      c.innerHTML = `<div class="path"><b>Feature groups</b></div><div class="note">${shown} groups sized by lines of code; arrows point from the dependent group to its dependency. Click a group or arrow for details, double-click a group to open it.</div>`;
+      c.innerHTML = `<div class="path"><b>Feature groups</b></div>${L ? L.questionHTML() : ''}<div class="note">${shown} groups sized by lines of code; arrows point from the dependent group to its dependency. Click a group or arrow for details, double-click a group to open it.</div>`;
     } else {
       const g = G[GV.gi];
       const total = GV.root.count, n = GV.units.length;
       const clustered = GV.units.some((u) => u.kind !== 'file');
       const ringNote = GV.rest.length ? ` The ${RING_CAP} most connected groups surround it; ${GV.rest.length} others share one node.` : ' Connected groups surround it.';
-      c.innerHTML = `<div class="path"><a data-act="overview">← Feature groups</a><span class="sep">/</span><b>${esc(g.name)}</b></div>
-        <div class="note">${clustered ? `${plural(total, 'file')} shown as ${fmt(n)} nodes: directories were opened largest first while the first view stayed under ${AUTO_CAP} nodes, and a directory's own files are bundled when it also has subdirectories. Double-click a directory or bundle to open it.` : `${plural(total, 'file')}, one node each.`}${ringNote} Select a node to see its own links.</div>`;
+      c.innerHTML = `<div class="path"><a data-act="overview">← Feature groups</a><span class="sep">/</span><b>${esc(g.name)}</b></div>${L ? L.questionHTML() : ''}
+        <div class="note">${L && L.lens !== 'structure' ? `${plural(total, 'file')} shown as ${fmt(n)} nodes. Double-click a folder or bundle to open it; the Structure lens (key 1) explains the layout.` : `${clustered ? `${plural(total, 'file')} shown as ${fmt(n)} nodes: directories were opened largest first while the first view stayed under ${AUTO_CAP} nodes, and a directory's own files are bundled when it also has subdirectories. Double-click a directory or bundle to open it.` : `${plural(total, 'file')}, one node each.`}${ringNote} Select a node to see its own links.`}</div>`;
     }
     const lg = $('legend');
+    const lensLegend = L && L.legendHTML();
+    if (lensLegend) { lg.innerHTML = lensLegend; lg.classList.add('lens'); return; }
+    lg.classList.remove('lens');
     const common = `<span class="li"><span class="ln-sw"></span>dependency</span><span class="li"><span class="ln-sw thick"></span>more file edges</span><span class="li"><span class="ln-sw cycle"></span>in a cycle</span>`;
     lg.innerHTML = (S.view === 'overview'
       ? `<span class="li"><span class="sw declared"></span>declared group</span><span class="li"><span class="sw inferred"></span>inferred group</span>${hasUnassigned ? '<span class="li"><span class="sw unassigned"></span>unassigned files</span>' : ''}`
@@ -755,11 +772,14 @@
   // ------------------------------------------------------------------ panels
   const panel = $('panel');
   function setPanel(html) { panel.innerHTML = html; panel.scrollTop = 0; }
-  function showDefaultPanel() { if (S.view === 'group') showGroupPanel(GV.gi); else showSummary(); }
+  function showDefaultPanel() {
+    if (L && L.defaultPanel()) return;
+    if (S.view === 'group') showGroupPanel(GV.gi); else showSummary();
+  }
   const filterNote = () => (S.hideTests || S.kinds.some((k) => !k) ? `<div class="note">Filters active: ${[S.hideTests ? 'tests hidden' : '', ...KINDS.filter((k, i) => !S.kinds[i]).map((k) => k + ' edges hidden')].filter(Boolean).join(', ')}.</div>` : '');
 
   function showSummary() {
-    S.edgePanel = null;
+    S.edgePanel = null; S.redraw = showSummary;
     const T = D.totals;
     const declared = G.filter((g) => g.source === 'declared').length, inferred = G.filter((g) => g.source === 'inferred').length;
     const langs = Object.entries(T.languages).sort((a, b) => b[1].code - a[1].code);
@@ -805,7 +825,7 @@
   }
 
   function showGroupPanel(gi) {
-    S.edgePanel = null;
+    S.edgePanel = null; S.redraw = () => showGroupPanel(gi);
     const g = G[gi], m = g.metrics;
     const files = Array.from(groupFiles(gi)).filter(fileOK);
     const topLoc = files.slice().sort((a, b) => fCode[b] - fCode[a] || a - b).slice(0, 10);
@@ -827,6 +847,7 @@
         <div><div class="v">${fmt(m.incomingEdges)}</div><div class="k">incoming · from ${plural(m.dependedOnBy, 'group')}</div></div>
       </div>
       <div class="note">Cohesion = internal / (internal + outgoing + incoming) file edges. Metrics count all edges; the lists below follow the active filters.</div>
+      ${L ? L.findingsHTML({ group: gi }) : ''}
       <h2>Languages</h2>${langsHTML(m.languages)}
       <h2>Depends on <span>file edges</span></h2>${depList(AG.out[gi], 'out', gi)}
       <h2>Depended on by <span>file edges</span></h2>${depList(AG.inc[gi], 'in', gi)}
@@ -837,7 +858,7 @@
   }
 
   function showUnitPanel(u) {
-    S.edgePanel = null;
+    S.edgePanel = null; S.redraw = () => showUnitPanel(u);
     if (u.kind === 'file') { showFilePanel(u.f); return; }
     const files = [];
     if (u.kind === 'dir') eachFile(u.node, (f) => files.push(f)); else files.push(...u.files);
@@ -854,6 +875,7 @@
         <div><div class="v">${short(u.loc)}</div><div class="k">lines of code</div></div>
         <div><div class="v">${fmt(GV.unitInternal[u.i] || 0)}</div><div class="k">edges inside</div></div>
       </div>
+      ${L ? L.findingsHTML({ files }) : ''}
       <h2>Languages</h2>${langsHTML(langs)}
       <h2>Links to other groups <span>out / in</span></h2>
       <div class="list">${extRows.slice(0, 20).map((r) => `<div class="it" data-act="group" data-g="${r.o}"><span class="n">${esc(G[r.o].name)}</span><span class="c">${fmt(r.out)} → · ← ${fmt(r.inc)}</span></div>`).join('') || '<div class="note">None.</div>'}</div>
@@ -862,7 +884,7 @@
   }
 
   function showFilePanel(f) {
-    S.edgePanel = null;
+    S.edgePanel = null; S.redraw = () => showFilePanel(f);
     const outs = Array.from(outEdges(f)).filter(edgeOK).sort((a, b) => eLine[a] - eLine[b] || a - b);
     const ins = Array.from(inEdges(f)).filter(edgeOK).sort((a, b) => fGroup[eFrom[a]] - fGroup[eFrom[b]] || eFrom[a] - eFrom[b] || eLine[a] - eLine[b]);
     const gi = fGroup[f];
@@ -877,6 +899,7 @@
         <div><div class="v">${fmt(fComment[f])}</div><div class="k">comment</div></div>
         <div><div class="v">${fmt(fBlank[f])}</div><div class="k">blank</div></div>
       </div>
+      ${L ? L.findingsHTML({ file: f }) : ''}
       <h2>Depends on <span>${fmt(outs.length)}</span></h2><div class="deps">${outHTML || '<div class="note">None.</div>'}${outs.length > LIM ? `<div class="more note">+${fmt(outs.length - LIM)} more</div>` : ''}</div>
       <h2>Used by <span>${fmt(ins.length)}</span></h2><div class="deps">${inHTML || '<div class="note">None.</div>'}${ins.length > LIM ? `<div class="more note">+${fmt(ins.length - LIM)} more</div>` : ''}</div>
       ${filterNote()}`);
@@ -907,6 +930,7 @@
   }
   function drawEdgePanel() {
     const P = S.edgePanel, { info } = P;
+    S.redraw = drawEdgePanel;
     const kc = KINDS.map(() => 0);
     for (const e of info.edges) kc[eKind[e]]++;
     const M = new Map();
@@ -973,6 +997,7 @@
     else if (act === 'open') openUnit(GV.units[+el.dataset.u]);
     else if (act === 'tab') { S.edgePanel.tab = el.dataset.tab; S.edgePanel.limit = ROWS; drawEdgePanel(); }
     else if (act === 'more') { const y = panel.scrollTop; S.edgePanel.limit += ROWS * 4; drawEdgePanel(); panel.scrollTop = y; }
+    else if (L) L.act(act, el);
   });
 
   // ------------------------------------------------------------------ navigation
@@ -980,21 +1005,21 @@
     if (S.view === 'group') {
       if (gi === GV.gi) { select(null); showGroupPanel(gi); return; }
       const n = cy.$id(G[gi].node);
-      if (n.nonempty()) { select(n); centerOn(n); showGroupPanel(gi); return; }
+      if (n.nonempty()) { select(n); centerOn(n); panelFor(n); return; }
       renderOverview();
     }
     const n = cy.$id(G[gi].node);
     if (n.empty()) { toast('That group has no files under the current filters'); return; }
-    select(n); centerOn(n); showGroupPanel(gi);
+    select(n); centerOn(n); panelFor(n);
   }
   function selectGroupEdge(a, b) {
     if (S.view === 'group' && (a === GV.gi || b === GV.gi)) {
       const e = cy.$id('xe:' + a + ':' + b);
-      if (e.nonempty()) { select(e); showEdgePanelFor(e.id()); return; }
+      if (e.nonempty()) { select(e); panelFor(e); return; }
     }
     if (S.view !== 'overview') renderOverview();
     const e = cy.$id('ge:' + a + ':' + b);
-    if (e.nonempty()) select(e);
+    if (e.nonempty()) { select(e); panelFor(e); return; }
     showEdgePanelFor('ge:' + a + ':' + b);
   }
   function jumpToFile(f) {
@@ -1006,8 +1031,9 @@
       if (GV.units.length !== before || cy.$id('u:f:' + f).empty()) renderGroupView(true);
     } else expandGroup(gi, f);
     const n = cy.$id('u:f:' + f);
-    if (n.nonempty()) { select(n); centerOn(n, true); }
-    showFilePanel(f);
+    // in a findings lens the question is about the whole group: keep the zoom and only pan when the file is off screen
+    if (n.nonempty()) { select(n); if (L && L.wideFit()) panIntoView(n); else centerOn(n, true); panelFor(n); }
+    else showFilePanel(f);
   }
 
   // ------------------------------------------------------------------ filters UI
@@ -1022,6 +1048,7 @@
   });
   $('hideTests').addEventListener('change', (ev) => { S.hideTests = ev.target.checked; filtersChanged(); });
   function filtersChanged() {
+    if (L) L.structureChanged();
     aggregate();
     if (S.view === 'group' && GV) expandGroup(GV.gi); else renderOverview();
   }
@@ -1074,6 +1101,7 @@
     if (ev.key === '/') { ev.preventDefault(); q.focus(); q.select(); }
     else if (ev.key === 'f' || ev.key === 'F') fitView();
     else if (ev.key === 'Escape') {
+      if (L && L.escape()) return;
       if (cy.$(':selected').nonempty()) { select(null); showDefaultPanel(); }
       else if (S.view === 'group') goOverview();
     }
@@ -1082,11 +1110,22 @@
   // ------------------------------------------------------------------ boot
   $('repo').innerHTML = `<b>${esc(D.repo.name)}</b>${D.repo.commit ? `<code>${esc(D.repo.commit.slice(0, 8))}</code>` : ''}`;
   document.title = D.repo.name + ' · depgraph';
-  aggregate();
   let LOAD_MS = 0;
+  if (Q) {
+    L = window.DepgraphLenses.create({
+      D, Q, cy, esc, fmt, short, plural, G, NG, UN, KINDS, fPath, fBase, fDir, fCode, fGroup, fTest, groupFiles, S, panel,
+      get GV() { return GV; }, shortDir, eachFile, unitTitle: (u) => unitLabel(u).split('\n')[0],
+      select, selectNone: () => select(null), refocus, centerOn, panIntoView, panelFor, setPanel, showDefaultPanel, showFilePanel, showGroupPanel,
+      showEdgePanelFor, renderCrumbs, jumpToFile, jumpToGroup, selectGroupEdge, expandGroup,
+    });
+    // the lens state may come from the URL hash, including the test and edge-kind filters
+    $('kinds').querySelectorAll('button').forEach((b) => b.classList.toggle('on', S.kinds[+b.dataset.k]));
+  }
+  aggregate();
   renderOverview();
   LOAD_MS = performance.now() - T0;
   showDefaultPanel();
-  window.__DEPGRAPH_VIEWER__ = { ready: true, loadMs: LOAD_MS, cy, expandGroup, jumpToFile, jumpToGroup, selectGroupEdge, goOverview };
+  if (L) L.restore();
+  window.__DEPGRAPH_VIEWER__ = { ready: true, loadMs: LOAD_MS, cy, fitView, expandGroup, jumpToFile, jumpToGroup, selectGroupEdge, goOverview, lenses: L };
   console.info(`depgraph viewer ready in ${Math.round(LOAD_MS)} ms (${NF} files, ${NE} edges)`);
 })();
