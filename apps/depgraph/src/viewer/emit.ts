@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ViewerFindings } from '../findings.js';
 import type { ArchResult } from '../arch/types.js';
-import type { Graph } from '../types.js';
+import type { ClusteringResult, DeclaredModules, Graph } from '../types.js';
 
 const KINDS = ['import', 'template', 'http'] as const;
 
@@ -13,11 +13,14 @@ const KINDS = ['import', 'template', 'http'] as const;
  * File paths and import specifiers are interned once; edges reference them by index.
  * The viewer (assets/app.js) decodes this into typed arrays at load; assets/quality.js analyses the findings block.
  * v2 added the optional `findings` block (present only when built with --findings); everything else is as in v1.
+ * v3 added the optional `clustering` block (as in graph.json; absent with --no-clustering) and the optional `modules`
+ * block (the developers' declared modules); `membership` and `file_module` arrays are aligned with `files`, which keep
+ * graph.json's file order.
  * The optional `arch` block (architecture rules and layer 1 metrics, assets/arch.js) is the ArchResult with per-file
  * boolean columns as 0/1; viewers that do not know it ignore it.
  */
 export interface ViewerData {
-    v: 2;
+    v: 3;
     repo: Graph['repo'];
     totals: Graph['totals'];
     cycles: string[][];
@@ -30,6 +33,9 @@ export interface ViewerData {
     edges: { from: number[]; to: number[]; kind: number[]; line: number[]; spec: number[] };
     findings?: ViewerFindings;
     arch?: ViewerArch;
+    clustering?: ClusteringResult;
+    /** The developers' declared modules: names, and per file the index into names (-1 = none). Absent without a modules file. */
+    modules?: { file: string; source: DeclaredModules['source']; note: string | null; names: string[]; file_module: number[] };
 }
 
 export type ViewerArch = Omit<ArchResult, 'files'> & { files: Omit<ArchResult['files'], 'prod' | 'abstract'> & { prod: number[]; abstract: number[] } };
@@ -90,7 +96,7 @@ export function toViewerData(graph: Graph, findings?: ViewerFindings, arch?: Arc
     for (const u of graph.unresolved) if (u.external) external++;
 
     return {
-        v: 2,
+        v: 3,
         repo: graph.repo,
         totals: graph.totals,
         cycles: graph.cycles,
@@ -103,7 +109,14 @@ export function toViewerData(graph: Graph, findings?: ViewerFindings, arch?: Arc
         edges,
         ...(findings ? { findings } : {}),
         ...(arch ? { arch: toViewerArch(arch) } : {}),
+        ...(graph.clustering ? { clustering: graph.clustering } : {}),
+        ...(graph.modules ? { modules: viewerModules(graph.modules) } : {}),
     };
+}
+
+function viewerModules(m: NonNullable<Graph['modules']>): NonNullable<ViewerData['modules']> {
+    const index = new Map(m.modules.map((name, i) => [name, i]));
+    return { file: m.file, source: m.source, note: m.note, names: m.modules, file_module: m.assignment.map((name) => (name === null ? -1 : index.get(name)!)) };
 }
 
 function assetsDir(): string {

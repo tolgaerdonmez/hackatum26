@@ -111,10 +111,10 @@ test('validation rejects other schema versions and malformed findings', () => {
     assert.throws(() => validateFindings([]), /not a JSON object/);
 });
 
-test('viewer data is v2 and has a findings block only when findings are given', () => {
+test('viewer data is v3 and has a findings block only when findings are given', () => {
     const g = graph();
     const plain = toViewerData(g);
-    assert.equal(plain.v, 2);
+    assert.equal(plain.v, 3);
     assert.equal('findings' in plain, false);
     const withF = toViewerData(g, joinFindings(g, makeFindings(discovered, runs(), findings)).block);
     assert.equal(withF.findings?.items.file.length, 4);

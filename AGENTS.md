@@ -33,8 +33,8 @@ Check every design and PR against these five criteria.
 | `presentations/` | Slide generators and design references; generated output stays ignored | It supports a reusable team presentation |
 | `notes/` | Free-form working notes | It is a draft, scratch or personal note |
 | `references/` | Git submodules of repositories kept for reference (shallow; init with `git submodule update --init --depth 1`) | It is an external repository we read or analyze |
-| `apps/` | Runnable components, one folder each with its own README; currently [`apps/lint-aggregator`](apps/lint-aggregator/README.md) and [`apps/depgraph`](apps/depgraph/README.md) | It is a runnable tool or service, planned as an OpenSpec change |
-| `openspec/` | OpenSpec specs (`specs/`), change proposals (`changes/`) and the project schema (`schemas/`) | It plans a code change (see "Spec-driven development with OpenSpec" below) |
+| `apps/` | Runnable components, one folder each with its own README; currently [`apps/lint-aggregator`](apps/lint-aggregator/README.md) and [`apps/depgraph`](apps/depgraph/README.md) | It is a runnable tool or service |
+| `openspec/` | OpenSpec specs (`specs/`), change proposals (`changes/`) and the project schema (`schemas/`) | A developer explicitly asked for OpenSpec for a code change (see "Spec-driven development with OpenSpec" below) |
 | `.agents/skills/` | Shared agent skills | It is a reusable agent workflow |
 | `.github/` | Issue and PR templates | It configures GitHub |
 
@@ -43,7 +43,7 @@ When a note becomes shared knowledge, move its substance into `docs/`.
 
 Reserved, not created yet (do not create them without a matching issue):
 
-- Shared libraries under `packages/`, each with its own README. Code changes start from an OpenSpec change.
+- Shared libraries under `packages/`, each with its own README. Code changes start directly; OpenSpec is opt-in (see "Spec-driven development with OpenSpec" below).
 
 ## How we work
 
@@ -57,7 +57,7 @@ Reserved, not created yet (do not create them without a matching issue):
 
 ## Spec-driven development with OpenSpec
 
-Code work is planned as an OpenSpec change before code is written; specs live in `openspec/specs/`, changes in `openspec/changes/`.
+OpenSpec is opt-in. The default during the hackathon is prototyping: code work starts directly, without an OpenSpec change, to keep prototyping fast. Use OpenSpec only when a developer explicitly asks for it, or when you can clearly infer from their request that they want spec-driven work. When OpenSpec is requested, code work is planned as an OpenSpec change before code is written; specs live in `openspec/specs/`, changes in `openspec/changes/`.
 
 - Run the CLI through the pinned dev dependency: `npm install`, then `npx openspec ...` (never a global install). Where the OpenSpec skills or CLI hints say `openspec ...`, run `npx openspec ...`.
 - The project schema is `openspec/schemas/spec-driven-impl-plan` (set in `openspec/config.yaml`): proposal → specs → design → implementation-plan → tasks. `design.md` and `implementation-plan.md` are required for every change.

@@ -103,6 +103,113 @@ export interface Graph extends GroupResult {
     edges: Edge[];
     unresolved: UnresolvedImport[];
     totals: { files: number; loc: Loc; languages: Record<string, { files: number } & Loc> };
+    /** The modules the repository's developers declare (`modules/<repo>.yml`); absent without a modules file. */
+    modules?: DeclaredModules;
+    /** Feature groups compared with Louvain/Leiden groupings of the file graph; absent with --no-clustering. */
+    clustering?: ClusteringResult;
+}
+
+/** `modules.yml`: how the developers split the repository. See modules/README.md. */
+export interface ModulesFile {
+    source?: { file: string; line?: number; quote?: string };
+    note?: string;
+    modules: { name: string; scope: string[]; module: string }[];
+    aliases?: Record<string, string>;
+}
+
+export interface DeclaredModules {
+    /** Path of the modules file as given. */
+    file: string;
+    source: ModulesFile['source'] | null;
+    note: string | null;
+    /** Sorted module names. */
+    modules: string[];
+    /** Files that belong to a module. */
+    assigned: number;
+    /** Files assigned by each entry of the file, in file order. */
+    entries: { name: string; files: number }[];
+    /** Module per file, aligned with Graph.files; null = no module. */
+    assignment: (string | null)[];
+}
+
+/** One way of grouping the clustered files, compared with the others in ClusteringResult.pairs. */
+export interface GroupingSummary {
+    id: 'louvain' | 'leiden' | 'modules' | 'features';
+    /** calculated = community detection; declared = the developers' modules; features = depgraph's feature groups. */
+    kind: 'calculated' | 'declared' | 'features';
+    name: string;
+    /** Distinct groups among the clustered files. */
+    groups: number;
+    /** Clustered files that have a group in this grouping. */
+    labelled: number;
+    /** Modularity on the clustered graph; files without a group count as one group each. */
+    modularity: number;
+}
+
+/** Agreement between two groupings over the clustered files that have a group in both. */
+export interface GroupingPair {
+    a: GroupingSummary['id'];
+    b: GroupingSummary['id'];
+    files: number;
+    nmi: number;
+    ari: number;
+}
+
+/** Mean, minimum and maximum of a measure over seeds or seed pairs, rounded to 4 decimals. */
+export interface Spread { mean: number; min: number; max: number }
+
+export interface ClusterRun {
+    seed: number;
+    clusters: number;
+    modularity: number;
+    /** Agreement with the feature groups, over files that have a group. */
+    nmi: number;
+    ari: number;
+}
+
+export interface ClusteringAlgorithm {
+    algorithm: 'louvain' | 'leiden';
+    /** npm package and version that ran it. */
+    library: string;
+    status: 'ok' | 'skipped' | 'failed';
+    reason: string;
+    runs: ClusterRun[];
+    /** Seed of the run with the highest modularity (lowest seed on ties); the rest of this entry describes that run. */
+    referenceSeed: number;
+    clusters: number;
+    modularity: number;
+    vsGroups: { nmi: Spread | null; ari: Spread | null };
+    /** Pairwise agreement between the runs of different seeds; null with one seed. */
+    stability: { pairs: number; ari: Spread; nmi: Spread } | null;
+    /** Clusters numbered 1.. by size: [group id or "(unassigned)", files, share of the cluster], largest first. */
+    composition: { cluster: number; size: number; purity: number; groups: [string, number, number][] }[];
+    /** Groups by size: [cluster, files, share of the group], largest first. */
+    groups: { group: string; size: number; clusters: [number, number, number][] }[];
+    /** Reference cluster per file, aligned with Graph.files; 0 = file not in the clustered graph. */
+    membership: number[];
+}
+
+export interface ClusteringResult {
+    /** Which files and edges form the clustered graph, and the seeds used. */
+    scope: { tests: boolean; kinds: Edge['kind'][]; seeds: number[] };
+    graph: {
+        /** Files with at least one dependency in scope. */
+        nodes: number;
+        /** Undirected file pairs; weight = 1, or 2 when both files depend on each other. */
+        edges: number;
+        totalWeight: number;
+        /** Files in scope without any dependency, left out. */
+        unconnected: number;
+        /** Nodes that belong to a feature group: the files NMI, ARI and the group tables are computed on. */
+        grouped: number;
+    };
+    /** The feature groups as a grouping of the same nodes (unassigned files count as one group each for modularity). */
+    groups: { count: number; modularity: number };
+    algorithms: ClusteringAlgorithm[];
+    /** Every grouping of the clustered files (reference runs for the algorithms that ran), in a fixed order. */
+    groupings: GroupingSummary[];
+    /** Pairwise agreement between the groupings, in the order of `groupings`. */
+    pairs: GroupingPair[];
 }
 
 /** `features.yml`: declared feature groups. Globs are picomatch patterns on repo-relative paths. */
