@@ -1,7 +1,7 @@
 /** Builders for small hand-made graphs and findings files used by the tests. */
-import type { Edge, FindingsFile, Graph, Group, LintFinding, LintRun, LintSeverity } from '../../src/types.js';
+import type { Bucket, Edge, FindingsFile, Graph, Group, LintFinding, LintRun, LintSeverity } from '../../src/types.js';
 
-export interface FileSpec { id: string; group?: string; code?: number; test?: boolean; lang?: string }
+export interface FileSpec { id: string; group?: string; code?: number; test?: boolean; lang?: string; generated?: boolean; bucket?: Bucket }
 
 const LANG: Record<string, string> = { java: 'Java', ts: 'TypeScript', html: 'HTML', css: 'CSS', js: 'JavaScript' };
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -13,9 +13,11 @@ export function makeGraph(files: FileSpec[], edges: [string, string, Edge['kind'
         loc: { code: f.code ?? 100, comment: 0, blank: 0 },
         test: !!f.test,
         ...(f.group ? { group: f.group } : {}),
+        ...(f.generated ? { generated: true as const } : {}),
+        ...(!f.group && f.bucket ? { bucket: f.bucket } : {}),
     })).sort((a, b) => cmp(a.id, b.id));
     const groupIds = [...new Set(files.flatMap((f) => (f.group ? [f.group] : [])))].sort(cmp);
-    const metrics = { files: 0, loc: 0, languages: {}, internalEdges: 0, outgoingEdges: 0, incomingEdges: 0, cohesion: 0, dependsOn: 0, dependedOnBy: 0 };
+    const metrics = { files: 0, loc: 0, tests: { files: 0, loc: 0 }, languages: {}, internalEdges: 0, outgoingEdges: 0, incomingEdges: 0, cohesion: 0, dependsOn: 0, dependedOnBy: 0 };
     const groups: Group[] = groupIds.map((id) => ({
         id, name: id, source: 'declared', evidence: [], metrics,
         files: nodes.filter((n) => n.group === id).map((n) => n.id),
@@ -28,7 +30,9 @@ export function makeGraph(files: FileSpec[], edges: [string, string, Edge['kind'
         groups,
         groupEdges: [],
         cycles: [],
+        largestCycle: { groups: 0, of: groupIds.length },
         unassigned: nodes.filter((n) => !n.group).map((n) => n.id),
+        buckets: [],
         totals: { files: nodes.length, loc: { code: 0, comment: 0, blank: 0 }, languages: {} },
     };
 }

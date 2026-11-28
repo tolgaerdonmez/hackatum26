@@ -10,7 +10,7 @@ export function computeMetrics(
 ): { metrics: Map<string, GroupMetrics>; groupEdges: GroupEdge[] } {
     const metrics = new Map<string, GroupMetrics>();
     for (const id of groupIds) {
-        metrics.set(id, { files: 0, loc: 0, languages: {}, internalEdges: 0, outgoingEdges: 0, incomingEdges: 0, cohesion: 0, dependsOn: 0, dependedOnBy: 0 });
+        metrics.set(id, { files: 0, loc: 0, tests: { files: 0, loc: 0 }, languages: {}, internalEdges: 0, outgoingEdges: 0, incomingEdges: 0, cohesion: 0, dependsOn: 0, dependedOnBy: 0 });
     }
     const langs = new Map<string, Map<string, number>>();
     for (const f of files) {

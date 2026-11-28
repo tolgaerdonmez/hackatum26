@@ -21,7 +21,23 @@ export interface FileNode {
     test: boolean;
     /** Id of the feature group the file belongs to; set by the group stage. Absent = unassigned. */
     group?: string;
+    /** True when the file's leading comment block carries a generated-code marker ("auto-generated", "@generated",
+     *  "DO NOT EDIT", ...); set by the scan. Generated files never get a feature group (bucket "generated"), and are
+     *  left out of clustering, group colours and Heat rankings. Absent = hand-written. */
+    generated?: true;
+    /** Non-feature bucket of a file without a feature group, from fixed path and language rules; set by the group
+     *  stage for every unassigned file (and only for those). */
+    bucket?: Bucket;
 }
+
+/**
+ * Non-feature buckets for files without a feature group, in rule order (the first matching rule wins).
+ * generated = carries a generated-code marker; templates = exercise / code templates; ci = CI and deployment;
+ * config = configuration and resources (Liquibase, YAML, XML, properties); scripts = build and helper scripts;
+ * docs = documentation; other = anything else.
+ */
+export const BUCKETS = ['generated', 'templates', 'ci', 'config', 'scripts', 'docs', 'other'] as const;
+export type Bucket = (typeof BUCKETS)[number];
 
 /** A resolved file-to-file dependency. One edge per (from, to, line). */
 export interface Edge {
@@ -49,9 +65,18 @@ export interface ImportResult {
     unresolved: UnresolvedImport[];
 }
 
+/**
+ * Group metrics count production files only (tests excluded), so they agree with architecture.json; the group's test
+ * files are counted separately in `tests`. Edges, cohesion and dependsOn / dependedOnBy use production-to-production
+ * edges only.
+ */
 export interface GroupMetrics {
+    /** Production files. */
     files: number;
+    /** Production lines of code. */
     loc: number;
+    /** Test files of the group and their lines of code. */
+    tests: { files: number; loc: number };
     /** LOC per language. */
     languages: Record<string, number>;
     /** File-level edges with both ends inside the group. */
@@ -92,10 +117,15 @@ export interface GroupEdge {
 export interface GroupResult {
     groups: Group[];
     groupEdges: GroupEdge[];
-    /** Group-level cycles, each a list of group ids (strongly connected components with more than one group). */
+    /** Group-level cycles over production edges, each a list of group ids (strongly connected components with more
+     *  than one group), sorted by first member. */
     cycles: string[][];
+    /** Size of the largest group cycle: `groups` of `of` feature groups (0 when there is no cycle). */
+    largestCycle: { groups: number; of: number };
     /** Sorted ids of files that belong to no group. */
     unassigned: string[];
+    /** Unassigned files per bucket, in BUCKETS order; buckets without files are left out. */
+    buckets: { id: Bucket; files: number; loc: number }[];
 }
 
 export interface Graph extends GroupResult {
@@ -162,6 +192,10 @@ export interface GroupingPair {
     files: number;
     nmi: number;
     ari: number;
+    /** Present when the two groupings agree by construction rather than by evidence (for example both cut at the same
+     *  folder level): a short plain-language reason. The viewer and README show "same by construction" instead of
+     *  presenting the numbers as agreement. */
+    byConstruction?: string;
 }
 
 /** Mean, minimum and maximum of a measure over seeds or seed pairs, rounded to 4 decimals. */
