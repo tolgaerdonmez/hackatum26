@@ -7,17 +7,17 @@ import { execFileSync } from 'node:child_process';
 import type { FindingsFile, Graph } from '../types.js';
 import { classLevel } from './classlevel.js';
 import { fixFirst, percentiles } from './fixfirst.js';
-import { historyMetrics, type Commit } from './history.js';
+import { historyMetrics, type Commit, type WindowMeta } from './history.js';
 import { fileGroups, graphMetrics, groupArch, productionCode } from './metrics.js';
 import { computeDrift, type DriftInputs } from '../drift/index.js';
 import { checkRules } from './rules.js';
-import type { ArchResult, HistoryMeta, RulesFile } from './types.js';
+import type { ArchResult, RulesFile } from './types.js';
 
 export interface ArchInputs {
     rules?: RulesFile;
     lint?: FindingsFile;
     /** Git history in the window, or null when unavailable (not a git checkout, or --history-months 0). */
-    history?: { commits: Commit[]; meta: Omit<HistoryMeta, 'commits' | 'authors' | 'maxCommitFiles' | 'minShared' | 'minDegree'> } | null;
+    history?: { commits: Commit[]; meta: WindowMeta; starts: number[] } | null;
     /** Declarations per file (typed = has a type declaration, abstract = only interfaces / abstract classes). */
     declarations: { typed: boolean[]; abstract: boolean[] };
     sourceBase: string | null;
@@ -35,7 +35,7 @@ export function buildArch(graph: Graph, inp: ArchInputs): ArchResult {
     const violationsOut = new Array<number>(n).fill(0), violationsIn = new Array<number>(n).fill(0);
     for (const r of rules) for (const p of r.pairs) for (const v of p.violations) { violationsOut[v.from]++; violationsIn[v.to]++; }
 
-    const hist = inp.history ? historyMetrics(graph, inp.history.commits, inp.history.meta, prod, fg, { months: inp.history.meta.months }) : null;
+    const hist = inp.history ? historyMetrics(graph, inp.history.commits, inp.history.meta, prod, fg, { months: inp.history.meta.months, starts: inp.history.starts }) : null;
     const zeros = (): number[] => new Array<number>(n).fill(0);
     const revisions = hist ? hist.revisions : zeros();
 
@@ -72,7 +72,8 @@ export function buildArch(graph: Graph, inp: ArchInputs): ArchResult {
         codeFiles: prod.filter(Boolean).length,
         files: {
             prod, fanIn: gm.fanIn, fanOut: gm.fanOut, hub: gm.hub, abstract: inp.declarations.abstract, cycle: gm.cycle,
-            revisions, churn: hist ? hist.churn : zeros(), authors: hist ? hist.authors : zeros(), mainShare: hist ? hist.mainShare : zeros(),
+            revisions, churn: hist ? hist.churn : zeros(), added: hist ? hist.added : zeros(), deleted: hist ? hist.deleted : zeros(), created: hist ? hist.created : zeros(), churnScore: hist ? hist.churnScore : zeros(),
+            churnSeries: hist ? hist.churnSeries : new Array<number[] | null>(n).fill(null), authors: hist ? hist.authors : zeros(), mainShare: hist ? hist.mainShare : zeros(),
             complexity, maxCcn: cl.maxCcn, functions: cl.functions, hotspot, violationsOut, violationsIn, fixRank,
         },
         complexitySource: lizard ? 'lizard' : 'loc',

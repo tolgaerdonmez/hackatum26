@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { buildArch } from '../src/arch/index.js';
 import { classLevel } from '../src/arch/classlevel.js';
 import { fixFirst, percentiles } from '../src/arch/fixfirst.js';
-import { historyMetrics, parseLog, type Commit } from '../src/arch/history.js';
+import { bucketStarts, historyMetrics, NEW_FILE_WEIGHT, parseLog, renamedPath, type Commit } from '../src/arch/history.js';
 import { adjacency, declarationKind, graphMetrics, productionCode, propagationCost } from '../src/arch/metrics.js';
 import { checkRules, validateRules } from '../src/arch/rules.js';
 import type { RulesFile } from '../src/arch/types.js';
@@ -161,6 +161,56 @@ test('history: parse git log, churn, ownership, change coupling filtered to hidd
     assert.equal(h.revisions[C2], 10);
 });
 
+test('history: added and deleted split churn; monthly churn series over buckets anchored at the HEAD date', () => {
+    const day = (s: string): number => Date.parse(`${s}Z`) / 1000;
+    // HEAD on 2026-03-31: month-end overflow resolves as for `since` (Feb 31 -> Mar 3), boundaries stay ordered
+    const until = day('2026-03-31T10:00:00'), starts = bucketStarts(until, 3);
+    assert.deepEqual(starts.map((t) => new Date(t * 1000).toISOString()), ['2025-12-31T10:00:00.000Z', '2026-01-31T10:00:00.000Z', '2026-03-03T10:00:00.000Z']);
+    assert.deepEqual(bucketStarts(until, 0), []);
+
+    const g = makeGraph(gFiles, gEdges);
+    const A1 = idx(g, 'a/A1.java'), B1 = idx(g, 'b/B1.java'), C1 = idx(g, 'c/C1.java');
+    const commits: Commit[] = [
+        { author: 'ann', time: starts[0] - 5, files: [{ path: 'a/A1.java', added: 2, deleted: 1 }] }, // before the first bucket: clamped to it
+        { author: 'ann', time: starts[0], files: [{ path: 'a/A1.java', added: 1, deleted: 0 }] }, // on a boundary: the bucket it starts
+        { author: 'bob', time: starts[1] - 1, files: [{ path: 'a/A1.java', added: 0, deleted: 4 }, { path: 'b/B1.java', added: 0, deleted: 0 }] },
+        { author: 'bob', time: starts[2], files: [{ path: 'a/A1.java', added: 5, deleted: 5 }] },
+        { author: 'bob', time: until, files: [{ path: 'a/A1.java', added: 1, deleted: 1 }] }, // the HEAD commit: last bucket
+        { author: 'bob', time: until + 9, files: [{ path: 'a/A1.java', added: 3, deleted: 0 }] }, // after until: clamped to the last bucket
+    ];
+    const meta = { months: 3, since: '2025-12-31', until: '2026-03-31', truncated: false };
+    const fg = g.files.map((f) => ['a', 'b', 'c'].indexOf(f.group!));
+    const h = historyMetrics(g, commits, meta, productionCode(g), fg, { months: 3, starts });
+    assert.deepEqual(h.meta.buckets, ['2025-12-31', '2026-01-31', '2026-03-03']);
+    assert.equal(h.meta.buckets[0], meta.since);
+    assert.deepEqual([h.added[A1], h.deleted[A1], h.churn[A1]], [12, 11, 23]);
+    for (let f = 0; f < g.files.length; f++) {
+        assert.equal(h.churn[f], h.added[f] + h.deleted[f]);
+        const s = h.churnSeries[f];
+        if (s) { assert.equal(s.length, 3); assert.equal(s.reduce((x, y) => x + y, 0), h.churn[f]); } else assert.equal(h.churn[f], 0);
+    }
+    assert.deepEqual(h.churnSeries[A1], [3 + 1 + 4, 0, 10 + 2 + 3]);
+    // B1 was touched without changed lines, C1 not at all: no series
+    assert.equal(h.revisions[B1], 1);
+    assert.equal(h.churnSeries[B1], null);
+    assert.equal(h.churnSeries[C1], null);
+    // deterministic, and no series without buckets
+    assert.equal(JSON.stringify(historyMetrics(g, commits, meta, productionCode(g), fg, { months: 3, starts })), JSON.stringify(h));
+    const none = historyMetrics(g, commits, meta, productionCode(g), fg, { months: 3 });
+    assert.deepEqual(none.meta.buckets, []);
+    assert.ok(none.churnSeries.every((s) => s === null));
+
+    // buildArch carries the columns into architecture.json and the viewer data
+    const decl = { typed: g.files.map(() => true), abstract: g.files.map(() => false) };
+    const a = buildArch(g, { declarations: decl, sourceBase: null, history: { commits, meta, starts } });
+    assert.deepEqual(a.history!.buckets, h.meta.buckets);
+    assert.deepEqual(a.files.churnSeries, h.churnSeries);
+    assert.deepEqual(toViewerData(g, undefined, a).arch!.files.added, h.added);
+    const plain = buildArch(g, { declarations: decl, sourceBase: null, history: null });
+    assert.ok(plain.files.added.every((x) => x === 0) && plain.files.deleted.every((x) => x === 0));
+    assert.ok(plain.files.churnSeries.every((s) => s === null));
+});
+
 test('class level: lizard complexity, GodClass with its numbers, most complex function', () => {
     const g = makeGraph(gFiles, gEdges);
     const lint = makeFindings(['a/A1.java', 'b/B1.java'], [run('pmd', 'baseline', 'ok', 2), run('lizard', 'baseline', 'ok', 2)], [
@@ -221,4 +271,26 @@ test('buildArch is deterministic and the viewer data carries the arch block', ()
     assert.ok(v.arch);
     assert.deepEqual(v.arch!.files.abstract, g.files.map((f) => (f.id.includes('/api/') ? 1 : 0)));
     assert.equal(toViewerData(g).arch, undefined);
+});
+
+test('history: a rename is credited to the new path with the edited lines only', () => {
+    assert.equal(renamedPath('src/{old => new}/A.java'), 'src/new/A.java');
+    assert.equal(renamedPath('src/{ => sub}/A.java'), 'src/sub/A.java');
+    assert.equal(renamedPath('src/{sub => }/A.java'), 'src/A.java');
+    assert.equal(renamedPath('a/Old.java => b/New.java'), 'b/New.java');
+    assert.equal(renamedPath('src/A.java'), 'src/A.java');
+    const [c] = parseLog('\x011700000000\tx@y.z\n3\t1\tsrc/{old => new}/A.java\n0\t0\tB.scss => B.css\n');
+    assert.deepEqual(c.files, [{ path: 'src/new/A.java', added: 3, deleted: 1 }, { path: 'B.css', added: 0, deleted: 0 }]);
+});
+
+test('history: the lines a file is created with count at a reduced weight in churnScore', () => {
+    const [c1, c2] = parseLog('\x011700000000\tx@y.z\n100\t0\tNew.java\n10\t2\tOld.java\n create mode 100644 New.java\n\x011700000100\tx@y.z\n4\t4\tNew.java\n');
+    assert.deepEqual(c1.files, [{ path: 'New.java', added: 100, deleted: 0, created: true }, { path: 'Old.java', added: 10, deleted: 2 }]);
+    const graph = { files: [{ id: 'New.java' }, { id: 'Old.java' }], edges: [] } as unknown as Parameters<typeof historyMetrics>[0];
+    const h = historyMetrics(graph, [c1, c2], { months: 12, since: '2023-01-01', until: '2023-12-31', truncated: false }, [true, true], [0, 0], { months: 12 });
+    assert.deepEqual(h.churn, [108, 12]);
+    assert.deepEqual(h.created, [100, 0]);
+    // 108 - (1 - 0.25) x 100 = 33: the creation counts a quarter, the later edit in full; an older file keeps its churn
+    assert.deepEqual(h.churnScore, [33, 12]);
+    assert.equal(h.meta.newFileWeight, NEW_FILE_WEIGHT);
 });
