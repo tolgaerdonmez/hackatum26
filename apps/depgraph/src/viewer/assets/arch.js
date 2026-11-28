@@ -327,16 +327,16 @@
       coupling: 'Activity: how many commits the two files share. Badness: how often one changes with the other. Reach: how widely the two files are used.',
       drift: 'Activity: how often the drifting files changed (it only lifts the item). Badness: how clear and stable the drift is across clustering runs. Reach: how much code it touches.',
     };
-    // a link into the code: "File.java:55" for a line, "open file" when the item has no line (hotspots, change coupling)
+    // a link into the code: "File.java:55" for a line, the file name when the item has no line
     function evLink(f, line, label) {
       const u = href(f, line > 1 ? line : 0);
-      const text = label || (line > 1 ? fBase[f] + ':' + line : 'open file');
+      const text = label || (line > 1 ? fBase[f] + ':' + line : fBase[f]);
       return `<a class="evl" data-act="aln"${u ? ` href="${esc(u)}" target="_blank" rel="noopener"` : ''} title="${esc(fPath[f])}${line > 1 ? ':' + line : ''}">${esc(text)}</a>`;
     }
     const navFile = (f) => `<a class="evf" data-act="file" data-f="${f}" title="Show ${esc(fPath[f])} on the graph">${esc(fBase[f])}</a>`;
     // "File.java:55 → Target.java": the name shows the file on the graph, ":55" opens the line; the folder below
     const vrow = (from, line, to, meta, noDir) => {
-      const sub = [noDir ? '' : esc(ctx.shortDir(fDir[from], 60)), meta || ''].filter(Boolean).join(' · ');
+      const sub = [noDir ? '' : `<span class="mono">${esc(ctx.shortDir(fDir[from], 60))}</span>`, meta || ''].filter(Boolean).join(' · ');
       return `<div class="avrow"><div>${navFile(from)}${evLink(from, line, ':' + line)}${to != null ? ` <span class="tgt"><span class="arr">→</span> ${navFile(to)}</span>` : ''}</div>${sub ? `<div class="fp">${sub}</div>` : ''}</div>`;
     };
     // the full path of a file as a link to its code; CSS cuts it at the start when it does not fit
@@ -461,13 +461,14 @@
     }
     function churnFileRows(files) {
       const top = CHS[files[0]] || 1;
-      return `<div class="hlist">${colHead(WEIGHT != null ? 'score' : 'lines', 'changes', 'file')}${files.map((f) => `<div class="hrow" data-act="file" data-f="${f}"><span class="nm"><span class="fn">${esc(fBase[f])}</span><span class="fp">${NEW[f] > 0 && WEIGHT != null ? `<span class="cnew" title="Created in the window: the lines it was created with count at ${pct(WEIGHT)}">new</span> · ` : ''}${SPLIT ? `+${short(F.added[f])} −${short(F.deleted[f])} · ` : ''}${esc(ctx.shortDir(fDir[f], SPLIT ? (NEW[f] > 0 ? 18 : 24) : 40))}</span></span><span class="val">${short(CHS[f])}</span><span class="aux">${fmt(REV[f])}</span><span class="sharebar warm"><i style="width:${(100 * CHS[f]) / top}%"></i></span></div>`).join('')}</div>`;
+      return `<div class="hlist">${colHead(WEIGHT != null ? 'score' : 'lines', 'changes', 'file')}${files.map((f) => `<div class="hrow" data-act="file" data-f="${f}"><span class="nm"><span class="fn">${esc(fBase[f])}</span><span class="fp">${NEW[f] > 0 && WEIGHT != null ? `<span class="cnew" title="Created in the window: the lines it was created with count at ${pct(WEIGHT)}">new</span> · ` : ''}${SPLIT ? `+${short(F.added[f])} −${short(F.deleted[f])} · ` : ''}<span class="mono">${esc(ctx.shortDir(fDir[f], SPLIT ? (NEW[f] > 0 ? 18 : 24) : 40))}</span></span></span><span class="val">${short(CHS[f])}</span><span class="aux">${fmt(REV[f])}</span><span class="sharebar warm"><i style="width:${(100 * CHS[f]) / top}%"></i></span></div>`).join('')}</div>`;
     }
     function churnPanel() {
       S.edgePanel = null;
       S.redraw = homePanel;
-      let h = `<div class="lhead afhead"><h1>Where does the code change most?</h1><div class="sub">${historyText()}</div></div>`;
-      h += `<div class="anote">The graph is coloured by churn. <button type="button" class="linkbtn" data-act="aset" data-k="metric" data-v="fix">← Back to Fix first</button></div>${shallowNote()}`;
+      let h = `<div class="backnav"><button type="button" class="linkbtn" data-act="aset" data-k="metric" data-v="fix">← Fix first</button></div>`;
+      h += `<div class="lhead afhead"><h1>Where does the code change most?</h1><div class="sub">${historyText()}</div></div>`;
+      h += shallowNote();
       let lines = 0, added = 0, deleted = 0;
       for (let g = 0; g < K; g++) { lines += groupChurn[g]; added += groupAdded[g]; deleted += groupDeleted[g]; }
       let series = null;
@@ -517,7 +518,7 @@
       const churn = churnMode();
       let h = bannerHTML({ group: gi });
       h += head('module', esc(G[gi].name), plural(A.groups[gi].files, 'file'));
-      h += `<div class="actions">${opened ? '<button class="btn" data-act="overview">← All modules</button>' : `<button class="btn primary" data-act="expand" data-g="${gi}">Open module</button>`}<button class="btn" data-act="lstruct" data-g="${gi}">Module details</button></div>`;
+      h += `<div class="actions">${opened ? '<button class="btn" data-act="overview">← All modules</button>' : `<button class="btn" data-act="expand" data-g="${gi}">Open module</button>`}<button class="btn" data-act="lstruct" data-g="${gi}">Module details</button></div>`;
       if (churn) {
         const here = churnRank.filter((f) => fGroup[f] === gi);
         h += groupChurnHTML(gi, 'h2');
@@ -555,11 +556,14 @@
     }
     // the item being traced when its banner is on screen (contract K2: sections leave out what the banner says)
     const tracedFor = (t) => (st.active != null && A.fixFirst[st.active] && belongs(A.fixFirst[st.active], t) ? A.fixFirst[st.active] : null);
-    // Evidence, for every kind: one row per file for hotspots and change coupling ("File.java:55", or "open file"
-    // without a line), the first imports for rules, cycles and drift ("File.java:55 → Target.java")
+    // Evidence, for every kind: one row per file for hotspots and change coupling ("File.java:55", or the name and
+    // folder without a line), the first imports for rules, cycles and drift ("File.java:55 → Target.java")
     function evidenceHTML(it) {
       if (!it.at.length) return '';
-      const fileRow = (f, line) => `<div class="ftrow">${navFile(f)}${line > 1 ? evLink(f, line, ':' + line) : ' ' + evLink(f, 0, 'open file')}</div>`;
+      // a hotspot about one file: the panel below is that file's panel, so no row would add anything
+      if (it.kind === 'hotspot' && it.at.every((v) => v.from === it.file && !(v.line > 1))) return '';
+      // the name shows the file on the graph, ":55" opens the line; without a line, the folder follows the name
+      const fileRow = (f, line) => `<div class="ftrow">${navFile(f)}${line > 1 ? evLink(f, line, ':' + line) : ` <span class="ftdir">${esc(ctx.shortDir(fDir[f], 48))}</span>`}</div>`;
       let rows;
       if (it.kind === 'hotspot' || it.kind === 'coupling') {
         const lines = new Map();
@@ -588,7 +592,7 @@
       const x = driftFinding(it), CL = clusters();
       const clLink = x && x.type !== 'misplaced' && CL && !CL.on() ? '<div class="ftcl"><button type="button" class="linkbtn" data-act="aclopen" title="The clustering behind this finding, next to the modules">Open in Compare groupings</button></div>' : '';
       return `<div class="fixtrace" data-fix="${i}">
-        <div class="ftnav"><button type="button" class="ftback" data-act="aback" title="Back to the list (Escape)">← Fix first</button><span class="ftpos">· ${label}</span>
+        <div class="ftnav"><button type="button" class="linkbtn ftback" data-act="aback" title="Back to the list (Escape)">← Fix first</button><span class="ftpos">· ${label}</span>
           <span class="ftpn"><button type="button" data-act="anav" data-d="-1"${pos > 0 ? '' : ' disabled'} aria-label="Previous item" title="Previous item (←)">‹</button><button type="button" data-act="anav" data-d="1"${pos < ord.length - 1 ? '' : ' disabled'} aria-label="Next item" title="Next item (→)">›</button></span></div>
         <div class="ftt"><span class="akind k-${it.kind}">${esc(KIND[it.kind] || it.kind)}</span>${esc(it.title)}</div>
         <div class="ftw">${esc(it.why)}</div>
@@ -815,7 +819,7 @@
       if (t.files) return filesSection(t.files);
       return '';
     }
-    const fixChip = (i) => (i >= 0 ? ` <span class="badge chip afchip" data-act="afix" data-i="${i}">Fix first #${i + 1}</span>` : '');
+    const fixChip = (i) => (i >= 0 ? ` <button type="button" class="linkbtn afchip" data-act="afix" data-i="${i}">Fix first #${i + 1}</button>` : '');
     function fileSection(f) {
       if (!F.prod[f]) return `<h2>Architecture</h2><div class="note">${fTest[f] ? 'Test file' : 'Not production code'}: left out of the architecture metrics.</div>`;
       const g = godOf.get(f);
@@ -857,7 +861,7 @@
       }
       const badges = [];
       if (F.abstract[f]) badges.push('<span class="badge">abstract: interfaces and abstract classes only</span>');
-      if (g) badges.push(`<span class="badge" style="border-color:${VIOL};color:${VIOL}">god class ${evLink(f, g.line, g.line > 1 ? 'line ' + g.line : 'open file')} · ${g.wmc ?? '?'} weighted methods, ${g.atfd ?? '?'} foreign data accesses, ${g.tcc ?? '?'}% cohesion</span>`);
+      if (g) badges.push(`<span class="badge">god class ${evLink(f, g.line, g.line > 1 ? 'line ' + g.line : fBase[f])} · ${g.wmc ?? '?'} weighted methods, ${g.atfd ?? '?'} foreign data accesses, ${g.tcc ?? '?'}% cohesion</span>`);
       if (badges.length) more += `<div class="chips">${badges.join(' ')}</div>`;
       h += `<details class="aall"><summary>All architecture metrics</summary>${more}</details>`;
       if (!churn) h += churnFold('achurn', CH[f] || 0, fileChurnHTML(f));

@@ -1100,7 +1100,7 @@
     const cycleBody = cycles.map((c) => `<div class="cyc"><span class="note">${c.length} of ${NG} modules depend on each other</span><div class="chips">${c.map((g) => `<span class="chip" data-act="group" data-g="${g}">${esc(G[g].name)}</span>`).join('')}</div></div>`).join('');
     setPanel(`
       <div class="head"><div><h1>Overview</h1></div></div>
-      <div class="stats s4">
+      <div class="stats">
         <div><div class="v">${fmt(NG)}</div><div class="k">modules</div></div>
         <div><div class="v">${fmt(T.files)}</div><div class="k">files</div></div>
         <div><div class="v">${short(T.loc.code)}</div><div class="k">lines of code</div></div>
@@ -1184,7 +1184,7 @@
     setPanel(`
       ${banner({ group: gi })}
       <div class="head"><span class="sw ${g.source}"></span><div><h1>${esc(g.name)}</h1><div class="sub">${gi === UN ? 'files outside every module' : 'module'} · ${plural(m.files, 'file')} · ${short(m.loc)} lines of code${tests}</div></div></div>
-      <div class="actions">${expanded ? '<button class="btn" data-act="overview">← All modules</button>' : `<button class="btn primary" data-act="expand" data-g="${gi}">Open module</button>`}</div>
+      <div class="actions">${expanded ? '<button class="btn" data-act="overview">← All modules</button>' : `<button class="btn" data-act="expand" data-g="${gi}">Open module</button>`}</div>
       ${gi === UN ? `<h2>Buckets <span>files outside every module</span></h2>${bucketListHTML()}` : ''}
       <h2>Depends on <span>${out.length > 5 ? `top 5 of ${fmt(out.length)} · ` : ''}file edges</span></h2>${depList(out, 'out', 5)}
       <h2 class="withsw">Used by <span>${inc.length > 5 ? `top 5 of ${fmt(inc.length)} · ` : ''}file edges</span>${blastSw({ group: gi })}</h2>${depList(inc, 'in', 5)}
@@ -1212,7 +1212,7 @@
     for (const f of files) { const l = D.langs[fLang[f]]; langs[l] = (langs[l] || 0) + fCode[f]; }
     setPanel(`
       <div class="head"><span class="sw ${u.bucket != null ? 'unassigned' : u.kind === 'dir' ? 'dir' : 'more'}"></span><div><h1>${u.bucket != null ? esc(bucketLabel(u.bucket)) : u.kind === 'dir' ? esc(u.node.path.split('/').pop()) + '/' : u.own ? esc(u.dir.split('/').pop() || '(root)') + '/*' : 'More files'}</h1><div class="sub mono">${u.bucket != null ? 'Not a feature · bucket' : u.kind === 'dir' ? esc(u.node.path) + '/' : u.own ? 'Files directly in ' + esc(u.dir) + '/' : 'Smaller files of ' + esc(u.dir) + '/ beyond the largest shown'}</div></div></div>
-      <div class="actions"><button class="btn primary" data-act="open" data-u="${u.i}">${u.bucket != null ? 'Open bucket' : u.kind === 'dir' ? 'Open directory' : 'Show these files'}</button><button class="btn" data-act="showgroup">Module details</button></div>
+      <div class="actions"><button class="btn" data-act="open" data-u="${u.i}">${u.bucket != null ? 'Open bucket' : u.kind === 'dir' ? 'Open directory' : 'Show these files'}</button><button class="btn" data-act="showgroup">Module details</button></div>
       <div class="stats">
         <div><div class="v">${fmt(u.count)}</div><div class="k">files</div></div>
         <div><div class="v">${short(u.loc)}</div><div class="k">lines of code</div></div>
@@ -1242,7 +1242,7 @@
       ${banner({ file: f })}
       <div class="head"><span class="sw ${fTest[f] ? 'test' : 'file'}"></span><div><h1>${esc(fBase[f])}</h1><div class="sub mono fpath" title="${esc(fPath[f])}">${esc(midDir(fDir[f]))}</div></div></div>
       <div class="facts"><span>${esc(D.langs[fLang[f]])}</span><span>${fmt(fCode[f])} lines of code</span><span class="chip" data-act="group" data-g="${gi}" title="Module">${esc(G[gi].name)}</span>${gi === UN && fBucket[f] >= 0 ? `<span class="chip" data-act="bucket" data-b="${fBucket[f]}">${esc(bucketLabel(fBucket[f]))}</span>` : ''}${fileTags(f)}
-        <span class="open">${hosted ? `<a class="linkbtn" href="${esc(hosted)}" target="_blank" rel="noopener">Open file ↗</a><a class="linkbtn sec" href="${esc(editorHref(f, 1))}" title="Open in VS Code">VS Code</a>` : `<a class="linkbtn" href="${esc(editorHref(f, 1))}">Open in VS Code</a>`}</span></div>
+        <span class="open">${hosted ? `<a class="linkbtn" href="${esc(hosted)}" target="_blank" rel="noopener" title="Open on GitHub at the analysed commit">GitHub ↗</a><a class="linkbtn" href="${esc(editorHref(f, 1))}" title="Open in VS Code">VS Code</a>` : `<a class="linkbtn" href="${esc(editorHref(f, 1))}">Open in VS Code</a>`}</span></div>
       ${fGen[f] ? '<div class="note">Generated code (a generated-code marker in its header): not a feature, left out of the lint rankings.</div>' : ''}
       ${AC ? AC.sectionHTML({ file: f }) : ''}
       ${L ? L.findingsHTML({ file: f }) : ''}

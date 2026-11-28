@@ -388,7 +388,7 @@
       setPanel(`
         <div class="head"><span class="clsw big" style="background:${colour}"></span><div><h1>${esc(title)}</h1><div class="sub">highlighted on the graph</div></div></div>
         <div class="actions"><button class="btn" data-act="cl-open">← Compare groupings</button><button class="btn" data-act="cl-close">Close</button></div>
-        <div class="stats s2">
+        <div class="stats">
           <div><div class="v">${fmt(files.length)}</div><div class="k">files</div></div>
           <div><div class="v">${short(loc)}</div><div class="k">lines of code</div></div>
         </div>

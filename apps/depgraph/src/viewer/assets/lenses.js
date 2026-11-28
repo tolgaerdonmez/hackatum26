@@ -524,7 +524,7 @@
     const sectOpen = (key, def) => (S.sects && S.sects.has(key) ? S.sects.get(key) : !!def);
     const lintLens = () => st.lens === 'heat' || st.lens === 'rules' || st.lens === 'bounds';
     const empty = (msg) => `<div class="emptyst">${msg || 'No findings match the filters.'}${findingsFiltered() ? ' <button type="button" class="linkbtn" data-act="lreset">Reset filters</button>' : ''}</div>`;
-    const fileName = (f, max) => `<span class="fn">${esc(fBase[f])}</span><span class="fp">${esc(ctx.shortDir(fDir[f], max || 52))}</span>`;
+    const fileName = (f, max) => `<span class="fn">${esc(fBase[f])}</span><span class="fp mono">${esc(ctx.shortDir(fDir[f], max || 52))}</span>`;
     // column header for a ranked list (.hlist): names the bold value and the grey value at the right of each row
     const colHead = (val, aux, name) => `<div class="hhead" aria-hidden="true"><span class="nm">${name || ''}</span><span class="val">${val || ''}</span><span class="aux">${aux || ''}</span></div>`;
     // a size floor on a density ranking, shown as a removable chip with what it hides
@@ -543,7 +543,7 @@
       if (!cov.length) return `<div class="na-box"><span class="sw na"></span><div><b>Not analysed.</b> No lint backend checks ${esc(langName(f))} files, so this file has no findings because nobody looked, not because it is clean.</div></div>`;
       const sel = new Set(filter().rulesets);
       const other = cov.filter((c) => !sel.has(c.ruleset));
-      const names = cov.filter((c) => sel.has(c.ruleset)).map((c) => `<span class="cov${sel.has(c.ruleset) && st.backends.indexOf(c.backend) >= 0 ? '' : ' off'}" title="${esc(c.tool || c.backend)} · ${esc(c.ruleset)}${c.partial ? ' · partial run: may have skipped this file' : ''}">${esc(c.backend)}${c.ruleset !== scoring ? '<small>' + esc(c.ruleset) + '</small>' : ''}${c.partial ? '<small>partial</small>' : ''}</span>`).join('');
+      const names = cov.filter((c) => sel.has(c.ruleset)).map((c) => `<span class="cov${sel.has(c.ruleset) && st.backends.indexOf(c.backend) >= 0 ? '' : ' off'}" title="${esc(c.tool || c.backend)} · ${esc(c.ruleset)}${c.partial ? ' · partial run: may have skipped this file' : ''}">${esc(c.backend)}${c.ruleset !== scoring ? '<small>' + esc(c.ruleset) + '</small>' : ''}${c.partial ? '<small>partial</small>' : ''}</span>`).join(', ');
       return `<div class="covline"><span class="k">Checked by</span>${names || '<span class="cov off">no run of this ruleset</span>'}${other.length ? `<span class="covother" title="Runs of other rulesets; not part of these numbers">${esc(other[0].ruleset)}: ${esc([...new Set(other.map((c) => c.backend + (c.partial ? ' (partial)' : '')))].join(', '))}</span>` : ''}</div>`;
     }
     function statsRow(s, scaleNote) {
@@ -701,7 +701,7 @@
       </div>`;
       if (sum.notAnalysed.files) {
         const I = D.ignored && D.ignored.files ? D.ignored : null;
-        h += `<details class="naline" data-sect="nalint"${sectOpen('nalint') ? ' open' : ''}><summary><span class="sw na"></span>${pct(naCode)} of code not linted <u>details</u></summary>
+        h += `<details class="naline" data-sect="nalint"${sectOpen('nalint') ? ' open' : ''}><summary><span class="sw na"></span>${pct(naCode)} of code not linted</summary>
           <div class="note">No selected lint backend checks these languages, so they are hatched on the graph and never counted as clean:</div>
           <div class="nalangs">${sum.notAnalysed.byLang.map((x) => `<span>${esc(x.lang)} <b>${fmt(x.files)}</b></span>`).join('')}</div>
           ${I ? `<div class="note">Not in any number either: ${plural(I.files, 'file')} (${short(I.loc)} lines) left out by ${esc(I.source)}, listed under Left out on the Map.</div>` : ''}</details>`;
@@ -741,7 +741,7 @@
       const units = GV.units.filter((u) => u.kind !== 'file').map((u) => ({ u, s: unitStat(L, u) })).filter((x) => x.s.findings > 0).sort((a, b) => b.s.score - a.s.score);
       if (units.length) {
         const max = units[0].s.score;
-        h += `<h2>Folders with the highest lint score</h2>${sevKey()}<div class="hlist">${colHead('lint score', 'per 1k')}${units.slice(0, 10).map(({ u, s: x }) => `<div class="hrow" data-act="unit" data-u="${u.i}">${swatch(x.step)}<span class="nm" title="${esc(u.kind === 'dir' ? u.node.path + '/' : u.dir + '/')}"><span class="fn">${esc(ctx.unitTitle(u))} <small class="cnt">${fmt(u.count)} files</small></span><span class="fp">${esc(ctx.shortDir(u.kind === 'dir' ? u.node.path : u.dir, 52))}</span></span><span class="val">${fs(x.score)}</span><span class="aux">${fd(x.density)}</span>${sevBar(x.counts, x.score, max)}</div>`).join('')}</div>`;
+        h += `<h2>Folders with the highest lint score</h2>${sevKey()}<div class="hlist">${colHead('lint score', 'per 1k')}${units.slice(0, 10).map(({ u, s: x }) => `<div class="hrow" data-act="unit" data-u="${u.i}">${swatch(x.step)}<span class="nm" title="${esc(u.kind === 'dir' ? u.node.path + '/' : u.dir + '/')}"><span class="fn">${esc(ctx.unitTitle(u))} <small class="cnt">${fmt(u.count)} files</small></span><span class="fp mono">${esc(ctx.shortDir(u.kind === 'dir' ? u.node.path : u.dir, 52))}</span></span><span class="val">${fs(x.score)}</span><span class="aux">${fd(x.density)}</span>${sevBar(x.counts, x.score, max)}</div>`).join('')}</div>`;
       }
       const top = [];
       for (const f of groupFiles(gi)) if (L.analysed[f] && L.fileCount[f] && !fGen[f]) top.push(f);
@@ -758,7 +758,7 @@
       const cyc = r.cycleSize > 1 ? `<span class="badge cycle" title="In an import cycle of ${fmt(r.cycleSize)} files: they all share the same transitive dependents">cycle ${short(r.cycleSize)}</span>` : '';
       return `<div class="rrow" data-act="file" data-f="${r.file}">
         <span class="rk">${rank}</span>
-        <span class="nm"><span class="fn" title="${esc(fPath[r.file])}">${esc(fBase[r.file])}</span>${cyc}<span class="fp">${esc(G[r.group].name)} · ${esc(ctx.shortDir(fDir[r.file], 40))}</span></span>
+        <span class="nm"><span class="fn" title="${esc(fPath[r.file])}">${esc(fBase[r.file])}</span>${cyc}<span class="fp">${esc(G[r.group].name)} · <span class="mono">${esc(ctx.shortDir(fDir[r.file], 40))}</span></span></span>
         <span class="rv">${r.risk.toFixed(1)}</span>
         <span class="mini" title="Score percentile ${pct(r.pScore)} · reach percentile ${pct(r.pDependents)}"><span><i style="width:${100 * r.pScore}%"></i></span><span class="r"><i style="width:${100 * r.pDependents}%"></i></span></span>
         <span class="meta">score <b>${fs(r.score)}</b> · <b>${fmt(r.direct)}</b> direct · <b>${fmt(r.transitive)}</b> transitive dependents</span>
@@ -892,7 +892,7 @@
         ? (r.topShare >= T.local.topShareAtLeast ? `${pct(r.topShare)} of its findings sit in ${esc(r.topGroup >= 0 ? G[r.topGroup].name : '–')}` : `only ${plural(r.groups, 'module')} affected`)
         : r.label === 'systemic' ? `${r.groups} of ${r.eligibleGroups} modules it could hit are affected and no module holds more than ${pct(r.topShare)}`
           : `${r.groups} of ${r.eligibleGroups} modules affected; top module holds ${pct(r.topShare)}`;
-      let h = `<div class="actions" style="margin-top:0"><button class="btn" data-act="lrules">← All ${st.ruleTab === 'rules' ? 'rules' : 'categories'}</button></div>`;
+      let h = `<div class="backnav"><button type="button" class="linkbtn" data-act="lrules">← All ${st.ruleTab === 'rules' ? 'rules' : 'categories'}</button></div>`;
       h += head(r.kind === 'rule' ? 'rule' : 'category', esc(r.name), r.kind === 'rule' ? `${esc(r.backend)} · ${esc(r.category)}${r.url ? ` · <a class="docs" href="${esc(r.url)}" target="_blank" rel="noopener">documentation ↗</a>` : ''}` : `${fmt(r.rules)} rules`);
       h += `<div class="labelbox l-${r.label}"><span class="lbl l-${r.label}">${LABEL_TXT[r.label]}</span> ${why}.</div>`;
       if (!r.count) { setPanelH(h + empty('No findings of this ' + r.kind + ' match the filters.')); return; }
@@ -945,12 +945,12 @@
       const ev = v.boundaryEvidence(a, b);
       S.edgePanel = null;
       S.redraw = () => { if (!evidencePanel(a, b)) ctx.showDefaultPanel(); };
-      let h = `<div class="actions" style="margin-top:0"><button class="btn" data-act="lbounds">← All flagged dependencies</button></div>`;
+      let h = `<div class="backnav"><button type="button" class="linkbtn" data-act="lbounds">← All flagged dependencies</button></div>`;
       h += head('flagged dependency', `${esc(G[a].name)} <span class="arr">→</span> ${esc(G[b].name)}`, `${plural(ev.edges, 'file edge')} · ${plural(ev.targets.length, 'target file')}, ${fmt(ev.hotCount)} with findings`);
       h += `<div class="stats"><div><div class="v">${swatch(v.heat.groupStep[a])}${fd(x.fromDensity)}</div><div class="k">${esc(G[a].name)} per 1k lines</div></div><div><div class="v">${swatch(v.heat.groupStep[b])}${fd(x.toDensity)}</div><div class="k">${esc(G[b].name)} per 1k lines</div></div><div><div class="v">${Number.isFinite(x.ratio) ? x.ratio.toFixed(1) + '×' : '∞'}</div><div class="k">ratio · threshold ≥ ${fd(B.threshold)}</div></div></div>`;
       h += `<h2>Hot files ${esc(G[a].name)} depends on</h2><div class="note" style="margin:-4px 0 4px">Expand a file for the files in ${esc(G[a].name)} that import it.</div>`;
       const hot = ev.targets.filter((t) => t.score > 0);
-      h += hot.length ? `<div class="evhead" aria-hidden="true"><span></span><span class="val">findings</span><span class="aux">importers</span></div>` + hot.slice(0, 40).map((t) => `<details class="evrow" data-f="${t.file}"><summary><span class="nm"><span class="fn">${esc(fBase[t.file])}</span><span class="fp">${esc(ctx.shortDir(fDir[t.file], 50))}</span></span><span class="val">${fmt(t.findings)}</span><span class="aux">${fmt(t.importerCount)}</span></summary>
+      h += hot.length ? `<div class="evhead" aria-hidden="true"><span></span><span class="val">findings</span><span class="aux">importers</span></div>` + hot.slice(0, 40).map((t) => `<details class="evrow" data-f="${t.file}"><summary><span class="nm"><span class="fn">${esc(fBase[t.file])}</span><span class="fp mono">${esc(ctx.shortDir(fDir[t.file], 50))}</span></span><span class="val">${fmt(t.findings)}</span><span class="aux">${fmt(t.importerCount)}</span></summary>
           <div class="imps"><div class="impo"><a class="linkbtn" data-act="file" data-f="${t.file}">Open ${esc(fBase[t.file])} with its findings</a></div><div class="note" style="margin:2px 0 4px">imported by</div>${t.importers.slice(0, 40).map((im) => `<div class="imp"><span class="ln">L${im.line}</span><a class="path" data-act="file" data-f="${im.file}"><span class="dir">${esc(ctx.shortDir(fDir[im.file], 34))}</span><b>${esc(fBase[im.file])}</b></a></div>`).join('')}${t.importers.length > 40 ? `<div class="note">+${t.importers.length - 40} more</div>` : ''}</div></details>`).join('') + (hot.length > 40 ? `<div class="note">+${hot.length - 40} more hot files</div>` : '') : empty('None of the depended-on files has findings under the filters.');
       const clean = ev.targets.length - hot.length;
       if (clean) h += `<div class="note">${plural(clean, 'other target file')} without findings.</div>`;
