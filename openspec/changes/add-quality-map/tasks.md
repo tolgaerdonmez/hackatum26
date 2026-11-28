@@ -26,4 +26,4 @@
 ## 5. Review and docs
 
 - [x] 5.1 One UI/UX review round on screenshots and fixes
-- [ ] 5.2 Complete the README (formulas, thresholds, limits) and verify every command in implementation-plan.md - Verification
+- [x] 5.2 Complete the README (formulas, thresholds, limits) and verify every command in implementation-plan.md - Verification
