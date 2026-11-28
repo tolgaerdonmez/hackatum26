@@ -938,6 +938,7 @@
     const langs = Object.entries(T.languages).sort((a, b) => b[1].code - a[1].code);
     const groupsByLoc = G.filter((g) => g.idx !== UN || hasUnassigned).sort((a, b) => AG.loc[b.idx] - AG.loc[a.idx]);
     const maxLoc = Math.max(1, ...AG.loc);
+    const bigCycle = AG.sccs.reduce((m, c) => Math.max(m, c.length), 0);
     setPanel(`
       <div class="head"><div><h1>${esc(D.repo.name)}</h1><div class="sub">${D.repo.commit ? '<code>' + esc(D.repo.commit.slice(0, 12)) + '</code>' : 'not a git checkout'}</div></div></div>
       <div class="stats">
@@ -945,7 +946,7 @@
         <div><div class="v">${short(T.loc.code)}</div><div class="k">lines of code</div></div>
         <div><div class="v">${fmt(NE)}</div><div class="k">file dependencies</div></div>
         <div><div class="v">${fmt(NG)}</div><div class="k">groups · ${declared} declared, ${inferred} inferred</div></div>
-        <div><div class="v">${fmt(AG.sccs.length)}</div><div class="k">group cycles</div></div>
+        <div><div class="v">${bigCycle ? `${fmt(bigCycle)} <small>of ${fmt(NG)}</small>` : 'none'}</div><div class="k">${bigCycle ? `groups in the largest group cycle${AG.sccs.length > 1 ? ` · ${AG.sccs.length} cycles` : ''}` : 'group cycles'}</div></div>
         <div><div class="v">${fmt(gStart[UN + 1] - gStart[UN])}</div><div class="k">unassigned files</div></div>
         ${D.ignored ? `<div><div class="v">${fmt(D.ignored.files)}</div><div class="k">files left out · ${D.ignored.categories.filter((c) => c.files).length} kinds</div></div>` : ''}
       </div>
@@ -958,7 +959,7 @@
       <h2>Feature groups <span>by lines of code</span></h2>
       <div class="list">${groupsByLoc.map((g) => `<div class="it" data-act="group" data-g="${g.idx}"><span class="n"><span class="sw ${g.source}" style="width:9px;height:9px;margin-right:7px;vertical-align:-1px"></span>${esc(g.name)}</span><span class="c">${fmt(AG.cnt[g.idx])} files · ${short(AG.loc[g.idx])} LOC · ${pct(g.metrics.cohesion)} cohesive</span><span class="bar"><i style="width:${(100 * AG.loc[g.idx]) / maxLoc}%"></i></span></div>`).join('')}</div>
       ${CL ? CL.summaryHTML() : ''}
-      ${AG.sccs.length ? `<h2>Group cycles <span>${AG.sccs.length}</span></h2>${AG.sccs.map((c) => `<div class="cyc"><span class="note">${c.length} groups depend on each other</span><div class="chips">${c.map((g) => `<span class="chip" data-act="group" data-g="${g}">${esc(G[g].name)}</span>`).join('')}</div></div>`).join('')}` : ''}
+      ${AG.sccs.length ? `<h2>Group cycles <span>largest: ${fmt(bigCycle)} of ${fmt(NG)} groups</span></h2>${AG.sccs.slice().sort((a, b) => b.length - a.length).map((c) => `<div class="cyc"><span class="note">${c.length} of ${NG} groups depend on each other${c.length > NG / 2 ? ': almost every group can reach almost every other one' : ''}</span><div class="chips">${c.map((g) => `<span class="chip" data-act="group" data-g="${g}">${esc(G[g].name)}</span>`).join('')}</div></div>`).join('')}` : ''}
       ${filterNote()}
       <div class="foot">Loaded in ${fmt(LOAD_MS)} ms · ${fmt(NF)} files · ${fmt(NE)} edges indexed</div>`);
   }
