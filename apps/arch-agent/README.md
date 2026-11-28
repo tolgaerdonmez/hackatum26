@@ -36,6 +36,19 @@ every LLM and tool call ─> src/tracing-extension.ts ─> OpenInference spans �
 - **Read-only**: pi's built-in `read`, `bash`, `edit` and `write` tools are not enabled. The only writes are `record_registry` and `record_finding`, which validate their input and write fixed files in the run's output directory.
 - **Evidence and validation**: each analysis tool result gets an id (`E<n>`) and remembers the paths and `file:line` locations it showed. `record_finding` rejects a finding (and tells the model what to fix) when an evidence id does not exist, a cited path is missing or outside the scope or not shown by the cited evidence, a line range is outside the file, an `import_line` is not a real dependency to `target_path`, or `rule_id` is not a registry rule. `record_registry` rejects an invalid registry, a declared rule without a `path:line` source, and a dependency, content or cycle rule that checks nothing.
 - **Cost and budget**: every assistant message's token usage and pi's catalog cost go into the LLM span, `cost.json` (per call, per agent, reviewers together) and the run summary. When `--budget-usd` or `--budget-tokens` is reached, running sessions are aborted, further tool calls are blocked, waiting units are skipped and the report is written with what was recorded. Phoenix's trace total equals `cost.json` (LLM spans report prompt tokens as input + cache reads + cache writes; roll-ups on agent and run spans use `arch.*` names).
+- **Jev compaction** (`--compact-at N`): every session the agent starts (the rule deriver and each reviewer) compacts its context once it passes N tokens, keeping the newest `--keep-recent` tokens untouched.
+  The compaction runs through [fast-jev-compaction-pi](https://github.com/zaycruz/fast-jev-compaction-pi), pinned in `package.json` and reviewed before it was added. TypeSafe's Jev decides which old tool calls and results to drop or truncate, and everything kept stays verbatim. Settings are in `.pi/fast-jev-compaction.json`.
+  It needs `TYPESAFE_API_KEY` in the environment. When the key is missing, or Jev declines or fails, pi's built-in summary runs on the session's own model, so every model call stays on the CHECK24 endpoint.
+  Each compaction goes into `cost.json` (`compactions`: engine, tokens before and after, Jev's keep/drop counts) and `run.json`. Jev's tokens are priced at its catalogue price ($0.042 per 1M input).
+  Evidence ids stay valid after a compaction, because the evidence registry lives in the run state, not in the model's context.
+  Measured on the three golden modules (2026-11-28), compacting at 40,000 tokens:
+
+  | Setting | Tokens | Cost | Time | Review findings | Review-only recall |
+  | --- | ---: | ---: | ---: | ---: | ---: |
+  | Off (4 runs) | 3.7M | $0.113 | 107 s | 12.8 | 46% |
+  | On, 11 compactions per run (2 runs) | 1.1M | $0.086 | 76 s | 8 | 26% |
+
+  Jev truncates nearly every file the reviewer read, so it records fewer problems. A looser keep threshold (0.25) gave no saving ($0.114) and no better recall (16%, 1 run). Compaction is therefore off by default.
 
 ## Rule registry
 
@@ -137,6 +150,7 @@ npm run arch-agent -- eval --run out/artemis/<run 1> --run out/artemis/<run 2>
 | `--scope <part>`, `--modules <a,b>` | Part to analyse (`server` or `client`, default `server`) and optionally only some modules |
 | `--coverage <x>`, `--unit-lines <n>`, `--concurrency <n>` | Weighted coverage target per unit (default 0.4), largest unit before a module is split (default 12,000 lines), reviewers at a time (default 6) |
 | `--no-review` | `analyze` without reviewers: deterministic rule checks only |
+| `--compact-at <n>`, `--keep-recent <n>` | Compact a session's context with Jev once it passes n tokens (default 0, off), keeping the newest n tokens (default 12,000) |
 | `--write` | `rules`: also store the registry as `analysis/rules/<repo>.yml` |
 | `--model <provider/id>`, `--thinking <level>` | Model (default `hackatum/gpt-6-luna`) and thinking level (default `high` for `rules`, `medium` for reviewers) |
 | `--budget-usd <n>`, `--budget-tokens <n>` | Stop when the run's LLM cost or tokens reach the cap (defaults 2 and 40,000,000) |
