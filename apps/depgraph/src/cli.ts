@@ -170,7 +170,10 @@ if (ignoredSummary) {
     const s = ignoredSummary;
     console.log(`ignore: ${s.source} matches ${s.tracked} tracked files; left out ${s.files} source files (${s.loc} LOC) and ${s.edges} dependencies into them: ${s.categories.filter((c) => c.files).map((c) => `${c.category} ${c.files}`).join(', ')}`);
 }
-console.log(`${name}: ${files.length} files, ${totals.loc.code} LOC, ${edges.length} edges (${unresolved.filter((u) => !u.external).length} unresolved internal), ${grouped.groups.length} groups, ${grouped.unassigned.length} unassigned files, ${grouped.cycles.length} group cycles`);
+const lc = grouped.largestCycle;
+console.log(`${name}: ${files.length} files, ${totals.loc.code} LOC, ${edges.length} edges (${unresolved.filter((u) => !u.external).length} unresolved internal), ${grouped.groups.length} feature groups, `
+    + `${lc.groups ? `largest group cycle ${lc.groups} of ${lc.of} groups (${grouped.cycles.length} cycle${grouped.cycles.length === 1 ? '' : 's'})` : 'no group cycle'}, `
+    + `${grouped.unassigned.length} files outside feature groups (${grouped.buckets.map((b) => `${b.id} ${b.files}`).join(', ') || 'none'})`);
 if (joined) {
     const b = joined.block, u = b.unmatched;
     const notAnalysed = b.coverage.filter((c) => c === 0).length;
