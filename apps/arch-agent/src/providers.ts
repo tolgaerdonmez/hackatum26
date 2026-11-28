@@ -47,4 +47,19 @@ export default function check24Providers(pi: Pick<ExtensionAPI, 'registerProvide
             chat('claude-opus-5-5', 'Claude Opus 5.5', 4.0, 20.0, 200000),
         ],
     } as any);
+    // Any Anthropic-compatible endpoint from the environment (for example a local gateway): ANTHROPIC_BASE_URL plus
+    // ANTHROPIC_AUTH_TOKEN or ANTHROPIC_API_KEY, read at request time. Priced like the CHECK24 catalogue (an estimate).
+    if (process.env.ANTHROPIC_BASE_URL) {
+        (pi as any).registerProvider('anthropic-env', {
+            name: `Anthropic-compatible endpoint (${process.env.ANTHROPIC_BASE_URL})`,
+            baseUrl: process.env.ANTHROPIC_BASE_URL.replace(/\/+$/, ''),
+            apiKey: process.env.ANTHROPIC_AUTH_TOKEN ? '$ANTHROPIC_AUTH_TOKEN' : '$ANTHROPIC_API_KEY',
+            api: 'anthropic-messages',
+            models: [
+                chat('claude-haiku-5-5', 'Claude Haiku 5.5', 0.12, 0.59, 200000),
+                chat('claude-sonnet-5-5', 'Claude Sonnet 5.5', 2.0, 10.0, 200000),
+                chat('claude-opus-5-5', 'Claude Opus 5.5', 4.0, 20.0, 200000),
+            ],
+        } as any);
+    }
 }

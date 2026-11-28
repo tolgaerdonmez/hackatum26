@@ -16,5 +16,10 @@ export function initTracing(opts: { endpoint?: string; project?: string } = {}):
         spanProcessors: [new BatchSpanProcessor({ exporter: new OTLPTraceExporter({ url: endpoint }), scheduledDelayMillis: 1000 } as any)],
     });
     trace.setGlobalTracerProvider(provider);
-    return { endpoint, project, shutdown: async () => { await provider.forceFlush(); await provider.shutdown(); } };
+    // A missing Phoenix must not fail the run: the report is written either way, the trace is just lost.
+    const shutdown = async () => {
+        try { await provider.forceFlush(); await provider.shutdown(); }
+        catch (e) { console.warn(`tracing: could not export to ${endpoint} (${(e as any)?.code ?? (e as Error)?.message ?? e}); the run's files are complete, the trace is lost`); }
+    };
+    return { endpoint, project, shutdown };
 }

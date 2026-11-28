@@ -10,7 +10,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { context, trace } from '@opentelemetry/api';
 import { Analysis } from './analysis.ts';
-import { Coverage, fileWeight } from './coverage.ts';
+import { Coverage } from './coverage.ts';
 import { checkGolden, evaluate, loadGoldens } from './goldens.ts';
 import { checkRule, defaultRegistryPath, loadRegistry, REPO_ROOT, toYaml } from './registry.ts';
 import { costSummary, ruleFindings, writeReport } from './report.ts';
@@ -65,12 +65,22 @@ eval      score analyze runs against analysis/goldens/<repo>/ (recall, serious-i
   --model P/ID         pi model (default hackatum/gpt-6-luna, CHECK24 key from cylinder)
   --thinking LEVEL     off..max (default: high for rules, medium for reviewers)
   --budget-usd N       stop when the LLM cost reaches N dollars (default 2)
+  --budget-tokens N    stop when the run used N tokens (default 40000000)
   --out DIR            output directory (default out/<repo>/<run id>)
+  --run-id ID          run id (default <command>-<timestamp>)
   --run DIR            eval: a run directory (repeat for several runs)
   --goldens DIR        eval: golden directory (default analysis/goldens/<repo>)
   --phoenix URL        Phoenix collector (default http://localhost:6006)`;
 
 if (args.help || !['rules', 'analyze', 'eval'].includes(command)) { console.log(USAGE); process.exit(args.help ? 0 : 2); }
+
+// Numeric options: a typo must not silently turn the budget cap off or start zero reviewers.
+const num = (name: string, min: number, max = Infinity) => {
+    const v = Number(args[name as keyof typeof args]);
+    if (!Number.isFinite(v) || v < min || v > max) { console.error(`--${name} must be a number from ${min}${max < Infinity ? ` to ${max}` : ''}, got ${args[name as keyof typeof args]}`); process.exit(2); }
+    return v;
+};
+const opts = { budgetUsd: num('budget-usd', 0), budgetTokens: num('budget-tokens', 1), coverage: num('coverage', 0, 1), concurrency: Math.floor(num('concurrency', 1)), unitLines: num('unit-lines', 100) };
 
 if (command === 'eval') { runEval(); process.exit(0); }
 if (!args.graph) { console.log(USAGE); process.exit(2); }
@@ -84,9 +94,9 @@ const scopeText = `${args.scope}${modules ? ` modules ${modules.join(', ')}` : '
 
 const run: RunState = {
     mode: command === 'rules' ? 'rules' : 'review', runId, outDir, analysis, scope: scopeText, startedAt: Date.now(),
-    budget: { usd: Number(args['budget-usd']), tokens: Number(args['budget-tokens']) },
-    evidence: new Map(), styles: [], rules: [], findings: [], rejected: [], llmCalls: [], sessions: new Map(), openSubagentSpans: [],
-    ruleResults: [], coverageTarget: Number(args.coverage), units: new Map(), parentSpans: new Map(), compactions: [],
+    budget: { usd: opts.budgetUsd, tokens: opts.budgetTokens },
+    evidence: new Map(), findings: [], rejected: [], llmCalls: [], sessions: new Map(), openSubagentSpans: [],
+    ruleResults: [], coverageTarget: opts.coverage, units: new Map(), parentSpans: new Map(), compactions: [],
 };
 const compaction = { compactAt: Number(args['compact-at']), keepRecent: Number(args['keep-recent']) };
 if (compaction.compactAt > 0 && !process.env.TYPESAFE_API_KEY) console.log("warning: --compact-at without TYPESAFE_API_KEY: compactions use pi's built-in summary on the session model");
@@ -107,6 +117,7 @@ try {
 } catch (e) {
     status = `error: ${(e as Error).message}`;
     console.error(e);
+    process.exitCode = 1;
 } finally {
     if (run.budgetExceeded) status = `stopped: ${run.budgetExceeded}`;
     writeReport(run, { status, compaction: compaction.compactAt > 0 ? { ...compaction, events: run.compactions.length, byEngine: run.compactions.reduce((m: any, c: any) => ((m[c.engine] = (m[c.engine] ?? 0) + 1), m), {}) } : null, ...extra });
@@ -149,21 +160,21 @@ async function analyze() {
     // 1. Deterministic checks of every stored rule, over the whole scope.
     const t0 = Date.now();
     run.ruleResults = run.registry.rules.map((r) => checkRule(analysis, r));
-    run.findings.push(...ruleFindings(run, run.ruleResults, 1));
+    run.findings.push(...ruleFindings(run, run.ruleResults));
     console.log(`rule checks (${Date.now() - t0} ms): ${run.ruleResults.map((r) => `${r.rule.id} ${r.rule.kind === 'manual' ? 'manual' : r.violations.length}`).join(', ')}`);
     extra.ruleCheckMs = Date.now() - t0;
     if (args['no-review']) return;
     // 2. Review: units of the scope, reviewers until the weighted coverage target.
     if (args.lint) run.lint = loadLint(args.lint);
     run.coverage = new Coverage(analysis);
-    const units = planUnits(analysis, args.scope!, modules, Number(args['unit-lines']));
+    const units = planUnits(analysis, args.scope!, modules, opts.unitLines);
     if (!units.length) throw new Error(`no files of part ${args.scope}${modules ? ` in modules ${modules.join(', ')}` : ''}`);
     for (const u of units) run.units.set(`planned:${u.id}`, u);
     console.log(`review: ${units.length} units, ${units.reduce((s, u) => s + u.files.length, 0)} files, ${units.reduce((s, u) => s + u.lines, 0)} lines; target ${(run.coverageTarget * 100).toFixed(0)}% weighted`);
     const { runtime, model } = await modelRuntime(args.model!);
     const registryText = run.registry.rules.map((r) => `- ${r.id} [${r.kind}, ${r.origin}]: ${r.statement}${r.review ? ` Review: ${r.review}` : ''}${r.except_from?.length ? ` Exempt: ${r.except_from.join(', ')}` : ''}`).join('\n');
     const system = prompt('reviewer.md').replaceAll('{{repo}}', analysis.repoName).replaceAll('{{registry}}', `Styles: ${run.registry.styles.map((s) => `${s.name} (${s.part})`).join('; ')}\n\n${registryText}`);
-    extra.review = await runReview(run, units, { runtime, model, thinking: args.thinking ?? 'medium', concurrency: Number(args.concurrency), systemPrompt: system, compaction });
+    extra.review = await runReview(run, units, { runtime, model, thinking: args.thinking ?? 'medium', concurrency: opts.concurrency, systemPrompt: system, compaction });
     for (const k of [...run.units.keys()]) if (k.startsWith('planned:') && [...run.units.values()].filter((u) => u.id === run.units.get(k)!.id).length > 1) run.units.delete(k);
 }
 
@@ -184,7 +195,7 @@ function runEval() {
     const runs = args.run ?? [];
     if (!runs.length) { console.log(USAGE); process.exit(2); }
     const meta = JSON.parse(readFileSync(path.join(runs[0], 'run.json'), 'utf8'));
-    const a = new Analysis({ graphDir: meta.graphDir });
+    const a = new Analysis({ graphDir: path.resolve(runs[0], meta.graphDir) });
     const goldens = loadGoldens(args.goldens ?? path.join(REPO_ROOT, 'analysis', 'goldens', meta.repo));
     for (const g of goldens) { const e = checkGolden(g, a.repoDir); if (e.length) console.log(`warning: ${g.file}: ${e.join('; ')}`); }
     // Impact of a golden item, deterministic: files depending on its locations, modules it spans, the primary file's size.
@@ -209,22 +220,23 @@ function runEval() {
             seriousRecall: serious.length ? +(serious.filter((d) => d.found).length / serious.length).toFixed(3) : null, seriousItems: serious.length,
             nonProblemHits: all.modules.flatMap((m) => m.nonProblemHits).length, reviewFindings: fs.filter((f: any) => f.origin === 'review').length,
             weightedCoverage: cov?.total?.weighted ?? null, lineCoverage: cov?.total?.lineShare ?? null, cost: +cost.total.cost.toFixed(4), seconds: cost.wallSeconds,
+            // Top 10 by rank: rule-check ids are stable across runs; a review finding is keyed by its primary file and kind.
+            top10: new Set<string>([...fs].sort((x: any, y: any) => (x.rank ?? 1e9) - (y.rank ?? 1e9)).slice(0, 10).map((f: any) => (f.origin === 'review' ? `review|${f.locations[0].path}|${f.kind}` : f.id))),
             modules: all.modules, reviewKeys: new Set<string>(fs.filter((f: any) => f.origin === 'review').map((f: any) => `${f.locations[0].path}|${f.kind}`)),
         };
     });
     const jac = (x: Set<string>, y: Set<string>) => { const i = [...x].filter((k) => y.has(k)).length; const u = new Set([...x, ...y]).size; return u ? +(i / u).toFixed(3) : 1; };
-    const overlap = results.flatMap((r, i) => results.slice(i + 1).map((s) => ({ a: r.run, b: s.run, reviewFindingJaccard: jac(r.reviewKeys, s.reviewKeys) })));
+    const overlap = results.flatMap((r, i) => results.slice(i + 1).map((s) => ({ a: r.run, b: s.run, reviewFindingJaccard: jac(r.reviewKeys, s.reviewKeys), top10Shared: [...r.top10].filter((k) => s.top10.has(k)).length })));
     const found = (r: any) => new Set<string>(r.modules.flatMap((m: any) => m.detail.filter((d: any) => d.found).map((d: any) => d.id)));
     const goldenOverlap = results.flatMap((r, i) => results.slice(i + 1).map((s) => ({ a: r.run, b: s.run, foundItemsJaccard: jac(found(r), found(s)) })));
     const items = goldens.flatMap((g) => g.items.map((it) => ({ id: it.id, kind: it.kind, summary: it.summary, ...impact(it), foundIn: results.filter((r) => found(r).has(it.id)).map((r) => r.run) })));
-    const out = { goldens: goldens.map((g) => ({ module: g.module, items: g.items.length, nonProblems: g.non_problems.length })), runs: results.map(({ reviewKeys, ...r }) => r), overlap, goldenOverlap, items };
+    const out = { goldens: goldens.map((g) => ({ module: g.module, items: g.items.length, nonProblems: g.non_problems.length })), runs: results.map(({ reviewKeys, top10, ...r }) => ({ ...r, top10: [...top10] })), overlap, goldenOverlap, items };
     const dest = path.join(runs[0], '..', `eval-${runs.map((r) => path.basename(r)).join('+').slice(0, 120)}.json`);
     writeFileSync(dest, JSON.stringify(out, null, 2) + '\n');
     console.log('run recall (all / review only / serious) | non-problem hits | review findings | coverage weighted/lines | cost');
     for (const r of results) console.log(`${r.run}: ${r.recall} / ${r.recallReviewOnly} / ${r.seriousRecall} (${r.seriousItems} serious) | ${r.nonProblemHits} | ${r.reviewFindings} | ${r.weightedCoverage}/${r.lineCoverage} | $${r.cost}`);
-    for (const o of overlap) console.log(`overlap ${o.a} ~ ${o.b}: review findings Jaccard ${o.reviewFindingJaccard}`);
+    for (const o of overlap) console.log(`overlap ${o.a} ~ ${o.b}: review findings Jaccard ${o.reviewFindingJaccard}, top 10 shared ${o.top10Shared}/10`);
     for (const o of goldenOverlap) console.log(`overlap ${o.a} ~ ${o.b}: golden items found Jaccard ${o.foundItemsJaccard}`);
     console.log(`written: ${dest}`);
 }
 
-export { fileWeight };

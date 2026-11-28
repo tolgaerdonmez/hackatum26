@@ -11,6 +11,7 @@ import { Type } from 'typebox';
 import { getRun, writeJson, type RunState } from './run-state.ts';
 import * as T from './tools.ts';
 import { normalise } from './analysis.ts';
+import { stableId } from './rank.ts';
 import { checkRule, normaliseRule, validateRegistry, validateRule as validateRegistryRule, type RegistryRule } from './registry.ts';
 
 type Exec = (params: any, ctx: any) => T.Out;
@@ -116,8 +117,8 @@ export default function archAgentExtension(pi: ExtensionAPI) {
         Type.Object({ algorithm: OptStr('louvain (default) or leiden'), limit: OptNum('clusters listed') }),
         (p) => T.clusters(A(), p.algorithm ?? 'louvain', p.limit ?? 15));
     analysisTool('hotspots', 'Hotspots and Fix-first items',
-        "depgraph's Fix-first list: hotspots (churn x complexity), boundary pairs, cheapest cycle cuts, hidden change coupling.",
-        Type.Object({ kind: OptStr('hotspot | boundary | cycle | coupling'), module: OptStr('only items in this module'), limit: OptNum('items listed') }),
+        "depgraph's Fix-first list: hotspots (churn x complexity), boundary pairs, cheapest cycle cuts, hidden change coupling, grouping drift (intended vs actual structure).",
+        Type.Object({ kind: OptStr('hotspot | boundary | cycle | coupling | drift'), module: OptStr('only items in this module'), limit: OptNum('items listed') }),
         (p) => T.hotspots(A(), p));
     analysisTool('read_file', 'Read file',
         'A source file, up to 400 lines per call (continue with start). What you read counts toward review coverage. Architecture tests listed by list_rule_sources are readable too.',
@@ -223,7 +224,7 @@ export default function archAgentExtension(pi: ExtensionAPI) {
 
     pi.registerTool({
         name: 'record_finding', label: 'Record finding',
-        description: 'Record one architecture problem you confirmed in the code. Findings are not ranked: record every real problem. Validated before it is written: evidence ids must exist, every cited path must exist in the scope and appear in a cited tool result, line ranges must be inside the file, an import_line must be a real dependency to target_path, and rule_id (if given) must be a registry rule.',
+        description: 'Record one architecture problem you confirmed in the code. The report ranks findings deterministically: record every real problem, without judging its priority. Validated before it is written: evidence ids must exist, every cited path must exist in the scope and appear in a cited tool result, line ranges must be inside the file and overlap lines a cited tool result showed, a target_path must be a file in the scope, an import_line must be a real dependency to target_path, and rule_id (if given) must be a registry rule.',
         parameters: Type.Object({
             kind: Type.Union(['forbidden_dependency', 'cycle', 'misplaced_responsibility', 'god_class', 'leaky_boundary', 'other'].map((k) => Type.Literal(k))),
             rule_id: OptStr('registry rule it breaks, when one does (manual rules included)'),
@@ -245,7 +246,10 @@ export default function archAgentExtension(pi: ExtensionAPI) {
             const run = getRun();
             const errors = validateFinding(run, p);
             if (errors.length) return reject(run, errors, p);
-            const id = `F${run.findings.length + 1}`;
+            // Stable across concurrency order: kind and primary location (a second finding there gets -2, -3, ...).
+            const l0 = p.locations[0];
+            let id = stableId('R', p.kind, normalise(l0.path), l0.start_line);
+            for (let k = 2; run.findings.some((f) => f.id === id); k++) id = `${stableId('R', p.kind, normalise(l0.path), l0.start_line)}-${k}`;
             const sid = ctx.sessionManager.getSessionId();
             run.findings.push({
                 id, origin: 'review', ...p, locations: p.locations.map((l: any) => ({ ...l, path: normalise(l.path), module: run.analysis.file(l.path)?.module ?? null, layer: run.analysis.file(l.path)?.layer ?? null })),
@@ -279,6 +283,12 @@ function reject(run: RunState, errors: string[], input: unknown) {
     return textResult(`REJECTED, nothing written. Fix and call again:\n- ${errors.join('\n- ')}`, { rejected: true });
 }
 
+/** True when some line of [start, end] of `rel` is among the "path:line" locations the cited evidence showed. */
+function shows(locs: Set<string>, rel: string, start: number, end: number): boolean {
+    for (let i = start; i <= end; i++) if (locs.has(`${rel}:${i}`)) return true;
+    return false;
+}
+
 export function validateFinding(run: RunState, p: any): string[] {
     const a = run.analysis;
     const errors: string[] = [];
@@ -293,17 +303,22 @@ export function validateFinding(run: RunState, p: any): string[] {
         const n = a.lineCount(rel);
         if (n === undefined || a.isHidden(rel)) { errors.push(`${rel}: no such file in the scope (missing, ignored or test code)`); continue; }
         const end = l.end_line ?? l.start_line;
-        if (!(l.start_line >= 1 && end >= l.start_line && end <= n)) errors.push(`${rel}: lines ${l.start_line}-${end} are outside the file (1-${n})`);
+        const inFile = l.start_line >= 1 && end >= l.start_line && end <= n;
+        if (!inFile) errors.push(`${rel}: lines ${l.start_line}-${end} are outside the file (1-${n})`);
         if (!citedPaths.has(rel)) errors.push(`${rel}: not mentioned in any cited evidence; cite the tool result that shows it`);
+        else if (inFile && !shows(citedLocs, rel, l.start_line, end)) {
+            errors.push(`${rel}:${l.start_line}${end !== l.start_line ? `-${end}` : ''}: no cited evidence shows any of these lines; cite a read_file result that covers them (or a search, rule or import result listing one of them), or fix the line range`);
+        }
+        if (l.target_path === '') delete l.target_path;
+        const target = l.target_path !== undefined ? a.file(l.target_path) : undefined;
+        if (l.target_path !== undefined && !target) errors.push(`target_path ${normalise(l.target_path)}: no such file in the scope (missing, ignored or test code); give the imported file's repository-relative path or leave target_path out`);
         // import_line without target_path is no dependency claim: models fill it on non-dependency findings.
         if (l.import_line !== undefined && !l.target_path) delete l.import_line;
         if (l.import_line !== undefined) {
-            {
-                const from = a.file(rel), to = a.file(l.target_path);
-                const edge = from && to && a.out[from.i].some((e) => e.to === to.i && e.line === l.import_line);
-                if (!edge) errors.push(`${rel}:${l.import_line} has no dependency on ${normalise(l.target_path)} in the graph`);
-                if (!citedLocs.has(`${rel}:${l.import_line}`)) errors.push(`${rel}:${l.import_line}: not shown by any cited evidence`);
-            }
+            const from = a.file(rel);
+            const edge = from && target && a.out[from.i].some((e) => e.to === target.i && e.line === l.import_line);
+            if (target && !edge) errors.push(`${rel}:${l.import_line} has no dependency on ${normalise(l.target_path)} in the graph`);
+            if (!citedLocs.has(`${rel}:${l.import_line}`)) errors.push(`${rel}:${l.import_line}: not shown by any cited evidence; cite the read_file, file_info or rule result that lists this import line`);
         }
     }
     return errors;

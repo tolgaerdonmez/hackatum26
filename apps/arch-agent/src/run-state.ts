@@ -1,8 +1,8 @@
 /**
- * State shared by the orchestrator session and its in-process subagent sessions.
+ * State shared by the sessions of one run: the rule-derivation session (rules) or the reviewer sessions (review).
  *
- * pi loads the tool and tracing extensions once per session (the parent and every foreground child),
- * possibly as separate module instances, so the state lives on globalThis under one key.
+ * pi loads the tool and tracing extensions once per session, possibly as separate module instances,
+ * so the state lives on globalThis under one key.
  * The CLI creates it before the first session starts; the extensions only read and append.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -54,8 +54,6 @@ export interface RunState {
     budget: Budget;
     startedAt: number;
     evidence: Map<string, Evidence>;
-    styles: any[];
-    rules: any[];
     findings: any[];
     registry?: Registry;
     ruleResults: RuleResult[];
@@ -70,11 +68,10 @@ export interface RunState {
     parentSpans: Map<string, any>;
     rejected: { at: string; errors: string[]; input: unknown }[];
     llmCalls: LlmCall[];
-    /** Session id -> agent label ("orchestrator", "rule-checker#1", ...). */
+    /** Session id -> agent label ("rule-deriver", "reviewer:<unit>", ...). */
     sessions: Map<string, { agent: string; parentToolCallId?: string }>;
     rootSessionId?: string;
     budgetExceeded?: string;
-    finalized?: { summary: string; notes?: string };
     /** Open OpenTelemetry spans for `subagent` tool calls (most recent last), used to parent child sessions. */
     openSubagentSpans: { toolCallId: string; span: any; agentName?: string; task?: string }[];
     rootSpan?: any;

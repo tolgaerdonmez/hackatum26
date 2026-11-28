@@ -24,6 +24,9 @@ const fmt = (n: number, d = 3) => (Number.isInteger(n) ? String(n) : n.toFixed(d
 const top = <T>(m: Map<T, number>, n: number) => [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, n);
 const inc = <T>(m: Map<T, number>, k: T, by = 1) => m.set(k, (m.get(k) ?? 0) + by);
 
+/** 1-based Fix-first rank from depgraph's 0-based index (-1 or missing = not ranked: "-"). */
+const rank = (i: number | undefined) => (typeof i === 'number' && i >= 0 ? String(i + 1) : '-');
+
 function prodCode(a: Analysis, f: FileRec, includeTests = false): boolean {
     return (includeTests || !f.test) && !a.isIgnored(f.path);
 }
@@ -177,7 +180,7 @@ export function fileInfo(a: Analysis, p: string): Out {
     if (!f) { o.push(`${normalise(p)}: not an analysed file (unknown, not source code, or ignored by the ignore file)`); return o; }
     const M = (n: string) => a.metric(n, f.i);
     o.push(`${o.ref(f.path)}: ${f.lang} ${f.loc} LOC${f.test ? ' test' : ''}; part ${f.part}, module ${f.module ?? '-'}, layer ${f.layer ?? '-'}, group ${f.group ?? '-'}, louvain cluster ${f.cluster || '-'}`);
-    o.push(`fanIn ${M('fanIn')} fanOut ${M('fanOut')} hub ${M('hub')} cycleSize ${M('cycle')} revisions(12mo) ${M('revisions')} authors ${M('authors')} complexity ${M('complexity')} maxCcn ${M('maxCcn')} hotspot ${fmt(M('hotspot') ?? 0, 2)} declaredRuleViolations out ${M('violationsOut')} in ${M('violationsIn')} fixFirstRank ${M('fixRank')}`);
+    o.push(`fanIn ${M('fanIn')} fanOut ${M('fanOut')} hub ${M('hub')} cycleSize ${M('cycle')} revisions(12mo) ${M('revisions')} authors ${M('authors')} complexity ${M('complexity')} maxCcn ${M('maxCcn')} hotspot ${fmt(M('hotspot') ?? 0, 2)} declaredRuleViolations out ${M('violationsOut')} in ${M('violationsIn')} fixFirstRank ${rank(M('fixRank'))}`);
     const god = (a.arch.godClasses ?? []).find((g: any) => g.file === f.i);
     if (god) o.push(`PMD god class at ${o.ref(f.path, god.line)}: WMC ${god.wmc} ATFD ${god.atfd} TCC ${god.tcc}`);
     const outs = a.out[f.i];
@@ -224,36 +227,15 @@ export function clusters(a: Analysis, algorithm = 'louvain', limit = 15): Out {
     return o;
 }
 
-export function groupingCompare(a: Analysis): Out {
-    const o = new Out();
-    const c = a.graph.clustering;
-    if (!c) { o.push('no clustering in this run'); return o; }
-    o.push(`groupings: ${c.groupings.map((g: any) => `${g.id} (${g.kind}, ${g.groups} groups, modularity ${g.modularity})`).join('; ')}`);
-    o.push(`agreement (NMI/ARI, 1 = same grouping): ${c.pairs.map((p: any) => `${p.a}~${p.b} ${p.nmi}/${p.ari}`).join('; ')}`);
-    return o;
-}
-
 export function hotspots(a: Analysis, opts: { kind?: string; module?: string; limit?: number }): Out {
     const o = new Out();
     const limit = opts.limit ?? 15;
     const items = (a.arch.fixFirst ?? []).filter((x: any) => (!opts.kind || x.kind === opts.kind) && (!opts.module || (x.at ?? []).some((l: any) => a.files[l.from]?.module === opts.module)));
-    o.push(`Fix-first items (${items.length}; kinds hotspot, boundary = declared-rule pair, cycle = cheapest cut, coupling): rank kind score | title | why | where`);
+    o.push(`Fix-first items (${items.length}; kinds hotspot, boundary = declared-rule pair, cycle = cheapest cut, coupling, drift = intended vs actual grouping): rank kind score | title | why | where`);
     for (const x of items.slice(0, limit)) {
         const at = (x.at ?? []).slice(0, 2).map((l: any) => o.ref(a.files[l.from].path, l.line)).join(', ');
-        o.push(`${(a.arch.fixFirst as any[]).indexOf(x) + 1} ${x.kind} ${x.score} | ${x.title} | ${x.why} | ${at}`);
+        o.push(`${rank((a.arch.fixFirst as any[]).indexOf(x))} ${x.kind} ${x.score} | ${x.title} | ${x.why} | ${at}`);
     }
-    return o;
-}
-
-export function readSource(a: Analysis, p: string, start: number, end: number): Out {
-    const o = new Out();
-    const rel = normalise(p);
-    const n = a.lineCount(rel);
-    if (n === undefined) { o.push(`${rel}: not readable (missing, outside the checkout, or ignored by the ignore file)`); return o; }
-    const s = Math.max(1, start), e = Math.min(n, Math.max(s, end), s + 119);
-    const lines = a.readLines(rel, s, e)!;
-    o.push(`${o.ref(rel)} lines ${s}-${e} of ${n}${e - s >= 119 ? ' (capped at 120 lines)' : ''}`);
-    lines.forEach((l, k) => { o.locs.add(`${rel}:${s + k}`); o.push(`${s + k}| ${l.length > 220 ? l.slice(0, 220) + '...' : l}`); });
     return o;
 }
 
@@ -286,65 +268,6 @@ export function searchCode(a: Analysis, pattern: string, opts: { path_glob?: str
     o.push(`${hits.length} matches in ${nfiles} files (ignored files and${opts.include_tests ? '' : ' tests'} left out); by module: ${top(byMod, 12).map(([k, v]) => `${k}:${v}`).join(' ')}; by part/layer: ${top(byLayer, 12).map(([k, v]) => `${k}:${v}`).join(' ')}`);
     for (const h of hits.slice(0, limit)) o.push(`${o.ref(h.p, h.line)}: ${h.text.length > 160 ? h.text.slice(0, 160) + '...' : h.text}`);
     if (hits.length > limit) o.push(`... ${hits.length - limit} more`);
-    return o;
-}
-
-export interface DependencyRule {
-    from: string;
-    to: string;
-    allowed_to?: string;
-    cross_module?: boolean;
-    same_module?: boolean;
-    include_tests?: boolean;
-    kinds?: string[];
-    /** Only files of this part (declared module entry such as "server" or "client") on both ends. */
-    part?: string;
-    /** Layer filters: the package/folder directly below the module root, as list_modules shows. */
-    from_layers?: string[];
-    to_layers?: string[];
-    allowed_to_layers?: string[];
-    limit?: number;
-}
-
-/** Checks "files matching `from` must not depend on files matching `to` (unless `allowed_to`)" over the dependency graph. */
-export function checkDependencyRule(a: Analysis, r: DependencyRule): Out {
-    const o = new Out();
-    let fromRe: RegExp, toRe: RegExp, allowRe: RegExp | undefined;
-    try { fromRe = new RegExp(r.from); toRe = new RegExp(r.to); allowRe = r.allowed_to ? new RegExp(r.allowed_to) : undefined; } catch (e) { o.push(`invalid regex: ${(e as Error).message}`); return o; }
-    if (r.cross_module && r.same_module) { o.push('cross_module and same_module exclude each other; set at most one'); return o; }
-    const limit = r.limit ?? 15;
-    let checked = 0;
-    const bad: Edge[] = [];
-    const fromFiles = new Set<number>();
-    for (const e of a.edges) {
-        const s = a.files[e.from], t = a.files[e.to];
-        if (!r.include_tests && (s.test || t.test)) continue;
-        if (r.kinds?.length && !r.kinds.includes(e.kind)) continue;
-        if (!fromRe.test(s.path)) continue;
-        if (r.part && (s.part !== r.part || t.part !== r.part)) continue;
-        if (r.from_layers?.length && !r.from_layers.includes(s.layer ?? '')) continue;
-        if (r.cross_module && (s.module === t.module || !s.module || !t.module)) continue;
-        if (r.same_module && s.module !== t.module) continue;
-        checked++;
-        fromFiles.add(s.i);
-        const toHit = toRe.test(t.path) && (!r.to_layers?.length || r.to_layers.includes(t.layer ?? ''));
-        const allowed = (allowRe && allowRe.test(t.path)) || (r.allowed_to_layers?.length && r.allowed_to_layers.includes(t.layer ?? ''));
-        if (toHit && !allowed) bad.push(e);
-    }
-    const pairs = new Set(bad.map((e) => `${e.from}>${e.to}`));
-    const byMod = new Map<string, number>(), byLayer = new Map<string, number>();
-    for (const e of bad) {
-        const s = a.files[e.from], t = a.files[e.to];
-        inc(byMod, `${s.module ?? '-'}->${t.module ?? '-'}`, 1);
-        inc(byLayer, `${layerOf(s)}->${layerOf(t)}`, 1);
-    }
-    const share = checked ? bad.length / checked : 0;
-    o.push(`checked ${checked} dependencies from ${fromFiles.size} files; ${bad.length} violate (${(share * 100).toFixed(1)}%) in ${pairs.size} file pairs, ${new Set(bad.map((e) => e.from)).size} violating files`);
-    if (!checked) o.push('WARNING: no dependency matched the from/part/layer/module filters, so this result says nothing about the rule; check the regexes and layer names (list_modules shows the layers)');
-    o.push(`by module pair: ${top(byMod, 12).map(([k, v]) => `${k}:${v}`).join(' ') || '-'}`);
-    o.push(`by layer pair: ${top(byLayer, 10).map(([k, v]) => `${k}:${v}`).join(' ') || '-'}`);
-    for (const e of bad.slice(0, limit)) o.push(`${o.ref(a.files[e.from].path, e.line)} -> ${o.ref(a.files[e.to].path)} [${e.kind}]`);
-    if (bad.length > limit) o.push(`... ${bad.length - limit} more`);
     return o;
 }
 
