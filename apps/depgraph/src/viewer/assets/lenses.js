@@ -525,7 +525,6 @@
     const lintLens = () => st.lens === 'heat' || st.lens === 'rules' || st.lens === 'bounds';
     const empty = (msg) => `<div class="emptyst">${msg || 'No findings match the filters.'}${findingsFiltered() ? ' <button type="button" class="linkbtn" data-act="lreset">Reset filters</button>' : ''}</div>`;
     const fileName = (f, max) => `<span class="fn">${esc(fBase[f])}</span><span class="fp">${esc(ctx.shortDir(fDir[f], max || 52))}</span>`;
-    const kicker = (t) => `<div class="kicker">${esc(t)}</div>`;
     // column header for a ranked list (.hlist): names the bold value and the grey value at the right of each row
     const colHead = (val, aux, name) => `<div class="hhead" aria-hidden="true"><span class="nm">${name || ''}</span><span class="val">${val || ''}</span><span class="aux">${aux || ''}</span></div>`;
     // a size floor on a density ranking, shown as a removable chip with what it hides
@@ -681,8 +680,10 @@
       else bounds();
       return true;
     }
-    function head(kick, title, sub) {
-      return `<div class="lhead">${kick ? kicker(kick) : ''}<h1>${title}</h1>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`;
+    // a panel title; the item's type, when it has one, starts the muted line below it ("module · …")
+    function head(type, title, sub) {
+      const s = [type ? esc(type) : '', sub].filter(Boolean).join(' · ');
+      return `<div class="lhead"><h1>${title}</h1>${s ? `<div class="sub">${s}</div>` : ''}</div>`;
     }
 
     function heatPanel() {
@@ -733,7 +734,7 @@
     }
     function heatGroupPanel(gi) {
       const v = V(), L = v.heat, GV = ctx.GV, s = L.groups[gi];
-      let h = lintTabs('heat') + head('Module', esc(G[gi].name), esc(filterLine()));
+      let h = lintTabs('heat') + head('module', esc(G[gi].name), esc(filterLine()));
       h += `<div class="actions"><button class="btn" data-act="overview">← All modules</button><button class="btn" data-act="lstruct" data-g="${gi}">Module details</button></div>`;
       h += statsRow(s, 'modules');
       h += `<div class="note">${fmt(s.filesWithFindings)} of ${plural(s.analysedFiles, 'analysed file')} have findings${s.notAnalysedFiles ? `; ${plural(s.notAnalysedFiles, 'file')} not analysed${notAnalysedLangs(groupFiles(gi))}` : ''}. Inside the module, nodes use the file scale in the legend.</div>`;
@@ -774,7 +775,7 @@
       if (inGroup != null) ranked = ranked.filter((x) => x.r.group === inGroup);
       let maxCyc = 0;
       for (let f = 0; f < dep.cycleSize.length; f++) if (dep.cycleSize[f] > maxCyc) maxCyc = dep.cycleSize[f];
-      let h = head('Blast radius', inGroup != null ? 'Riskiest files in ' + esc(G[inGroup].name) : 'Which problem files does the most code depend on?', esc(filterLine()));
+      let h = head('', inGroup != null ? 'Riskiest files in ' + esc(G[inGroup].name) : 'Which problem files does the most code depend on?', esc(filterLine()));
       h += `<div class="formula"><b>risk</b> = 100 × √(score percentile × reach percentile)<br><b>reach</b> = mean of the percentiles of direct and transitive dependents<div class="note">Over ${fmt(rows.length)} production files with findings${genOut ? `; ${plural(genOut, 'generated file')} with findings left out` : ''}. Select a file or module to see what depends on it.</div></div>`;
       if (maxCyc > 50) h += `<div class="note">${fmt(maxCyc)} files form one import cycle and share the same transitive dependents, so direct dependents also count: they still separate heavily used files inside the cycle.</div>`;
       if (!ranked.length) { setPanelH(h + empty(inGroup != null ? 'No production file in this module has findings under the filters.' : undefined)); return; }
@@ -812,7 +813,7 @@
         own = findingsHTML({ files: bs.files });
       }
       const depthSeg = seg('depth', st.depth === Infinity ? 'all' : st.depth, [[1, 'Direct'], [2, '2 steps'], ['all', 'All']]);
-      let h = head('What depends on this', title, sub) + `<div class="actions">${blastSwitch(true)}</div>` + stats;
+      let h = head('', title, sub) + `<div class="actions">${blastSwitch(true)}</div>` + stats;
       h += `<div class="blasthead"><div class="big"><b>${fmt(res.total)}</b> ${res.total === 1 ? 'file' : 'files'} in <b>${fmt(res.groupsAffected)}</b> ${res.groupsAffected === 1 ? 'module depends' : 'modules depend'} on this</div><div class="depth"><span>Depth</span>${depthSeg}</div></div>`;
       if (res.groups.length) {
         const max = res.groups[0].affected;
@@ -892,7 +893,7 @@
         : r.label === 'systemic' ? `${r.groups} of ${r.eligibleGroups} modules it could hit are affected and no module holds more than ${pct(r.topShare)}`
           : `${r.groups} of ${r.eligibleGroups} modules affected; top module holds ${pct(r.topShare)}`;
       let h = `<div class="actions" style="margin-top:0"><button class="btn" data-act="lrules">← All ${st.ruleTab === 'rules' ? 'rules' : 'categories'}</button></div>`;
-      h += head(r.kind === 'rule' ? 'Rule' : 'Category', esc(r.name), r.kind === 'rule' ? `${esc(r.backend)} · ${esc(r.category)}${r.url ? ` · <a class="docs" href="${esc(r.url)}" target="_blank" rel="noopener">documentation ↗</a>` : ''}` : `${fmt(r.rules)} rules`);
+      h += head(r.kind === 'rule' ? 'rule' : 'category', esc(r.name), r.kind === 'rule' ? `${esc(r.backend)} · ${esc(r.category)}${r.url ? ` · <a class="docs" href="${esc(r.url)}" target="_blank" rel="noopener">documentation ↗</a>` : ''}` : `${fmt(r.rules)} rules`);
       h += `<div class="labelbox l-${r.label}"><span class="lbl l-${r.label}">${LABEL_TXT[r.label]}</span> ${why}.</div>`;
       if (!r.count) { setPanelH(h + empty('No findings of this ' + r.kind + ' match the filters.')); return; }
       h += `<div class="stats"><div><div class="v">${fmt(r.count)}</div><div class="k">findings</div></div><div><div class="v">${fmt(r.files)}</div><div class="k">files</div></div><div><div class="v">${r.groups}<small> / ${r.eligibleGroups}</small></div><div class="k">modules affected</div></div></div>`;
@@ -916,7 +917,7 @@
     function bounds() {
       const v = V(), B = v.boundaries();
       const nAnalysed = v.heat.groups.slice(0, NG).filter((g) => g.density != null).length;
-      let h = head('Boundaries', 'Where does clean code depend on problem code?', esc(filterLine()));
+      let h = head('', 'Where does clean code depend on problem code?', esc(filterLine()));
       h += `<div class="formula">A module dependency is <b style="color:${ACCENT}">flagged</b> when the target module's density is in the top quarter of modules (≥ <b>${fd(B.threshold)}</b> per 1k lines, ${B.topGroups} of ${nAnalysed} modules) and at least <b>2×</b> the source module's.</div>`;
       if (!B.flagged.length) h += empty('No module dependency is flagged under the current filters.');
       else {
@@ -945,7 +946,7 @@
       S.edgePanel = null;
       S.redraw = () => { if (!evidencePanel(a, b)) ctx.showDefaultPanel(); };
       let h = `<div class="actions" style="margin-top:0"><button class="btn" data-act="lbounds">← All flagged dependencies</button></div>`;
-      h += head('Flagged dependency', `${esc(G[a].name)} <span class="arr">→</span> ${esc(G[b].name)}`, `${plural(ev.edges, 'file edge')} · ${plural(ev.targets.length, 'target file')}, ${fmt(ev.hotCount)} with findings`);
+      h += head('flagged dependency', `${esc(G[a].name)} <span class="arr">→</span> ${esc(G[b].name)}`, `${plural(ev.edges, 'file edge')} · ${plural(ev.targets.length, 'target file')}, ${fmt(ev.hotCount)} with findings`);
       h += `<div class="stats"><div><div class="v">${swatch(v.heat.groupStep[a])}${fd(x.fromDensity)}</div><div class="k">${esc(G[a].name)} per 1k lines</div></div><div><div class="v">${swatch(v.heat.groupStep[b])}${fd(x.toDensity)}</div><div class="k">${esc(G[b].name)} per 1k lines</div></div><div><div class="v">${Number.isFinite(x.ratio) ? x.ratio.toFixed(1) + '×' : '∞'}</div><div class="k">ratio · threshold ≥ ${fd(B.threshold)}</div></div></div>`;
       h += `<h2>Hot files ${esc(G[a].name)} depends on</h2><div class="note" style="margin:-4px 0 4px">Expand a file for the files in ${esc(G[a].name)} that import it.</div>`;
       const hot = ev.targets.filter((t) => t.score > 0);

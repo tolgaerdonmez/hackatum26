@@ -75,7 +75,8 @@
     const href = (f, line) => A.sourceBase ? A.sourceBase + fPath[f].split('/').map(encodeURIComponent).join('/') + (line ? '#L' + line : '')
       : (D.repo && D.repo.root ? 'vscode://file' + encodeURI(D.repo.root.replace(/\/$/, '') + '/' + fPath[f]) + ':' + (line || 1) : null);
     const gname = (g) => (g >= 0 && g < NG ? G[g].name : 'unassigned');
-    const head = (kick, title, sub) => `<div class="lhead"><div class="kicker">${esc(kick)}</div><h1>${title}</h1>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`;
+    // a panel title; the item's type, when it has one, starts the muted line below it ("module · …")
+    const head = (type, title, sub) => { const s = [type ? esc(type) : '', sub].filter(Boolean).join(' · '); return `<div class="lhead"><h1>${title}</h1>${s ? `<div class="sub">${s}</div>` : ''}</div>`; };
     const colHead = (val, aux, name) => `<div class="hhead" aria-hidden="true"><span class="nm">${name || ''}</span><span class="val">${val || ''}</span><span class="aux">${aux || ''}</span></div>`;
 
     // ------------------------------------------------------------ indexes
@@ -344,7 +345,7 @@
         <span class="aft"><span class="akind k-${it.kind}">${esc(KIND[it.kind] || it.kind)}</span>${esc(it.title)}</span>
         <span class="apri" title="Priority from 0 to 1 (activity × badness × reach)">${r2(it.score)}</span>
         <span class="afw">${esc(it.why)}</span>
-        ${v ? `<span class="afe">${evLink(v.from, v.line)}</span>` : ''}
+        ${v ? `<span class="afe">${evLink(v.from, v.line, v.line > 1 ? '' : ctx.shortDir(fDir[v.from], 60) + fBase[v.from])}</span>` : ''}
       </div>`;
     }
     const fixCards = (pairs) => `<div class="afcards">${pairs.map((x) => fixCard(x.it, x.i)).join('')}</div>`;
@@ -374,17 +375,16 @@
       for (const it of A.fixFirst) counts[it.kind] = (counts[it.kind] || 0) + 1;
       const idx = order(), shown = idx.slice(0, st.fixLimit);
       const H = A.history;
-      let h = `<div class="lhead afhead"><div class="kicker">Fix first</div><h1>What to fix first in ${esc(D.repo.name)}</h1><div class="sub">${D.repo.commit ? '<code>' + esc(D.repo.commit.slice(0, 8)) + '</code> · ' : ''}${H ? 'changes from ' + esc(H.since) + ' to ' + esc(H.until) : 'no git history'}</div></div>`;
+      const range = H ? 'history ' + esc(H.since) + ' to ' + esc(H.until) : 'no git history';
+      let h = `<div class="lhead afhead"><h1>What to fix first</h1><div class="sub">${plural(A.fixFirst.length, 'item')} ranked by priority, alternating between kinds · ${range}</div></div>`;
       const hl = headlines();
       if (hl.length) h += `<div class="ahls">${hl.map((x) => `<div class="ahl k-${x.k}${st.kind === x.k ? ' on' : ''}" data-act="ahead" data-k="${x.k}" data-m="${x.m}" title="Show the ${esc(KIND[x.k])} items${x.m !== 'fix' ? ' and colour the graph by ' + esc(METRICS.find((m) => m.id === x.m).name) : ''}">${x.html}</div>`).join('')}</div>`;
       const chips = [`<button type="button" class="achip${st.kind ? '' : ' on'}" data-act="akind" data-k="" aria-pressed="${!st.kind}">All <small>${fmt(A.fixFirst.length)}</small></button>`]
-        .concat(KIND_ORDER.filter((k) => counts[k]).map((k) => `<button type="button" class="achip k-${k}${st.kind === k ? ' on' : ''}" data-act="akind" data-k="${k}" aria-pressed="${st.kind === k}" title="${plural(counts[k], esc(KIND[k]).toLowerCase() + ' item')}">${esc(KIND[k])}</button>`));
-      h += `<h2>${st.kind ? esc(KIND[st.kind]) + ' items' : 'Top ' + fmt(shown.length)} <span>of ${fmt(st.kind ? idx.length : A.fixFirst.length)} ranked</span></h2>`;
+        .concat(KIND_ORDER.filter((k) => counts[k]).map((k) => `<button type="button" class="achip k-${k}${st.kind === k ? ' on' : ''}" data-act="akind" data-k="${k}" aria-pressed="${st.kind === k}" title="${plural(counts[k], esc(KIND[k]).toLowerCase() + ' item')}">${esc(KIND[k])} <small>${fmt(counts[k])}</small></button>`));
       h += `<div class="achips" role="group" aria-label="Filter Fix first by kind">${chips.join('')}</div>`;
-      h += `<div class="anote">Kinds take turns, so one cycle is not buried under twenty hotspots.</div>`;
-      h += shown.length ? fixCards(shown.map((i) => ({ it: A.fixFirst[i], i }))) : '<div class="emptyst ok">Nothing to fix first: no item passes the thresholds.</div>';
+      h += shown.length ? `<div class="afcols" aria-hidden="true"><span>priority</span></div>` + fixCards(shown.map((i) => ({ it: A.fixFirst[i], i }))) : '<div class="emptyst ok">Nothing to fix first: no item passes the thresholds.</div>';
       if (idx.length > st.fixLimit) h += `<button class="btn showmore" data-act="aset" data-k="fixLimit" data-v="${st.fixLimit + 10}">Show ${fmt(Math.min(10, idx.length - st.fixLimit))} more</button>`;
-      h += `<div class="afoot"><button type="button" class="linkbtn" data-act="areport">All metrics in the full report →</button></div>`;
+      h += `<div class="afoot"><button type="button" class="linkbtn" data-act="areport">Full report</button></div>`;
       ctx.setPanel(h);
     }
     // ------------------------------------------------------------ Churn (Colour by: Churn)
@@ -454,7 +454,7 @@
     function churnPanel() {
       S.edgePanel = null;
       S.redraw = homePanel;
-      let h = `<div class="lhead afhead"><div class="kicker">Churn</div><h1>Where does the code change most?</h1><div class="sub">${D.repo.commit ? '<code>' + esc(D.repo.commit.slice(0, 8)) + '</code> · ' : ''}changes from ${esc(H.since)} to ${esc(H.until)}</div></div>`;
+      let h = `<div class="lhead afhead"><h1>Where does the code change most?</h1><div class="sub">${D.repo.commit ? '<code>' + esc(D.repo.commit.slice(0, 8)) + '</code> · ' : ''}changes from ${esc(H.since)} to ${esc(H.until)}</div></div>`;
       h += `<div class="anote">The graph is coloured by churn. <button type="button" class="linkbtn" data-act="aset" data-k="metric" data-v="fix">← Back to Fix first</button></div>${shallowNote()}`;
       let lines = 0, added = 0, deleted = 0;
       for (let g = 0; g < K; g++) { lines += groupChurn[g]; added += groupAdded[g]; deleted += groupDeleted[g]; }
@@ -471,7 +471,7 @@
       h += churnGroups.length ? `<div class="hlist">${colHead('per 100', 'lines', 'module')}${churnGroups.slice(0, st.churnGroupLimit).map((g) => `<div class="hrow" data-act="expand" data-g="${g}" title="Open ${esc(G[g].name)} and its most-changed files">${rampSw(sc.step(groupRate[g]))}<span class="nm"><span class="fn">${esc(G[g].name)}</span><span class="fp">${SPLIT ? `+${short(groupAdded[g])} −${short(groupDeleted[g])} · ` : ''}${fmt(groupChanged[g])} of ${fmt(A.groups[g].files)} files changed</span></span><span class="val">${rate(groupRate[g])}</span><span class="aux">${short(groupChurn[g])}</span><span class="sharebar warm"><i style="width:${(100 * groupRate[g]) / top}%"></i></span></div>`).join('')}</div>` : '<div class="note">No module changed in the window.</div>';
       if (churnGroups.length > st.churnGroupLimit) h += showMore('churnGroupLimit', st.churnGroupLimit, churnGroups.length);
       if (groupChurn[NG] > 0) h += `<div class="note">Not a feature (files outside every module, not ranked): ${fmt(groupChurn[NG])} changed lines in ${plural(groupChanged[NG], 'file')}.</div>`;
-      h += `<div class="afoot"><button type="button" class="linkbtn" data-act="areport">All metrics in the full report →</button></div>`;
+      h += `<div class="afoot"><button type="button" class="linkbtn" data-act="areport">Full report</button></div>`;
       ctx.setPanel(h);
     }
     function fileChurnHTML(f, hd) {
@@ -504,7 +504,7 @@
       // with the Churn colouring the module's churn and its most-changed files come first
       const churn = churnMode();
       let h = bannerHTML({ group: gi });
-      h += head(churn ? 'Churn · module' : 'Fix first · module', esc(G[gi].name), '');
+      h += head('module', esc(G[gi].name), '');
       h += `<div class="actions">${opened ? '<button class="btn" data-act="overview">← All modules</button>' : `<button class="btn primary" data-act="expand" data-g="${gi}">Open module</button>`}<button class="btn" data-act="lstruct" data-g="${gi}">Module details</button></div>`;
       if (churn) {
         const here = churnRank.filter((f) => fGroup[f] === gi);
@@ -560,7 +560,7 @@
           : `<div class="ftrow">${navFile(v.from)}${evLink(v.from, v.line, ':' + v.line)} <span class="tgt"><span class="arr">→</span> ${navFile(v.to)}</span></div>`))
           .filter((x, i, all) => all.indexOf(x) === i);
       }
-      return `<div class="ftev"><div class="ftl">Evidence</div>${rows.join('')}</div>`;
+      return `<div class="ftev">${rows.join('')}</div>`;
     }
     /** The header of a detail panel reached from the Fix-first list: back link, position, previous and next, the item's
      *  title, why, evidence and ranking. '' unless the target ({file}, {group} or {edge: [a, b]}) belongs to the active
@@ -927,7 +927,7 @@
       S.redraw = () => edgeEvidence(a, b);
       const banner = bannerHTML({ edge: [a, b] });
       let h = banner;
-      h += head('Dependency', `${esc(gname(a))} → ${esc(gname(b))}`, '');
+      h += head('dependency', `${esc(gname(a))} → ${esc(gname(b))}`, '');
       h += `<div class="actions"><button class="btn" data-act="ledges" data-a="${a}" data-b="${b}">All file edges</button></div>`;
       if (vs.length) h += `<h2>Imports that break a repo rule <span>${fmt(vs.length)}</span></h2>${cappedRows(vs, (v) => vrow(v.from, v.line, v.to, ruleTag(v.rule), true))}`;
       if (ci != null) {
