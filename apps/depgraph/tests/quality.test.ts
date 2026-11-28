@@ -190,11 +190,16 @@ test('dependents of a file or a group, with depth limit', () => {
 test('risk ranking combines score and transitive dependents', () => {
     const rows = Q.view({}).risk();
     assert.deepEqual(rows.map((r: { path: string }) => r.path), ['c/C1.java', 'b/B1.java', 'f/F1.java', 'd/D1.java', 'b/B2.ts']);
-    assert.deepEqual(rows.map((r: { risk: number }) => r.risk), [100, 77.5, 77.5, 49, 40]);
+    // reach = mean of pct(direct) and pct(transitive): C1 (0.8 + 1) / 2, B1 (1 + 1) / 2, F1 (0.4 + 1) / 2, D1 (0.8 + 0.4) / 2
+    assert.deepEqual(rows.map((r: { risk: number }) => r.risk), [94.9, 77.5, 64.8, 60, 40]);
     const b2 = rows[4];
     close(b2.pScore, 0.8);
+    close(b2.pDirect, 0.2);
+    close(b2.pTransitive, 0.2);
     close(b2.pDependents, 0.2);
+    close(rows[0].pDependents, 0.9);
     assert.equal(rows[0].direct, 2);
+    assert.equal(rows[0].cycleSize, 2);
     assert.ok(!rows.some((r: { path: string }) => r.path.includes('Test')), 'test files are not ranked');
     assert.equal(Q.view({}).risk({ limit: 2 }).length, 2);
 });

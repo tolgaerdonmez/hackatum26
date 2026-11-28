@@ -33,7 +33,7 @@ Three parts:
 
 - **Structure**: the existing view. Detail panels gain a findings section.
 - **Heat**: nodes are coloured by finding density in five quantile steps of one sequential ramp; node size stays lines of code. Code that no backend analysed has its own neutral, hatched look and is labelled "not analysed". Default panel: hottest groups and hottest files.
-- **Blast radius**: ranks files by risk, the combination of finding score and transitive dependents (100 x sqrt(percentile of score x percentile of dependents), the same shape as the aggregator's hotspot score). Selecting a file or group highlights everything that depends on it, directly or transitively, with the share of each group that is affected.
+- **Blast radius**: ranks files by risk, the combination of finding score and dependents (100 x sqrt(percentile of score x reach), reach being the mean of the percentiles of direct and transitive dependents; the same shape as the aggregator's hotspot score, see implementation-plan.md D5). Selecting a file or group highlights everything that depends on it, directly or transitively, with the share of each group that is affected.
 - **Rule spread**: a searchable list of rules and categories, each with the number of groups it affects and the share held by its top group, labelled local, spread or systemic. Picking one recolours the graph by that rule's density.
 - **Boundaries**: marks group dependencies that run from a cleaner group into a finding-heavy one and group cycles ranked by the findings they contain. Selecting one lists the hot files that are actually depended on.
 

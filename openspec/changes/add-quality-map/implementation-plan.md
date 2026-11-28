@@ -36,7 +36,7 @@
 ### D5: Scores and labels
 
 - **Options considered**: New formulas, or the lint aggregator's.
-- **Choice**: Score = 5 x errors + 2 x warnings + 0.5 x notes; density per 1,000 code lines (depgraph `loc.code`); risk = 100 x sqrt(pct(score) x pct(transitive dependents)) over production files with a score. Rule labels: local when the top group holds at least 50% of the rule's findings or at most 3 groups are affected; systemic when at least half of the groups with analysed code are affected and the top group holds under 25%; spread otherwise. A group dependency is flagged when the target's density is in the top quarter of groups and at least twice the source's density.
+- **Choice**: Score = 5 x errors + 2 x warnings + 0.5 x notes; density per 1,000 code lines (depgraph `loc.code`); risk = 100 x sqrt(pct(score) x reach) over production files with a score, where reach = mean of pct(direct dependents) and pct(transitive dependents); direct dependents keep the ranking informative inside a large import cycle (on Artemis 1,051 Java files share one cycle and so the same transitive count). Rule labels: local when the top group holds at least 50% of the rule's findings or at most 3 groups are affected; systemic when at least half of the groups with analysed code are affected and the top group holds under 25%; spread otherwise. A group dependency is flagged when the target's density is in the top quarter of groups and at least twice the source's density.
 - **Rationale**: Same scoring as `apps/lint-aggregator` so numbers agree between the two tools; thresholds are heuristics shown in the view.
 
 ### D6: Colour encoding

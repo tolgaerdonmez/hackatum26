@@ -66,10 +66,12 @@
  *                              sorted by dist then f), groupsAffected,
  *                              groups: [{group, affected, files (visible files in group), share}] by affected desc }
  *   V.risk({limit})          Blast-radius ranking over production files (graph test flag off) with score > 0:
- *                            risk = 100 x sqrt(pct(score) x pct(transitive dependents)), pct = share of those files
- *                            with a value <= the file's, rounded to 0.1. Ties: score, transitive, path.
+ *                            reach = (pct(direct dependents) + pct(transitive dependents)) / 2,
+ *                            risk = 100 x sqrt(pct(score) x reach), pct = share of those files with a value <= the
+ *                            file's, rounded to 0.1. Direct dependents keep the ranking informative inside a large
+ *                            import cycle, where every file has the same transitive count. Ties: score, transitive, path.
  *                            -> [{file, path, group, score, findings, counts, direct, transitive, cycleSize, pScore,
- *                                 pDependents, risk}]
+ *                                 pDirect, pTransitive, pDependents (= reach), risk}]
  *   V.ruleSpread()           { rules: Spread[], categories: Spread[] } for findings passing the filter, by score desc.
  *                            Spread = { kind: 'rule'|'category', id, key ('r:<id>' | 'c:<id>'), name, backend (rule
  *                              only), category, url (rule only), rules (category only: number of rules), count,
@@ -136,7 +138,7 @@
   const FORMULAS = {
     score: 'score = 5 x errors + 2 x warnings + 0.5 x notes',
     density: 'density = score per 1,000 lines of analysed code',
-    risk: 'risk = 100 x sqrt(percentile of score x percentile of transitive dependents), production files with findings',
+    risk: 'risk = 100 x sqrt(percentile of score x reach), reach = mean of the percentiles of direct and of transitive dependents; production files with findings',
     spread: 'local: top group holds >= 50% or <= 3 groups affected; systemic: >= half of the groups it could hit and top group < 25%; spread otherwise',
     flag: 'flagged: target group density in the top quarter of groups and >= 2 x the source group density',
     steps: 'colour steps: zero findings, then 5 quantile steps over non-zero densities',
@@ -646,12 +648,17 @@
           const cand = [];
           for (let f = 0; f < NF; f++) if (visible[f] && !fTest[f] && heat.analysed[f] && heat.fileScore[f] > 0) cand.push(f);
           const pS = percentileRanks(cand.map((f) => heat.fileScore[f]));
-          const pD = percentileRanks(cand.map((f) => t[f]));
-          const out = cand.map((f, j) => ({
-            file: f, path: fPath[f], group: fGroup[f], score: heat.fileScore[f], findings: heat.fileCount[f],
-            counts: { error: heat.fileSev[f * 3], warning: heat.fileSev[f * 3 + 1], note: heat.fileSev[f * 3 + 2] },
-            direct: es.direct[f], transitive: t[f], cycleSize: es.cycleSize[f], pScore: pS[j], pDependents: pD[j], risk: round1(100 * Math.sqrt(pS[j] * pD[j])),
-          }));
+          const pDir = percentileRanks(cand.map((f) => es.direct[f]));
+          const pTr = percentileRanks(cand.map((f) => t[f]));
+          const out = cand.map((f, j) => {
+            const pD = (pDir[j] + pTr[j]) / 2;
+            return {
+              file: f, path: fPath[f], group: fGroup[f], score: heat.fileScore[f], findings: heat.fileCount[f],
+              counts: { error: heat.fileSev[f * 3], warning: heat.fileSev[f * 3 + 1], note: heat.fileSev[f * 3 + 2] },
+              direct: es.direct[f], transitive: t[f], cycleSize: es.cycleSize[f], pScore: pS[j], pDirect: pDir[j], pTransitive: pTr[j],
+              pDependents: pD, risk: round1(100 * Math.sqrt(pS[j] * pD)),
+            };
+          });
           return out.sort((a, b) => b.risk - a.risk || b.score - a.score || b.transitive - a.transitive || cmpStr(a.path, b.path));
         });
         return opts && opts.limit ? rows.slice(0, opts.limit) : rows;

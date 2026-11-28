@@ -68,7 +68,8 @@ Implementation plan D5; the same scoring as the lint aggregator so numbers agree
 | Density | Score per 1,000 lines of code of analysed files (depgraph `loc.code`); a group or directory counts only its analysed code |
 | Colour steps | Zero findings is its own step; non-zero densities are cut into 5 quantile steps (nearest rank); not analysed is a separate neutral state |
 | Transitive dependents | Distinct files that reach the file through dependencies under the current edge-kind and test filters; all files in one import cycle share the same count |
-| Risk | 100 x sqrt(percentile of score x percentile of transitive dependents) over production files with a score; percentile = share of those files with a value less than or equal |
+| Reach | Mean of the percentile of direct dependents and the percentile of transitive dependents |
+| Risk | 100 x sqrt(percentile of score x reach) over production files with a score; percentile = share of those files with a value less than or equal |
 | Rule label | local when the top group holds at least 50% of the findings or at most 3 groups are affected; systemic when at least half of the groups the rule could hit are affected and the top group holds under 25%; spread otherwise |
 | Flagged dependency | Group A depends on group B, B's density is in the top quarter of groups with analysed code, and B's density is at least twice A's |
 | Cycle ranking | Group cycles (and reciprocal group pairs) ranked by the score of the groups in them |
@@ -86,7 +87,7 @@ The viewer will offer Structure, Heat, Blast radius, Rule spread and Boundaries 
 
 - Java is covered by three backends and TypeScript by two, and several backends report complexity, so densities are not comparable across languages; use the backend filter. The lint aggregator README states the same limit.
 - Coverage is derived, not reported by the tools (see above); partial runs mark all files of their languages as covered.
-- Large import cycles flatten the blast radius: on Artemis 1,051 Java files form one cycle, so every file in it has the same transitive dependents and the risk ranking orders them by score. `cycleSize` in the analytics makes this visible.
+- Large import cycles flatten transitive dependents: on Artemis 1,051 Java files form one cycle, so every file in it has the same transitive count (about 6,400). Reach therefore also counts direct dependents, which still separate heavily used files inside the cycle, and the viewer marks files in a cycle ("in a cycle of N files").
 - Files the lint aggregator excludes (for example directories named `build`, `generated` or `dist`, and `*.generated.*` files) are not analysed even when they are first-party code; on Artemis that hides 6 Java files in a `build` package.
 - Dependencies come from static imports, Angular templates and matched HTTP calls only; reflection, dependency injection by type and dynamic imports are not seen.
 
