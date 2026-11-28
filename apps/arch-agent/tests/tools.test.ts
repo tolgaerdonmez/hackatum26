@@ -142,6 +142,7 @@ test('record_finding validation checks evidence, lines and imports', () => {
     assert.ok(errs.some((e) => e.includes('outside the file')));
     assert.ok(errs.some((e) => e.includes(`${files[3]}: not mentioned`)));
     assert.ok(errs.some((e) => e.includes('has no dependency')));
+    assert.deepEqual(validateFinding(run, { evidence: ['E1'], locations: [{ path: files[2], start_line: 5, import_line: 5 }] }), []);
     assert.ok(errs.some((e) => e.includes('nope.java: no such file')));
     assert.ok(errs.some((e) => e.includes(`${files[6]}: no such file in the scope`)));
 });

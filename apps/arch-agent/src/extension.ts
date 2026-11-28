@@ -235,7 +235,7 @@ export default function archAgentExtension(pi: ExtensionAPI) {
                 path: Str('repository-relative path'),
                 start_line: Type.Number(),
                 end_line: Type.Optional(Type.Number()),
-                import_line: OptNum('for dependency problems: the import line in this file'),
+                import_line: OptNum('only for dependency problems, together with target_path: the import line in this file'),
                 target_path: OptStr('for dependency problems: the imported file'),
             }), { minItems: 1, description: 'the code locations; the primary one first' }),
             modules: Type.Array(Type.String(), { description: 'modules involved' }),
@@ -295,9 +295,10 @@ export function validateFinding(run: RunState, p: any): string[] {
         const end = l.end_line ?? l.start_line;
         if (!(l.start_line >= 1 && end >= l.start_line && end <= n)) errors.push(`${rel}: lines ${l.start_line}-${end} are outside the file (1-${n})`);
         if (!citedPaths.has(rel)) errors.push(`${rel}: not mentioned in any cited evidence; cite the tool result that shows it`);
+        // import_line without target_path is no dependency claim: models fill it on non-dependency findings.
+        if (l.import_line !== undefined && !l.target_path) delete l.import_line;
         if (l.import_line !== undefined) {
-            if (!l.target_path) errors.push(`${rel}: import_line needs target_path`);
-            else {
+            {
                 const from = a.file(rel), to = a.file(l.target_path);
                 const edge = from && to && a.out[from.i].some((e) => e.to === to.i && e.line === l.import_line);
                 if (!edge) errors.push(`${rel}:${l.import_line} has no dependency on ${normalise(l.target_path)} in the graph`);
