@@ -28,7 +28,7 @@ const LINT_LANGUAGE_BY_EXT: Record<string, string> = {
     '.java': 'java', '.kt': 'kotlin', '.ts': 'typescript', '.tsx': 'typescript', '.mts': 'typescript', '.cts': 'typescript',
     '.js': 'javascript', '.jsx': 'javascript', '.mjs': 'javascript', '.cjs': 'javascript', '.py': 'python', '.go': 'go',
     '.rs': 'rust', '.c': 'c', '.h': 'c', '.cc': 'cpp', '.cpp': 'cpp', '.hpp': 'cpp', '.cs': 'csharp', '.rb': 'ruby',
-    '.php': 'php', '.swift': 'swift', '.scala': 'scala',
+    '.php': 'php', '.swift': 'swift', '.scala': 'scala', '.dart': 'dart',
 };
 /** files.py EXCLUDED_DIRS and EXCLUDED_GLOBS. Graph files are tracked, so files.py BUILD_OUTPUT_DIRS (applied only outside a git checkout) do not apply. */
 const LINT_EXCLUDED_DIRS = new Set(['.git', 'node_modules', 'bower_components', 'vendor', 'third_party', 'third-party', 'generated', 'gen']);
@@ -38,7 +38,9 @@ export const BACKEND_LANGUAGES: Record<string, readonly string[]> = {
     eslint: ['typescript', 'javascript'],
     pmd: ['java'],
     checkstyle: ['java'],
-    lizard: ['c', 'cpp', 'csharp', 'go', 'java', 'javascript', 'kotlin', 'php', 'python', 'ruby', 'rust', 'scala', 'swift', 'typescript'],
+    lizard: ['c', 'cpp', 'csharp', 'dart', 'go', 'java', 'javascript', 'kotlin', 'php', 'python', 'ruby', 'rust', 'scala', 'swift', 'typescript'],
+    ruff: ['python'],
+    dart: ['dart'],
 };
 
 export function lintLanguageOf(p: string): string | undefined {

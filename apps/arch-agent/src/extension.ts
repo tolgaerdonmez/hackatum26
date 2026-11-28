@@ -43,10 +43,10 @@ export const REVIEW_TOOLS = [...ANALYSIS_TOOLS, 'rule_hits', 'coverage_status', 
 
 const SELECTOR = Type.Object({
     paths: OptStrs('repository-relative globs, e.g. ["src/main/java/de/tum/cit/aet/artemis/**"]'),
-    parts: OptStrs('declared parts, e.g. ["server"]'),
+    parts: OptStrs('declared parts (modules file entry names), e.g. ["server"]'),
     modules: OptStrs('module names'),
     layers: OptStrs('layers: the package/folder directly below the module root, e.g. ["web"]'),
-    annotations: OptStrs('annotations on the main type or Angular decorators, without @, e.g. ["Repository"]'),
+    annotations: OptStrs('annotations on the main type (Java, Dart), Angular decorators or Python class decorators, without @, e.g. ["Repository"], ["injectable"]'),
     name: OptStr('regex on the class name (file name without extension)'),
 });
 
@@ -130,7 +130,7 @@ export default function archAgentExtension(pi: ExtensionAPI) {
         (p) => T.searchCode(A(), p.pattern, p));
     analysisTool('ast_search', 'Structural search (ast-grep)',
         'ast-grep pattern search (syntax-aware; $X matches one node, $$$ any number), e.g. "@Transactional $$$" or "$REPO.findAll()" in java. Counts by module and layer plus first matches with file:line.',
-        Type.Object({ pattern: Str('ast-grep pattern'), lang: Str('java, typescript, html, kotlin or python'), path_glob: OptStr('glob to restrict files'), limit: OptNum('matches listed (default 25)') }),
+        Type.Object({ pattern: Str('ast-grep pattern'), lang: Str('java, typescript, html, kotlin, python or dart'), path_glob: OptStr('glob to restrict files'), limit: OptNum('matches listed (default 25)') }),
         (p) => T.astSearch(A(), p.pattern, p.lang, p));
     analysisTool('lint_findings', 'Lint findings (Layer 1)',
         'Findings of the lint aggregator (PMD, Checkstyle, ESLint, lizard) for a file or a module: categories, top rules, locations. design and complexity categories point at god classes and misplaced logic.',
