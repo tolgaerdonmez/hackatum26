@@ -254,7 +254,9 @@ test('fix first interleaves kinds and every item points at code', () => {
     for (const it of items) {
         assert.ok(it.at.length > 0);
         assert.ok(it.score > 0 && it.score <= 1);
-        assert.ok(Math.abs(it.score - it.activity * it.badness * it.reach) < 1e-3);
+        // the priority is where the problem sits; reach (the impact) is reported, not multiplied in
+        assert.ok(Math.abs(it.score - it.activity * it.badness) < 1e-3);
+        assert.ok(it.reach >= 0 && it.reach <= 1);
     }
     assert.ok(items.some((it) => it.kind === 'boundary' && it.title.startsWith('quiz → exercise')));
 });
@@ -280,12 +282,41 @@ test('fix first words: hotspots cite a line, couplings name both files, two runs
     assert.equal(hot(B1).at[0].line, 12);
     assert.match(hot(B1).why, /; god class \(weighted method count 68\), line 12$/);
     for (const it of items) assert.doesNotMatch(it.why, /finding score|CCN/);
-    assert.match(hot(B1).why, /, lint score \d+,/);
+    assert.match(hot(B1).why, /, lint score \d+; impact: \d+ files depend on it/);
     const c = items.find((it) => it.kind === 'coupling')!;
     assert.equal(c.title, 'A2.java ↔ C2.java change together');
     assert.equal(c.why, '5 shared commits (67% of their changes) across modules a and c, no import between them');
     const again = fixFirst(g, inputs);
     assert.deepEqual(again.slice(0, 20).map((it) => it.title), items.slice(0, 20).map((it) => it.title));
+});
+
+test('a hotspot is ranked by what the file reaches for and the rules it breaks, never by its fan-in', () => {
+    const g = makeGraph(modFiles, modEdges);
+    const prod = productionCode(g);
+    const rules = checkRules(g, moduleRule);
+    const n = g.files.length;
+    const QS = idx(g, `${J}quiz/service/QuizService.java`), ES = idx(g, `${J}exercise/service/ExerciseService.java`), U = idx(g, `${J}core/util/Util.java`);
+    const vOut = new Array<number>(n).fill(0), vIn = new Array<number>(n).fill(0);
+    for (const r of rules) for (const p of r.pairs) for (const v of p.violations) { vOut[v.from]++; vIn[v.to]++; }
+    const base = {
+        prod, fileGroup: g.files.map((f) => ['core', 'exercise', 'quiz'].indexOf(f.group!)), revisions: new Array<number>(n).fill(3),
+        fanOut: g.files.map((_, i) => (i === QS ? 2 : 1)), violationsOut: vOut, violationsIn: vIn,
+        complexity: g.files.map((_, i) => (i === U ? 500 : 10)), complexityLabel: 'complexity', findingsScore: null, worst: new Array(n).fill(null),
+        groupCa: [1, 1, 1], rules: [], mutual: [], coupling: [], months: 12,
+    };
+    const hot = (fanIn: number[]) => fixFirst(g, { ...base, fanIn }).filter((it) => it.kind === 'hotspot');
+    const low = hot(g.files.map((_, i) => (i === U ? 50 : 1))), high = hot(g.files.map((_, i) => (i === QS ? 50 : 1)));
+    // the same priorities whatever the fan-in; only the reported impact moves
+    assert.deepEqual(low.map((it) => [it.file, it.score]), high.map((it) => [it.file, it.score]));
+    assert.ok(high.find((it) => it.file === QS)!.reach > low.find((it) => it.file === QS)!.reach);
+    // the importer with the most imports and a violation leads; the most complex, most used file without a violation is no hotspot
+    assert.equal(low[0].file, QS);
+    assert.ok(low.some((it) => it.file === ES));
+    assert.ok(!low.some((it) => it.file === U));
+    assert.match(low[0].why, /imports 2 files, 2 rule-breaking imports \(1 made, 1 received\).*; impact: 1 files depend on it/);
+    // a repository without rule violations falls back to complexity as the badness
+    const plain = fixFirst(g, { ...base, violationsOut: new Array<number>(n).fill(0), violationsIn: new Array<number>(n).fill(0), fanIn: new Array<number>(n).fill(1) }).filter((it) => it.kind === 'hotspot');
+    assert.equal(plain[0].file, U);
 });
 
 test('buildArch is deterministic and the viewer data carries the arch block', () => {

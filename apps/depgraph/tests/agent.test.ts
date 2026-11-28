@@ -94,7 +94,7 @@ const sampleAgentFindings: RawAgentFinding[] = [
 
 test('validateAgentFindings validates arch-agent findings.json structure', () => {
     assert.throws(() => validateAgentFindings({}), /JSON array/);
-    assert.throws(() => validateAgentFindings([{ id: '1', origin: 'bad', kind: 'k', title: 't', locations: [] }]), /rule-check or review/);
+    assert.throws(() => validateAgentFindings([{ id: '1', origin: 'bad', kind: 'k', title: 't', locations: [] }]), /rule-check, review or agent-discovered/);
     assert.throws(() => validateAgentFindings([{ id: '1', origin: 'review', kind: 'k', title: 't', locations: [{ path: 'a.java', start_line: 'x' }] }]), /start_line/);
     assert.equal(validateAgentFindings(sampleAgentFindings).length, sampleAgentFindings.length);
 });
@@ -146,11 +146,36 @@ test('buildArch includes arch-agent findings in Fix first (even without history 
     assert.equal(v.arch?.fixFirst.filter((it) => it.kind === 'agent').length, 2);
 });
 
+test('a verdict keeps its candidate and signals, and findings beyond the metrics are counted', () => {
+    const g = makeGraph(files, edges);
+    const fg = g.files.map((f) => ['exercise', 'quiz'].indexOf(f.group!));
+    const dossier: RawAgentFinding[] = [
+        { id: 'R-verdict', origin: 'review', kind: 'misplaced_responsibility', title: 'QuizResource decides who may start a quiz', candidate: 'quiz:K2', verdict: 'confirmed', signals: ['fat controller', 'architectural hotspot'], confidence: 0.8, score: 2, rank: 1, locations: [{ path: 'src/quiz/web/QuizResource.java', start_line: 40, end_line: 52 }] },
+        { id: 'R-beyond', origin: 'agent-discovered', kind: 'design_intent', title: 'ExerciseApi hands out the service it should hide', confidence: 0.7, score: 1, rank: 2, locations: [{ path: 'src/exercise/api/ExerciseApi.java', start_line: 9, end_line: 14 }] },
+        sampleAgentFindings[0],
+    ];
+    const { summary } = joinAgentFindings(g, validateAgentFindings(dossier), fg);
+    assert.deepEqual({ ...summary.counts }, { total: 3, ruleCheck: 1, review: 2, discovered: 1, verdicts: 1, files: 4, unmatched: 0, commentOnly: 0, ignored: 0 });
+    const verdict = summary.findings.find((f) => f.id === 'R-verdict')!;
+    assert.deepEqual([verdict.candidate, verdict.verdict, verdict.signals], ['quiz:K2', 'confirmed', ['fat controller', 'architectural hotspot']]);
+    assert.equal(summary.findings.find((f) => f.id === 'R-beyond')!.origin, 'agent-discovered');
+
+    const decl = { typed: g.files.map(() => true), abstract: g.files.map((f) => f.id.includes('/api/')) };
+    const a = buildArch(g, { declarations: decl, sourceBase: null, history: null, agentFindings: dossier });
+    const item = a.fixFirst.find((it) => it.agent?.id === 'R-verdict')!;
+    assert.deepEqual([item.agent!.candidate, item.agent!.verdict, item.agent!.signals, item.agent!.confidence], ['quiz:K2', 'confirmed', ['fat controller', 'architectural hotspot'], 0.8]);
+    assert.equal(a.fixFirst.find((it) => it.agent?.id === 'R-beyond')!.agent!.confidence, 0.7, 'a finding beyond the metrics carries the reviewer confidence like any review finding');
+});
+
 test('viewer arch.js and metrics.js render agent findings in Fix first, node panels and full report', () => {
     const g = makeGraph(files, edges);
     const prod = productionCode(g);
     const decl = { typed: prod, abstract: g.files.map((f) => f.id.includes('/api/')) };
-    const a = buildArch(g, { declarations: decl, sourceBase: 'https://example.org/acme/repo/blob/c0ffee/', history: null, agentFindings: sampleAgentFindings.slice(0, 2) });
+    const dossierFindings: RawAgentFinding[] = [
+        { id: 'R-verdict', origin: 'review', kind: 'god_class', title: 'QuizService grades, schedules and exports', candidate: 'quiz:K1', verdict: 'confirmed', signals: ['god class', 'architectural hotspot'], confidence: 0.8, score: 0.4, rank: 3, locations: [{ path: 'src/quiz/service/QuizService.java', start_line: 80, end_line: 120 }] },
+        { id: 'R-beyond', origin: 'agent-discovered', kind: 'design_intent', title: 'ExerciseApi hands out the service it should hide', confidence: 0.7, score: 0.3, rank: 4, locations: [{ path: 'src/exercise/api/ExerciseApi.java', start_line: 9, end_line: 14 }] },
+    ];
+    const a = buildArch(g, { declarations: decl, sourceBase: 'https://example.org/acme/repo/blob/c0ffee/', history: null, agentFindings: [...sampleAgentFindings.slice(0, 2), ...dossierFindings] });
     const D = toViewerData(g, undefined, a);
 
     const noop = () => {};
@@ -212,6 +237,11 @@ test('viewer arch.js and metrics.js render agent findings in Fix first, node pan
     assert.match(fileHtml, /Agent findings/);
     assert.match(fileHtml, /LLM review/);
     assert.match(fileHtml, /Move grading orchestration into QuizService\./);
+    // a verdict names its dossier candidate and signals; a finding no signal pointed at says so
+    const verdictHtml = AC.sectionHTML({ file: fPath.indexOf('src/quiz/service/QuizService.java') });
+    assert.match(verdictHtml, /Verdict: confirmed/);
+    assert.match(verdictHtml, /quiz:K1 · god class, architectural hotspot/);
+    assert.match(AC.sectionHTML({ file: fPath.indexOf('src/exercise/api/ExerciseApi.java') }), /Beyond the metrics/);
 
     const quizGroupIdx = D.groups.findIndex((gr) => gr.id === 'quiz');
     const groupHtml = AC.sectionHTML({ group: quizGroupIdx });

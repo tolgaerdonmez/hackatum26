@@ -31,16 +31,22 @@ export function assignModules(files: FileNode[], spec: ModulesFile, file: string
     const aliases = spec.aliases ?? {};
     const perEntry = new Map<string, number>(entries.map((e) => [e.name, 0]));
     const part: (string | null)[] = [];
+    const layer: (string | null)[] = [];
     const assignment = files.map((f) => {
         for (const e of entries) {
             if (!e.inScope(f.id)) continue;
-            const name = e.re.exec(f.id)?.groups?.module;
-            if (!name) continue;
+            const m = e.re.exec(f.id);
+            const name = m?.groups?.module;
+            if (!m || !name) continue;
             perEntry.set(e.name, perEntry.get(e.name)! + 1);
             part.push(e.name);
+            // the path below the module root: its first folder is the layer
+            const rest = f.id.slice(m.index + m[0].length).replace(/^\/+/, '').split('/');
+            layer.push(rest.length > 1 ? rest[0] : '(root)');
             return aliases[name] ?? name;
         }
         part.push(null);
+        layer.push(null);
         return null;
     });
     const modules = [...new Set(assignment.filter((m): m is string => m !== null))].sort(cmp);
@@ -53,6 +59,7 @@ export function assignModules(files: FileNode[], spec: ModulesFile, file: string
         entries: [...perEntry].map(([name, files]) => ({ name, files })),
         assignment,
         part,
+        layer,
         shared: [...new Set(spec.shared ?? [])].sort(cmp),
     };
 }
