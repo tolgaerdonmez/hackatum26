@@ -217,6 +217,9 @@ export function fixFirst(graph: Graph, x: FixInputs): FixItem[] {
                     ...(af.candidate ? { candidate: af.candidate } : {}),
                     ...(af.verdict ? { verdict: af.verdict } : {}),
                     ...(af.signals?.length ? { signals: af.signals } : {}),
+                    ...(af.source ? { source: af.source } : {}),
+                    ...(af.impact ? { impact: af.impact } : {}),
+                    ...(af.effort ? { effort: af.effort } : {}),
                 },
             });
         });
