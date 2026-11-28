@@ -239,7 +239,7 @@ Without `--findings` the row holds only Structure and Architecture (keys `1` and
 | Lens | Question | Graph | Panel with nothing selected |
 | --- | --- | --- | --- |
 | Structure | | Group and file styling as without findings | Repository summary |
-| Heat | Where do findings sit? | Nodes coloured by density step | Headline numbers, share not analysed by language, hottest groups (sort by density or total score, with lines of code) and hottest files, bars split by severity; the density sorts apply the size floors |
+| Heat | Where do findings sit? | Nodes coloured by density step | Headline numbers, share not analysed by language, hottest feature groups (sort by density or total score, with lines of code; the files without a feature group are one "Not a feature" line below the ranking, not ranked) and hottest files (generated code left out), bars split by severity; the density sorts apply the size floors |
 | Blast radius | Which problem files does the most code depend on? | Selecting a file, folder or group fills every node by the share of its files that depend on it (pie and percentage) and rings it in blue; the selection is white with an outline ring; unaffected nodes fade and lose their labels | Risk ranking with score and reach percentile bars, direct and transitive dependents and a cycle marker |
 | Rule spread | Is a rule a local problem or a systemic one? | Picking a rule or category recolours by that rule's density; code its backend does not check is hatched | Searchable rule and category list with a spread glyph and the local / spread / systemic label, filterable by label and category |
 | Boundaries | Where does clean code depend on problem code? | Flagged group dependencies in orange, the others dimmed | Flagged dependencies with file edges and both densities, the threshold, the largest group cycle ("37 of 47 groups") and mutual dependencies |
@@ -258,6 +258,7 @@ Encoding:
 - Orange is reserved for flagged dependencies and cycles; light blue marks blast-radius shares; node size stays lines of code. Severity is shown by lightness (error light, note dark) so it does not compete with the density ramp.
 
 Tests are hidden by default (the "Hide tests" switch is on), so group sizes, group edges, group cycles, densities and rankings count production code, as `graph.json` and `architecture.json` do; switching it off shows them, and `tests=show` in the URL hash keeps that.
+The repository summary reports the largest group cycle ("37 of 47 groups in the largest group cycle") and lists the files without a feature group as "Not a feature" by bucket (config and resources, templates, CI and deployment, scripts, docs, generated code, other); a bucket row opens that bucket on the graph, and opening "Not a feature" shows one node per bucket, each opening into its folders. Generated files have a dashed neutral style and a "generated" tag in tooltips and panels, and are left out of the Heat rankings.
 
 Filters: severity chips (alt-click for only one), backend and category menus with counts, a "Repo rules" switch that shows the repository ruleset instead of the baseline (never both, as in the aggregator), and Reset when anything differs from the default.
 Every filter change recomputes colours, counts and rankings and keeps the selection, zoom and opened group; lens changes only recolour, nodes never move.

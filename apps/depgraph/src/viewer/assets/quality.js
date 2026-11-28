@@ -47,11 +47,14 @@
  *                            filter. [{ rule (id), name, backend, category, url, ruleset, severity (worst), count,
  *                              score, lines: number[], items: [{line, end, severity, message}] }] sorted by score
  *                              desc, then first line.
- *   V.hotFiles({by, limit, minCode, tests})  by 'score' (default) | 'density'; limit 20; minCode default 0 for
- *                            score, 50 for density (tiny files otherwise dominate); tests false (default, production
- *                            only, as the aggregator ranks them separately) | true (both) | 'only'. Hidden and
- *                            unanalysed files are always excluded. -> [{file, path, group, findings, score, density, code}]
- *   V.hotGroups({by, limit, minCode})  by 'density' (default) | 'score'; groups with analysed code incl. unassigned;
+ *   V.hotFiles({by, limit, minCode, tests, generated})  by 'score' (default) | 'density'; limit 20; minCode default 0
+ *                            for score, 50 for density (tiny files otherwise dominate); tests false (default, production
+ *                            only, as the aggregator ranks them separately) | true (both) | 'only'; generated false
+ *                            (default: files with a generated-code marker, D.files.generated, are left out) | true.
+ *                            Hidden and unanalysed files are always excluded.
+ *                            -> [{file, path, group, findings, score, density, code}]
+ *   V.hotGroups({by, limit, minCode})  by 'density' (default) | 'score'; groups with analysed code incl. unassigned
+ *                            (flagged `unassigned`; the Heat panel ranks feature groups only and shows it apart);
  *                            minCode (default 0) drops groups with less analysed code (the Heat panel's size floor
  *                            THRESHOLDS.groupDensityMinCode for the density sort). -> [GroupStat & {group, unassigned}]
  *   V.summary()              { findings, score, files, analysedFiles, code, analysedCode, density,
@@ -263,6 +266,7 @@
     const fPath = D.files.path;
     const fCode = Int32Array.from(D.files.code);
     const fTest = Uint8Array.from(D.files.test);
+    const fGen = D.files.generated ? Uint8Array.from(D.files.generated) : new Uint8Array(NF);
     const fLang = Int32Array.from(D.files.lang);
     const fGroup = new Int32Array(NF);
     for (let f = 0; f < NF; f++) { const g = D.files.group[f]; fGroup[f] = g < 0 ? UN : g; }
@@ -567,12 +571,13 @@
       }
 
       function hotFiles(opts) {
-        const o = opts || {}, by = o.by || 'score', limit = o.limit || 20, tests = o.tests == null ? false : o.tests;
+        const o = opts || {}, by = o.by || 'score', limit = o.limit || 20, tests = o.tests == null ? false : o.tests, gen = !!o.generated;
         const minCode = o.minCode != null ? o.minCode : by === 'density' ? THRESHOLDS.densityMinCode : 0;
         const rows = [];
         for (let f = 0; f < NF; f++) {
           if (!heat.analysed[f] || !heat.fileCount[f] || fCode[f] < minCode) continue;
           if (tests === 'only' ? !fTest[f] : !tests && fTest[f]) continue;
+          if (!gen && fGen[f]) continue;
           rows.push({ file: f, path: fPath[f], group: fGroup[f], findings: heat.fileCount[f], score: heat.fileScore[f], density: heat.fileDensity[f], code: fCode[f] });
         }
         const key = by === 'density' ? 'density' : 'score', other = key === 'density' ? 'score' : 'density';

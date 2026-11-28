@@ -53,7 +53,7 @@
   ];
 
   function create(ctx) {
-    const { D, G, UN, esc, fmt, short, fBase, fDir, fCode, fGroup, S, setPanel, shortDir, cy } = ctx;
+    const { D, G, UN, esc, fmt, short, fBase, fDir, fCode, fGroup, fGen, fBucket, bucketName, S, setPanel, shortDir, cy } = ctx;
     const H = window.DepgraphGroupings;
     const C = D.clustering;
     const NF = fGroup.length;
@@ -65,7 +65,8 @@
     for (const a of okAlgs) a.membership.forEach((c, f) => { if (c) inGraph[f] = 1; });
     const summary = new Map(C.groupings.map((g) => [g.id, g]));
     const GR = [];
-    const label = (fn) => Array.from({ length: NF }, (_, f) => (inGraph[f] ? fn(f) : null));
+    // generated files are never compared or coloured, even if the clustering kept them
+    const label = (fn) => Array.from({ length: NF }, (_, f) => (inGraph[f] && !fGen[f] ? fn(f) : null));
     // labels: over the compared files only (colours, matrix, agreement); boxLabels: over every file (the boxes of the
     // "Group the graph by" view, where files without a group share the noneName box)
     const all = (fn) => Array.from({ length: NF }, (_, f) => fn(f));
@@ -79,8 +80,13 @@
       GR.push({ id: 'modules', kind: 'declared', name: 'Developer modules', one: 'Developer module', labels: label(mod), boxLabels: all(mod), noneName: 'No module', show: (l) => l });
     }
     const feat = (f) => (fGroup[f] === UN ? null : G[fGroup[f]].id);
-    const featureLabel = all(feat);
-    GR.push({ id: 'features', kind: 'features', name: 'Feature groups', one: 'Feature group', labels: label(feat), boxLabels: featureLabel, noneName: 'Unassigned', show: (l) => (byId.has(l) ? G[byId.get(l)].name : l) });
+    // files without a feature group are labelled by their non-feature bucket ("~config") where the regrouped view
+    // and the cluster names need it: one box per bucket instead of one "Not a feature" box
+    const featOrBucket = (f) => (fGroup[f] !== UN ? G[fGroup[f]].id : fBucket[f] >= 0 ? '~' + D.buckets[fBucket[f]] : null);
+    const nameLabel = all(featOrBucket);
+    const featureShow = (id) => (id == null ? '' : id[0] === '~' ? bucketName(id.slice(1)) : byId.has(id) ? G[byId.get(id)].name : id);
+    GR.push({ id: 'features', kind: 'features', name: 'Feature groups', one: 'Feature group', labels: label(feat), boxLabels: nameLabel, noneName: 'Not a feature',
+      show: (l) => (l[0] === '~' ? 'not a feature: ' + bucketName(l.slice(1)) : featureShow(l)), faint: (l) => l != null && l[0] === '~' });
     const gr = (id) => GR.find((g) => g.id === id);
     // a grouping's name inside a sentence: "Louvain clusters", "developer modules"
     const lc = (g) => g.name.replace(/^(Developer|Feature)/, (m) => m.toLowerCase());
@@ -102,8 +108,8 @@
       return [...new Set(pref)].slice(0, n);
     };
     const BX = window.DepgraphBoxes ? window.DepgraphBoxes.create({
-      H, GR, esc, fmt, short, fBase, fPath: ctx.fPath, fCode, eFrom: ctx.eFrom, eTo: ctx.eTo, PALETTE, OTHER, MUTED, HILITE,
-      featureLabel, featureShow: (id) => (id == null ? '' : byId.has(id) ? G[byId.get(id)].name : id),
+      H, GR, esc, fmt, short, fBase, fPath: ctx.fPath, fCode, fGen, eFrom: ctx.eFrom, eTo: ctx.eTo, PALETTE, OTHER, MUTED, HILITE,
+      nameLabel, featureShow,
       fileOK: ctx.fileOK, edgeOK: ctx.edgeOK, outEdges: ctx.outEdges, inEdges: ctx.inEdges, filterKey: ctx.filterKey,
       showEdges: ctx.showEdges,
       setPane: (i, id) => { paneG = paneG.slice(); paneG[i] = id; boxesChanged(); },
@@ -352,7 +358,7 @@
         <div class="note">On the graph, the highlighted part of each node is its share of these files; nodes without any are faded.</div>
         <h2>Where these files are in each grouping</h2>${where}
         <h2>Files <span>${fmt(files.length)}, largest first</span></h2>
-        <div class="list">${sorted.slice(0, 40).map((f) => `<div class="it" data-act="file" data-f="${f}"><span class="n mono">${esc(fBase[f])} <span style="color:var(--faint)">${esc(shortDir(fDir[f], 36))}</span></span><span class="c">${esc(G[fGroup[f]].name)} · ${fmt(fCode[f])}</span></div>`).join('')}${files.length > 40 ? `<div class="more">+${fmt(files.length - 40)} more</div>` : ''}</div>`);
+        <div class="list">${sorted.slice(0, 40).map((f) => `<div class="it" data-act="file" data-f="${f}"><span class="n mono">${esc(fBase[f])} <span style="color:var(--faint)">${esc(shortDir(fDir[f], 36))}</span></span><span class="c">${fGen[f] ? '<span class="badge gen">generated</span> ' : ''}${esc(featureShow(nameLabel[f]) || G[fGroup[f]].name)} · ${fmt(fCode[f])}</span></div>`).join('')}${files.length > 40 ? `<div class="more">+${fmt(files.length - 40)} more</div>` : ''}</div>`);
     }
 
     function showLabel(gid, l) {
@@ -467,7 +473,7 @@
         if (!BX.revealFile(f)) ctx.toast('That file is hidden by the current filters');
         ctx.showFilePanel(f);
       },
-      showFeatureGroup: (gi) => { if (gi === UN) return; ctx.selectNone(); showFiles(`Feature group ${G[gi].name}`, Array.from(ctx.groupFiles(gi)), gr('features').colour(G[gi].id) === OTHER || colourNow() !== 'features' ? HILITE : gr('features').colour(G[gi].id)); },
+      showFeatureGroup: (gi) => { ctx.selectNone(); if (gi === UN) { showFiles(G[UN].name, Array.from(ctx.groupFiles(gi)), HILITE); return; } showFiles(`Feature group ${G[gi].name}`, Array.from(ctx.groupFiles(gi)), gr('features').colour(G[gi].id) === OTHER || colourNow() !== 'features' ? HILITE : gr('features').colour(G[gi].id)); },
       boxesOf: (gid) => (BX ? BX.boxesOf(gid) : null),
       panes: () => (BX ? BX.panes() : []),
     };

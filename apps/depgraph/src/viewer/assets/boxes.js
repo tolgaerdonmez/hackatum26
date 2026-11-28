@@ -3,6 +3,7 @@
  * Groupings view is on, and it draws over the main graph (which keeps its lens state underneath).
  * Each pane has its own cytoscape instance and grouping: one box per group (Louvain or Leiden cluster, developer module,
  * feature group), sized by files, with the file edges between boxes aggregated (the threshold slider hides light ones).
+ * Files without a feature group get one box per non-feature bucket (config, CI, generated, ...).
  * Double-clicking a box opens it: its files (a large box first shows one bundle per colour group, which opens into its
  * files), the edges between them and the most connected other boxes around it. Every node is a pie of the colour
  * grouping (feature groups when a pane shows calculated clusters, else the first calculated clustering).
@@ -85,6 +86,8 @@
       { selector: 'node.box', style: { 'border-width': 2 } },
       { selector: 'node.nonebox', style: { 'border-style': 'dotted', 'border-color': '#7f8892', color: '#98a1ac' } },
       { selector: 'node.bundle', style: { shape: 'round-rectangle', 'corner-radius': 6 } },
+      // generated code: never a legend colour, a neutral dashed node of its own
+      { selector: 'node.gen', style: { 'background-color': '#202328', 'border-color': '#8a929c', 'border-style': 'dashed', color: '#98a1ac' } },
       { selector: 'node.ring', style: { color: '#aab3bd' } },
       { selector: 'node.ring.lt', style: { 'text-valign': 'top', 'text-margin-y': -5 } },
       { selector: 'node.ring.ll', style: { 'text-valign': 'center', 'text-halign': 'left', 'text-margin-y': 0, 'text-margin-x': -6, 'text-justification': 'right' } },
@@ -115,7 +118,7 @@
   }
 
   function create(ctx) {
-    const { H, GR, esc, fmt, short, fBase, fPath, fCode, eFrom, eTo, PALETTE, OTHER, MUTED, featureLabel, featureShow } = ctx;
+    const { H, GR, esc, fmt, short, fBase, fPath, fCode, fGen, eFrom, eTo, PALETTE, OTHER, MUTED, nameLabel, featureShow } = ctx;
     const plural = (n, one, many) => fmt(n) + ' ' + (n === 1 ? one : many || (one.endsWith('y') ? one.slice(0, -1) + 'ies' : one + 's'));
     const SLICES = PALETTE.length + 1;
     const STYLE = makeStyle(SLICES);
@@ -146,11 +149,12 @@
         let name, tag = null;
         if (b.none) name = g.noneName;
         else if (g.kind === 'calculated') {
-          const t = H.topLabels(b.files, featureLabel, NAME_MAX, NAME_SHARE);
-          name = t.top.length ? t.top.map((x) => featureShow(x.label)).join(' + ') : 'unassigned files';
+          const t = H.topLabels(b.files, nameLabel, NAME_MAX, NAME_SHARE);
+          name = t.top.length ? t.top.map((x) => featureShow(x.label)).join(' + ') : 'not a feature';
           tag = g.show(b.label);
         } else name = g.show(b.label);
-        return { k, label: b.label, none: b.none, files: b.files, name, tag };
+        // faint: files without a group, or a non-feature bucket; their dependencies are drawn faintly
+        return { k, label: b.label, none: b.none, faint: b.none || !!(g.faint && g.faint(b.label)), files: b.files, name, tag };
       });
       p = { gid, g, of: P.of, boxes, edges: new Map(), vis: new Map() };
       parts.set(gid, p);
@@ -218,14 +222,14 @@
         const n = vis[k].length;
         if (!n) return;
         const r = Math.sqrt(n / maxN);
-        els.push({ group: 'nodes', data: blankPie({ id: 'b:' + k, k, label: boxLabel(b, n), size: 28 + 100 * r, fs: 16 + 7 * r, fs0: 16 + 7 * r, px: 11 + 2 * r }, SLICES, MUTED), classes: 'box' + (b.none ? ' nonebox' : '') });
+        els.push({ group: 'nodes', data: blankPie({ id: 'b:' + k, k, label: boxLabel(b, n), size: 28 + 100 * r, fs: 16 + 7 * r, fs0: 16 + 7 * r, px: 11 + 2 * r }, SLICES, MUTED), classes: 'box' + (b.faint ? ' nonebox' : '') });
       });
       const maxW = list.length ? list[0].edges.length : 1, mw = currentMinW(pane), lay = defaultMinW(pane);
       for (const e of list) {
         if (!vis[e.a].length || !vis[e.b].length) continue;
         const id = 'be:' + e.a + ':' + e.b, w = e.edges.length;
         // edges of the box of files without a group (tests, files without dependencies) are drawn faintly and do not shape the layout
-        const none = p.boxes[e.a].none || p.boxes[e.b].none;
+        const none = p.boxes[e.a].faint || p.boxes[e.b].faint;
         // the layout always uses the pane's default threshold, so moving the slider never moves a box
         els.push({ group: 'edges', data: { id, source: 'b:' + e.a, target: 'b:' + e.b, weight: w, w: edgeWidth(w, maxW), lay: w >= lay && !none }, classes: (w < mw ? 'minor' : '') + (none ? ' noneedge' : '') });
         pane.lists.set(id, { edges: e.edges, a: boxTitle(p.boxes[e.a]), b: boxTitle(p.boxes[e.b]) });
@@ -353,7 +357,7 @@
       const maxLoc = Math.max(1, ...o.units.map(unitLoc));
       for (const u of o.units) {
         const r = Math.sqrt(unitLoc(u) / maxLoc), isB = u.kind === 'bundle';
-        els.push({ group: 'nodes', data: blankPie({ id: u.id, ui: u.i, label: unitLabel(u), size: (isB ? 24 : 14) + (isB ? 60 : 30) * r, fs: isB ? 15 : 13, fs0: isB ? 15 : 13, px: 11 }, SLICES, MUTED), classes: 'unit ' + u.kind });
+        els.push({ group: 'nodes', data: blankPie({ id: u.id, ui: u.i, label: unitLabel(u), size: (isB ? 24 : 14) + (isB ? 60 : 30) * r, fs: isB ? 15 : 13, fs0: isB ? 15 : 13, px: 11 }, SLICES, MUTED), classes: 'unit ' + u.kind + (!isB && fGen[u.f] ? ' gen' : '') });
       }
       const U = o.units.length, internal = new Map(), ext = new Map();
       const push = (m, key, e) => { let l = m.get(key); if (!l) m.set(key, (l = [])); l.push(e); };
@@ -389,7 +393,7 @@
       for (const l of ext.values()) maxX = Math.max(maxX, l.length);
       for (const ob of ring) {
         const r = Math.sqrt(vis[ob].length / maxN), bo = p.boxes[ob];
-        els.push({ group: 'nodes', data: blankPie({ id: 'b:' + ob, k: ob, label: bo.tag ? `${bo.tag} ${bo.name}` : bo.name, size: 18 + 40 * r, fs: 18 + 3 * r, fs0: 18 + 3 * r, px: 11.5 }, SLICES, MUTED), classes: 'box ring' + (bo.none ? ' nonebox' : '') });
+        els.push({ group: 'nodes', data: blankPie({ id: 'b:' + ob, k: ob, label: bo.tag ? `${bo.tag} ${bo.name}` : bo.name, size: 18 + 40 * r, fs: 18 + 3 * r, fs0: 18 + 3 * r, px: 11.5 }, SLICES, MUTED), classes: 'box ring' + (bo.faint ? ' nonebox' : '') });
         for (const dir of [0, 1]) {
           const l = ext.get(ob * 2 + dir);
           if (!l) continue;
@@ -604,7 +608,8 @@
       let html;
       if (n.hasClass('unit') && pane.open.units[n.data('ui')].kind === 'file') {
         const f = pane.open.units[n.data('ui')].f;
-        html = `<b>${esc(fPath[f])}</b><br>${fmt(fCode[f])} LOC · ${esc(featureShow(featureLabel[f]) || 'no feature group (unassigned)')}`;
+        const nl = nameLabel[f];
+        html = `<b>${esc(fPath[f])}</b>${fGen[f] ? ' <span class="badge gen">generated</span>' : ''}<br>${fmt(fCode[f])} LOC · ${nl == null ? 'not a feature' : nl[0] === '~' ? 'not a feature: ' + esc(featureShow(nl)) : esc(featureShow(nl))}`;
       } else {
         const loc = files.reduce((s, f) => s + fCode[f], 0);
         html = `<b>${esc(titleOf(pane, n))}</b><br>${plural(files.length, 'file')} · ${short(loc)} LOC<br><span class="m">${n.hasClass('box') ? 'Click to light up its files' + (panes.length > 1 ? ' in every pane' : '') + ', double-click to open' : 'Double-click to show its files'}</span>`;
@@ -776,7 +781,7 @@
     return {
       show, hide, on: () => active, setColour, paint, fit: fitAll, escape, filtersChanged, revealFile, place, threshold,
       panes: () => panes.map((p) => ({ gid: p.gid, open: p.open ? p.open.k : null, cy: p.cy })),
-      boxesOf: (gid) => partOf(gid).boxes.map((b) => ({ name: b.name, tag: b.tag, none: b.none, files: b.files.length })),
+      boxesOf: (gid) => partOf(gid).boxes.map((b) => ({ name: b.name, tag: b.tag, none: b.none, faint: b.faint, files: b.files.length })),
       MAX_PANES,
     };
   }
