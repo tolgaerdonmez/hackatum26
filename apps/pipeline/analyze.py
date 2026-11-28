@@ -23,6 +23,7 @@ LINT = ROOT / "apps" / "lint-aggregator"
 DEPGRAPH = ROOT / "apps" / "depgraph"
 AGENT = ROOT / "apps" / "arch-agent"
 REPLAY = ROOT / "apps" / "pipeline-replay"
+REFERENCE = ROOT / "apps" / "arch-reference-agent"
 sys.path.insert(0, str(LINT / "src"))
 
 from lintagg import ignore as ignore_file  # noqa: E402
@@ -96,6 +97,24 @@ def new_grant(subject: str) -> str:
         raise PipelineError("grant %s is %s: approve it (cy approve), run cy grant resume %s and pass --grant %s"
                             % (grant.get("grant"), grant.get("state"), grant.get("grant"), grant.get("grant")))
     return grant["grant"]
+
+
+def run_reference(args, out: Path, trace: Trace, phoenix: Optional[str]) -> Optional[str]:
+    """Stage 5 (--reference): the reference architecture swarm (arch-reference-agent: map subagents, Jev filter, reduce,
+    compare with arch-agent's findings) on the graph and the arch-agent run, under its own cylinder grant. Returns the
+    coverage gap when it did not finish."""
+    if not (REFERENCE / "node_modules").is_dir():
+        return "arch-reference-agent is not installed (npm ci in apps/arch-reference-agent): the reference stage did not run."
+    command = ["npm", "run", "arch-reference", "--", "run", "--graph", str(out / "graph"), "--arch-run", str(out / "agent"),
+               "--out", str(out / "reference"), "--budget-usd", str(args.reference_budget_usd)] + (["--phoenix", phoenix] if phoenix else [])
+    grant = args.grant or new_grant("pipeline-reference")
+    command = ["cy", "run", "--grant", grant] + ([] if args.grant else ["--end-on-exit"]) + ["--"] + command
+    log("[4/4] designing the reference architecture (LLM)")
+    reference_log = out / "logs" / "arch-reference.log"
+    with trace.stage("arch-reference", "arch-reference", {"budget_usd": args.reference_budget_usd}) as span:
+        code = run(command, REFERENCE, reference_log, trace.child_env(span))
+        span.result = {"exit_code": code}
+    return None if code == 0 else "The reference stage (arch-reference-agent) did not finish: see %s." % reference_log
 
 
 def finish_trace(trace: Trace, out: Path, phoenix: Optional[str]) -> None:
@@ -266,7 +285,7 @@ def prepare_output(out: Path) -> None:
         raise PipelineError("%s exists and was not written by this tool; choose an empty or new --out directory" % out)
     out.mkdir(parents=True, exist_ok=True)
     (out / MARKER).write_text("Written by apps/pipeline; the next run replaces these results.\n", encoding="utf-8")
-    for stale in ("profile", "lint", "graph", "agent", "logs"):
+    for stale in ("profile", "lint", "graph", "agent", "reference", "logs"):
         shutil.rmtree(str(out / stale), ignore_errors=True)
     shutil.rmtree(str(out / "replay"), ignore_errors=True)
     for name in ("coverage.md", "manifest.json", "trace.jsonl"):
@@ -402,6 +421,12 @@ def run_stages(args, root: Path, target, slug: str, out: Path, trace: Trace, pho
             span.result = {"exit_code": failed}
         if failed:
             raise PipelineError("depgraph failed (%s):\n%s" % (graph_log, tail(graph_log)))
+        if args.reference:
+            reference_gap = run_reference(args, out, trace, phoenix)
+            if reference_gap:
+                agent_gap = " ".join(x for x in (agent_gap, reference_gap) if x)
+    if args.reference and not config["registry"]:
+        agent_gap += " The reference stage needs the arch-agent run, so it did not run either."
 
     # 5. Coverage and manifest.
     graph = json.loads((out / "graph" / "graph.json").read_text(encoding="utf-8"))
@@ -454,6 +479,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--concurrency", type=int, help="--review: reviewers at a time")
     parser.add_argument("--model", help="--review: model (default arch-agent's)")
     parser.add_argument("--grant", help="--review: an existing cylinder grant (default: a new one, ended when the review ends)")
+    parser.add_argument("--reference", action="store_true",
+                        help="after arch-agent, run the reference architecture swarm (arch-reference-agent, LLM and Jev) under a cylinder grant")
+    parser.add_argument("--reference-budget-usd", type=float, default=0.5, help="--reference: LLM budget in dollars (default 0.5)")
     parser.add_argument("--trace", action="store_true",
                         help="write the pipeline trace (trace.jsonl), export it to Phoenix and pack the replay page (apps/pipeline-replay)")
     parser.add_argument("--phoenix", default="http://localhost:6006", help="--trace: Phoenix collector (default http://localhost:6006)")

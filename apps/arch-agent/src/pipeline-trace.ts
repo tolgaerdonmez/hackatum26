@@ -33,7 +33,7 @@ export interface TraceEvent {
     trace_id?: string;
 }
 
-interface Writer { fd: number | null; runId: string; parent: string | null; traceId: string | null }
+interface Writer { fd: number | null; runId: string; parent: string | null; traceId: string | null; component: string }
 const KEY = Symbol.for('hackatum26.arch-agent.pipeline-trace');
 
 function writer(): Writer {
@@ -41,12 +41,15 @@ function writer(): Writer {
     if (!g[KEY]) {
         const env = process.env;
         const file = env.PIPELINE_TRACE === '0' ? null : env.PIPELINE_TRACE_FILE || null;
-        g[KEY] = { fd: file ? openSync(file, 'a') : null, runId: env.PIPELINE_RUN_ID || '', parent: env.PIPELINE_PARENT_SPAN_ID || null, traceId: env.PIPELINE_TRACE_ID || null } satisfies Writer;
+        g[KEY] = { fd: file ? openSync(file, 'a') : null, runId: env.PIPELINE_RUN_ID || '', parent: env.PIPELINE_PARENT_SPAN_ID || null, traceId: env.PIPELINE_TRACE_ID || null, component: COMPONENT } satisfies Writer;
     }
     return g[KEY];
 }
 
 export const traceEnabled = (): boolean => writer().fd !== null;
+
+/** The component events are written for: arch-agent, or arch-reference when the reference swarm uses this code. */
+export function setTraceComponent(component: string): void { writer().component = component; }
 
 /** Sets the run id events carry when the pipeline runner gave none (the arch-agent run id). */
 export function setTraceRunId(runId: string): void { const w = writer(); if (!w.runId) w.runId = runId; }
@@ -57,7 +60,7 @@ export const pipelineParent = (): string | null => writer().parent;
 export function emit(e: TraceEvent): void {
     const w = writer();
     if (w.fd === null) return;
-    const out: Json = { v: 1, ts: new Date().toISOString(), run_id: w.runId, component: COMPONENT };
+    const out: Json = { v: 1, ts: new Date().toISOString(), run_id: w.runId, component: w.component };
     for (const [k, v] of Object.entries(e)) if (v !== undefined && v !== null) out[k] = v;
     writeSync(w.fd, JSON.stringify(out) + '\n');
 }

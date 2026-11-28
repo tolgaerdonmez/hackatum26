@@ -1,5 +1,5 @@
 /**
- * A small synthetic run: every component's typical events, the reserved arch-reference phases included, over a
+ * A small synthetic run: every component's typical events, the arch-reference phases included, over a
  * six-file graph. Times are explicit so the tests can check the replay's clock.
  */
 import type { TraceEvent } from '../src/events.ts';
@@ -46,18 +46,28 @@ export function fixtureEvents(): TraceEvent[] {
     span(45100, 45200, 16, 14, 'arch-agent', 'review', 'tool.call', { agent: 'reviewer:a', target: 'src/a/A.java', target_kind: 'file', args: { tool: 'read_file' } }, { chars: 900 })();
     ev(46000, { kind: 'point', component: 'arch-agent', phase: 'review', action: 'verdict', parent_id: id(14), agent: 'reviewer:a', target: 'src/a/A.java', target_kind: 'file', result: { candidate: 'a:K1', verdict: 'confirmed', title: 'Service reaches into b' } });
     endRev(); endRun2(); endAa();
-    // arch-reference (reserved): map subagent, Jev filter decision, reduce, compare.
+    // arch-reference: a phase span per phase; a map subagent on module a, its note, Jev's decision, a gap, a ranked fix.
     const endRef = span(60010, 99000, 17, 1, 'pipeline', 'arch-reference', 'stage.run', { target: 'arch-reference', target_kind: 'component' });
-    const endRr = span(60020, 98000, 18, 17, 'arch-reference', 'run', 'arch-reference.run', { trace_id: TRACE_ID, target: 'demo', target_kind: 'repo' });
-    const endMap = span(60100, 70000, 19, 18, 'arch-reference', 'map', 'agent.session', { agent: 'map:a', target: 'a', target_kind: 'module-group', args: { module: 'a' } });
-    span(60200, 69000, 20, 19, 'arch-reference', 'map', 'llm.call', { agent: 'map:a', target: 'hackatum/gpt-6-luna', target_kind: 'model' }, {},
+    const endMapPhase = span(60020, 70500, 18, 17, 'arch-reference', 'map', 'phase.run', { trace_id: TRACE_ID, target: 'demo', target_kind: 'repo' });
+    ev(60050, { kind: 'point', component: 'arch-reference', phase: 'map', action: 'group.dispatch', parent_id: id(18), agent: 'mapper:a', target: 'a', target_kind: 'module-group', result: { modules: ['a'], loc: 150 } });
+    const endMap = span(60100, 70000, 19, 18, 'arch-reference', 'map', 'agent.session', { agent: 'mapper:a', target: 'mapper:a', target_kind: 'agent' });
+    span(60200, 69000, 20, 19, 'arch-reference', 'map', 'llm.call', { agent: 'mapper:a', target: 'hackatum/gpt-6-luna', target_kind: 'model' }, {},
         { llm: { model: 'hackatum/gpt-6-luna', input_tokens: 3000, output_tokens: 500, total_tokens: 3500, cost_usd: 0.004 } })();
     endMap();
-    ev(71000, { kind: 'point', component: 'arch-reference', phase: 'filter', action: 'filter.decision', parent_id: id(18), target: 'ref-F1', target_kind: 'finding', result: { keep: true, p: 0.81, engine: 'jev' } });
-    span(72000, 80000, 21, 18, 'arch-reference', 'reduce', 'agent.session', { agent: 'reduce', target: 'all', target_kind: 'agent' })();
-    span(81000, 90000, 22, 18, 'arch-reference', 'compare', 'agent.session', { agent: 'compare', target: 'all', target_kind: 'agent' })();
-    ev(90500, { kind: 'point', component: 'arch-reference', phase: 'compare', action: 'compare.rank', parent_id: id(18), target: 'src/a/A.java', target_kind: 'file', result: { rank: 1, matched: 'arch-agent:a:K1' } });
-    endRr(); endRef();
+    ev(70100, { kind: 'point', component: 'arch-reference', phase: 'map', action: 'note', parent_id: id(18), agent: 'mapper:a', target: 'src/a/A.java', target_kind: 'file', result: { id: 'a-N1', category: 'dependency', title: 'a reaches into b' } });
+    endMapPhase();
+    const endFilter = span(71000, 71500, 21, 17, 'arch-reference', 'filter', 'phase.run', { trace_id: TRACE_ID, target: 'demo', target_kind: 'repo' });
+    ev(71200, { kind: 'point', component: 'arch-reference', phase: 'filter', action: 'filter.decision', parent_id: id(21), agent: 'jev-filter', target: 'src/a/A.java', target_kind: 'file', result: { id: 'a-N1', keep: true, p: 0.91, why: 'dependency-direction', engine: 'jev' },
+        llm: { model: 'typesafe/jev-latest', input_tokens: 400, output_tokens: 0, total_tokens: 400, cost_usd: 0.0001 } });
+    endFilter();
+    const endReduce = span(72000, 80000, 22, 17, 'arch-reference', 'reduce', 'phase.run', { trace_id: TRACE_ID, target: 'demo', target_kind: 'repo' });
+    span(72100, 79000, 23, 22, 'arch-reference', 'reduce', 'agent.session', { agent: 'reducer', target: 'reducer', target_kind: 'agent' })();
+    ev(79500, { kind: 'point', component: 'arch-reference', phase: 'reduce', action: 'gap', parent_id: id(22), agent: 'reducer', target: 'src/a/A.java', target_kind: 'file', result: { id: 'G1', severity: 'high', title: 'a must reach b through its api' } });
+    endReduce();
+    const endCompare = span(81000, 90800, 24, 17, 'arch-reference', 'compare', 'phase.run', { trace_id: TRACE_ID, target: 'demo', target_kind: 'repo' });
+    span(81100, 90000, 25, 24, 'arch-reference', 'compare', 'agent.session', { agent: 'comparer', target: 'comparer', target_kind: 'agent' })();
+    ev(90500, { kind: 'point', component: 'arch-reference', phase: 'compare', action: 'compare.rank', parent_id: id(24), agent: 'comparer', target: 'src/a/A.java', target_kind: 'file', result: { rank: 1, source: 'both', title: 'Route a through the b api' } });
+    endCompare(); endRef();
     endRun();
     return out;
 }

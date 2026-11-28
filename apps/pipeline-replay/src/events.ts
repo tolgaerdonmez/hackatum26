@@ -11,8 +11,8 @@ export const KINDS = ['start', 'end', 'point'] as const;
 export type Kind = (typeof KINDS)[number];
 /** Components that write events. arch-reference is reserved for the reference agent (README.md). */
 export const COMPONENTS = ['pipeline', 'lint-aggregator', 'depgraph', 'arch-agent', 'arch-reference'] as const;
-/** Components that export their own OpenTelemetry spans; the exporter (otel.ts) leaves their events out. */
-export const NATIVE_OTEL = new Set(['arch-agent']);
+/** Components that export their own OpenTelemetry spans (arch-reference through arch-agent's tracing); the exporter (otel.ts) leaves their events out. */
+export const NATIVE_OTEL = new Set(['arch-agent', 'arch-reference']);
 
 export interface LlmUsage {
     model: string;

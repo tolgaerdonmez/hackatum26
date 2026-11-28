@@ -19,7 +19,7 @@
     var ONCE = { 'files.scan': 1, 'imports.java.parse': 1, 'imports.java.resolve': 1, 'imports.typescript': 1, 'imports.http': 1, 'groups.build': 1, 'clustering.run': 1, 'cluster.seed': 1, 'drift.compute': 1 };
     /** Gaps longer than this (real ms) are compressed when idle time is skipped; beyond it 2% of the gap remains. */
     var IDLE_CAP = 1200;
-    var BULK = { 'scan.file': 1, 'file.findings': 1, 'rule.violation': 1, 'group.formed': 1, 'cluster.run': 1, 'cluster.seed': 1, 'signal.file': 1, 'signal.pair': 1, 'agent.finding': 1, 'output.write': 1, 'unit.plan': 1, 'rule.check': 1, 'fixfirst.item': 0, 'finding': 0 };
+    var BULK = { 'note': 1, 'filter.decision': 1, 'gap': 1, 'group.dispatch': 1, 'compare.rank': 1, 'scan.file': 1, 'file.findings': 1, 'rule.violation': 1, 'group.formed': 1, 'cluster.run': 1, 'cluster.seed': 1, 'signal.file': 1, 'signal.pair': 1, 'agent.finding': 1, 'output.write': 1, 'unit.plan': 1, 'rule.check': 1, 'fixfirst.item': 0, 'finding': 0 };
 
     function parseJsonl(text) {
         var out = [];
@@ -225,7 +225,7 @@
         var many = count > 1;
         switch (e.action) {
             case 'pipeline.run': return e.kind === 'start' ? 'pipeline run on ' + e.target : 'pipeline ' + (e.status || 'ok');
-            case 'stage.run': return e.kind === 'start' ? 'stage ' + e.phase + ' starts' : 'stage ' + e.phase + ' ' + (e.status === 'ok' ? 'done' : 'failed (exit ' + r.exit_code + ')') + ' in ' + r.seconds + 's';
+            case 'stage.run': return e.kind === 'start' ? 'stage ' + e.phase + ' starts' : 'stage ' + e.phase + ' ' + (e.status === 'ok' ? 'done' : 'failed (exit ' + r.exit_code + ')') + ' in ' + (r.seconds != null ? r.seconds : Math.round((e.duration_ms || 0) / 1000)) + 's';
             case 'lintagg.scan': return e.kind === 'start' ? 'lint-aggregator scans ' + e.target + ' (' + (a.backends || []).join(', ') + ')' : 'lint-aggregator done';
             case 'files.discover': return e.kind === 'start' ? 'discovering source files' : num(r.files) + ' source files, ' + num(r.ignored) + ' ignored';
             case 'backend.run': return e.kind === 'start' ? e.target + ': ' + (a.tool || '') + ' on ' + (a.languages || []).join('/') + ' files' : e.target + ' ' + r.status + (r.status === 'ok' ? ': ' + num(r.findings) + ' findings in ' + num(r.files) + ' files' : r.reason ? ': ' + String(r.reason).slice(0, 80) : '') + ' (' + ((e.duration_ms || 0) / 1000).toFixed(1) + 's)';
@@ -281,6 +281,14 @@
             case 'unit.done': return 'unit ' + e.target + ' ' + r.status + ': ' + num(r.confirmed) + ' confirmed, ' + num(r.rejected) + ' rejected';
             case 'report.write': return e.kind === 'start' ? 'ranking and writing the report' : 'report written: ' + num(r.findings) + ' findings';
             case 'registry.recorded': return 'registry recorded: ' + num(r.rules) + ' rules';
+            case 'phase.run': return e.kind === 'start' ? 'arch-reference ' + e.phase + ' phase' : 'arch-reference ' + e.phase + ' ' + (r.status || '') + ': ' + num(r.llm_calls) + ' LLM calls, ' + usd(r.cost_usd);
+            case 'step.run': return e.kind === 'start' ? 'arch-reference ' + e.phase + ': agents at work' : 'arch-reference ' + e.phase + ' step done';
+            case 'group.dispatch': return many ? num(count) + ' map subagents dispatched' : e.agent + ' dispatched: ' + (r.modules || []).join(', ');
+            case 'note': return many ? num(count) + ' notes recorded' + (e.agent ? ' by ' + e.agent : '') : who + 'note [' + r.category + '] ' + (r.title || '');
+            case 'filter.decision': return many ? 'Jev judged ' + num(count) + ' notes' : 'Jev ' + (r.keep ? 'keeps ' : 'drops ') + (r.id || '') + (r.p !== null && r.p !== undefined ? ' (p ' + r.p + ', ' + r.why + ')' : ' (no answer: kept)');
+            case 'reference.recorded': return 'reference architecture: ' + num(r.modules) + ' target modules, ' + num(r.gaps) + ' gaps, ' + num(r.rules) + ' rules';
+            case 'gap': return many ? num(count) + ' gaps between the code and the reference' : 'gap [' + r.severity + '] ' + (r.title || '');
+            case 'compare.rank': return many ? num(count) + ' fixes ranked' : 'ranked #' + r.rank + ' (' + r.source + '): ' + (r.title || '');
             default: return e.component + ' ' + e.action + (e.target ? ' ' + short(e.target) : '');
         }
     }
@@ -310,8 +318,11 @@
             if (e.kind === 'start') spans.set(e.span_id, { id: e.span_id, parent: e.parent_id || null, component: e.component, phase: e.phase, action: e.action, target: e.target, t0: e.t, t1: null, start: e, end: null, depth: 0 });
             else if (e.kind === 'end' && spans.has(e.span_id)) { var s = spans.get(e.span_id); s.t1 = e.t; s.end = e; }
             if (e.agent) {
-                if (!agents.has(e.agent)) { var ag = { name: e.agent, idx: agentList.length, module: -1, unit: null }; agents.set(e.agent, ag); agentList.push(ag); }
+                if (!agents.has(e.agent)) { var ag = { name: e.agent, idx: agentList.length, module: -1, unit: null, component: e.component }; agents.set(e.agent, ag); agentList.push(ag); }
                 e.ai = agents.get(e.agent).idx;
+                // A reference map subagent sits on the first module of its group.
+                var mods = e.action === 'group.dispatch' && e.result && e.result.modules;
+                if (mods && mods.length && moduleIndex.has(mods[0])) { agents.get(e.agent).module = moduleIndex.get(mods[0]); agents.get(e.agent).unit = e.target; }
                 if (e.action === 'agent.session' && e.kind === 'start' && e.args && e.args.module !== undefined && moduleIndex.has(e.args.module)) {
                     agents.get(e.agent).module = moduleIndex.get(e.args.module);
                     agents.get(e.agent).unit = e.target;
@@ -380,7 +391,7 @@
     // ---- state ----------------------------------------------------------------------------------------------------
 
     function emptyCounters() {
-        return { spans: 0, tools: 0, llm: 0, tokens: 0, cost: 0, findings: 0, verdictsOk: 0, verdictsKo: 0, violations: 0, files: 0, edges: 0, groups: 0, backends: 0, filesWithFindings: 0, elapsed: 0 };
+        return { notes: 0, kept: 0, dropped: 0, gaps: 0, ranked: 0, spans: 0, tools: 0, llm: 0, tokens: 0, cost: 0, findings: 0, verdictsOk: 0, verdictsKo: 0, violations: 0, files: 0, edges: 0, groups: 0, backends: 0, filesWithFindings: 0, elapsed: 0 };
     }
 
     /** Counters and per-file state at a real time; apply events in order, reset to go back. */
@@ -396,19 +407,34 @@
         this.verdict = new Int8Array(n); // 1 confirmed, -1 rejected
         this.finding = new Uint8Array(n);
         this.fix = new Uint8Array(n); // Fix-first rank (1..), 0 none
+        this.gap = new Uint8Array(n); // a reference gap points here
+        this.rankItems = [];
         this.signal = new Float32Array(n);
         this.recent = []; // transient effects {t, k, i, j, a}
         this.agents = this.m.agents.map(function () { return { active: 0, file: -1, tool: null, toolT: -1e9, thinking: false, since: -1e9, trail: [] }; });
         this.groupsFormed = 0; this.badges = []; this.pairVerdicts = []; this.fixItems = []; this.phase = null; this.lastEvent = null;
         this.backendActive = new Map();
     };
-    var TOUCH = { scan: 1, lint: 2, violation: 3, read: 4, verdictOk: 5, verdictKo: 6, finding: 7, signal: 8, fix: 9, agentFinding: 10 };
+    var TOUCH = { scan: 1, lint: 2, violation: 3, read: 4, verdictOk: 5, verdictKo: 6, finding: 7, signal: 8, fix: 9, agentFinding: 10, note: 11, keep: 12, drop: 13, gap: 14, rank: 15 };
     ReplayState.TOUCH = TOUCH;
     ReplayState.prototype.touch = function (i, k, t) { if (i >= 0) { this.touchT[i] = t; this.touchK[i] = k; } };
     ReplayState.prototype.apply = function (e) {
         var c = this.c[e.component], r = e.result || {}, a = e.args || {};
         if (e.kind === 'end') c.spans++;
+        // Model calls outside pi sessions (Jev in the reference filter) carry their usage on their own event.
+        if (e.llm && e.action !== 'llm.call') { c.llm++; c.tokens += e.llm.total_tokens || 0; c.cost += e.llm.cost_usd || 0; }
         switch (e.action) {
+            case 'note': c.notes++; this.touch(e.fi, TOUCH.note, e.t); break;
+            case 'filter.decision':
+                if (r.keep) c.kept++; else c.dropped++;
+                this.touch(e.fi, r.keep ? TOUCH.keep : TOUCH.drop, e.t);
+                break;
+            case 'gap': c.gaps++; if (e.fi >= 0) this.gap[e.fi] = 1; this.touch(e.fi, TOUCH.gap, e.t); break;
+            case 'compare.rank':
+                c.ranked++;
+                this.touch(e.fi, TOUCH.rank, e.t);
+                if (r.rank <= 10) this.rankItems.push({ rank: r.rank, title: r.title, source: r.source, fi: e.fi, t: e.t });
+                break;
             case 'depgraph.build':
                 // A second build (with the agent's findings) starts its counts again.
                 if (e.kind === 'start') { c.files = 0; c.edges = 0; c.groups = 0; c.violations = 0; this.scanned.fill(-1); }

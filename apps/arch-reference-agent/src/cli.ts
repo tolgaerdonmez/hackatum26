@@ -20,6 +20,7 @@ import { costSummary } from '../../arch-agent/src/report.ts';
 import { checkBudget, setRun } from '../../arch-agent/src/run-state.ts';
 import { modelRuntime, newSession } from '../../arch-agent/src/session.ts';
 import { initTracing } from '../../arch-agent/src/tracing.ts';
+import { closeTrace, emit, pipelineParent, rootContext, setTraceComponent, setTraceRunId, spanId } from '../../arch-agent/src/pipeline-trace.ts';
 import arcRefExtension from './extension.ts';
 import { groupCount, groupId, graphText, moduleGraph, partition, readAllowance, sliceText } from './graph.ts';
 import { allItems, itemLine, writeNotes, type NoteItem } from './notes.ts';
@@ -63,7 +64,23 @@ const outDir = path.resolve(args.out ?? path.join(APP, 'out', analysis.repoName,
 mkdirSync(outDir, { recursive: true });
 const part = args.scope ?? meta0?.part ?? 'server';
 const graph = moduleGraph(analysis, part);
-const tracing = initTracing({ endpoint: args.phoenix, project: 'arch-reference-agent', service: 'arch-reference-agent' });
+// Under the one-command analysis (PIPELINE_* and PHOENIX_PROJECT_NAME set), the phases join the pipeline's trace and project.
+const tracing = initTracing({ endpoint: args.phoenix, project: env.PHOENIX_PROJECT_NAME ?? 'arch-reference-agent', service: 'arch-reference-agent' });
+// Pipeline trace events (apps/pipeline-replay/README.md): arch-agent's tracing extension writes them for these sessions too.
+setTraceComponent('arch-reference');
+setTraceRunId(path.basename(outDir));
+/** The OpenTelemetry span of a phase's work, below the phase root, with its start and end in the pipeline trace (the sessions hang below it). */
+function stepSpan(name: string, opts: { attributes: Record<string, any> }, root: any) {
+    const span = tracer.startSpan('phase:' + name, opts, trace.setSpan(context.active(), root));
+    const t0 = performance.now(), end = span.end.bind(span);
+    emit({ kind: 'start', phase: name, action: 'step.run', span_id: spanId(span), parent_id: spanId(root), target: name, target_kind: 'phase' });
+    span.end = (time?: any) => {
+        emit({ kind: 'end', phase: name, action: 'step.run', span_id: spanId(span), parent_id: spanId(root), target: name, target_kind: 'phase', status: 'ok', duration_ms: Math.round(performance.now() - t0) });
+        return end(time);
+    };
+    return span;
+}
+const clip = (s: unknown, n = 160) => { const t = String(s ?? ''); return t.length > n ? t.slice(0, n) + '…' : t; };
 const prompt = (name: string, vars: Record<string, string | number>) => Object.entries(vars).reduce((s, [k, v]) => s.replaceAll('{{' + k + '}}', String(v)), readFileSync(path.join(APP, 'prompts', name + '.md'), 'utf8'));
 const tracer = trace.getTracer('arch-reference-agent');
 
@@ -81,8 +98,11 @@ async function phase(name: string, fn: (run: RefRun, span: any) => Promise<Recor
         sessions: new Map(), openSubagentSpans: [], ref: { graph, dir: outDir, sessions: new Map() },
     } as any;
     setRun(run);
-    const root = tracer.startSpan('arch-reference ' + name + ' ' + analysis.repoName, { attributes: { 'openinference.span.kind': 'CHAIN', 'session.id': run.runId, 'input.value': name + ' ' + analysis.repoName + '@' + analysis.commit.slice(0, 10) + ', ' + outDir } });
+    const root = tracer.startSpan('arch-reference ' + name + ' ' + analysis.repoName, { attributes: { 'openinference.span.kind': 'CHAIN', 'session.id': run.runId, 'input.value': name + ' ' + analysis.repoName + '@' + analysis.commit.slice(0, 10) + ', ' + outDir } }, rootContext());
     run.rootSpan = root;
+    (run as any).tracePhase = name;
+    const t0 = performance.now();
+    emit({ kind: 'start', phase: name, action: 'phase.run', span_id: spanId(root), parent_id: pipelineParent(), trace_id: root.spanContext().traceId, target: analysis.repoName, target_kind: 'repo', args: { out: outDir, budget_usd: +budget.toFixed(4) } });
     console.log('phase ' + name + ': trace id ' + root.spanContext().traceId + ', budget left $' + budget.toFixed(3));
     let status = 'finished', extra: Record<string, unknown> = {};
     try { extra = await context.with(trace.setSpan(context.active(), root), () => fn(run, root)); }
@@ -96,6 +116,7 @@ async function phase(name: string, fn: (run: RefRun, span: any) => Promise<Recor
     if (run.rejected.length) writeFileSync(path.join(outDir, 'rejected-' + name + '.json'), JSON.stringify(run.rejected, null, 2) + '\n');
     root.setAttributes({ 'output.value': status, 'arch.cost_total': c.total.cost, 'arch.tokens_total': c.total.totalTokens, 'arch.llm_calls': c.total.calls });
     root.end();
+    emit({ kind: 'end', phase: name, action: 'phase.run', span_id: spanId(root), parent_id: pipelineParent(), target: analysis.repoName, target_kind: 'repo', status: status === 'finished' ? 'ok' : 'error', duration_ms: Math.round(performance.now() - t0), result: { status, cost_usd: c.total.cost, tokens: c.total.totalTokens, llm_calls: c.total.calls, ...extra } });
     console.log(name + ' ' + status + ': ' + c.total.calls + ' calls, ' + c.total.totalTokens + ' tokens, $' + c.total.cost.toFixed(4) + ', ' + c.wallSeconds + ' s');
     if (status !== 'finished') { process.exitCode = 1; throw new Error(name + ' ' + status); }
 }
@@ -120,7 +141,7 @@ async function map(run: RefRun, root: any) {
     run.ref.dir = notesDir;
     const modelId = args['map-model'] ?? args.model!;
     const base = num('reads', 2), searches = num('searches', 0), conc = Math.floor(num('concurrency', 1));
-    const span = tracer.startSpan('phase:map', { attributes: { 'openinference.span.kind': 'CHAIN', 'session.id': run.runId, 'input.value': graph.modules.length + ' modules, ' + n + ' groups' } }, trace.setSpan(context.active(), root));
+    const span = stepSpan('map', { attributes: { 'openinference.span.kind': 'CHAIN', 'session.id': run.runId, 'input.value': graph.modules.length + ' modules, ' + n + ' groups' } }, root);
     const locOf = new Map(graph.modules.map((m) => [m.name, m]));
     const groupsInfo: Group[] = [];
     run.ref.dispatch = async (gs) => {
@@ -134,6 +155,7 @@ async function map(run: RefRun, root: any) {
         const mean = groups.reduce((s, g) => s + g.loc, 0) / groups.length;
         for (const g of groups) g.reads = readAllowance(g.loc, mean, base);
         groupsInfo.push(...groups);
+        for (const g of groups) emit({ kind: 'point', phase: 'map', action: 'group.dispatch', parent_id: spanId(span), agent: 'mapper:' + g.id, target: g.id, target_kind: 'module-group', result: { modules: g.modules, files: g.files, loc: g.loc, reads: g.reads } });
         writeFileSync(path.join(outDir, 'groups.json'), JSON.stringify({ suggested, groups }, null, 2) + '\n');
         console.log('map: ' + groups.length + ' groups: ' + groups.map((g) => g.id + ' (' + g.loc + ' LOC, ' + g.reads + ' reads)').join(', '));
         const queue = [...groups];
@@ -155,6 +177,9 @@ async function map(run: RefRun, root: any) {
                 } catch (e) { status = 'error: ' + (e as Error).message; }
                 if (run.budgetExceeded) status = 'stopped: ' + run.budgetExceeded;
                 const file = writeNotes(notesDir, g, st);
+                for (const it of [...st.items, ...st.proposals.map((p) => ({ ...p, category: 'proposal', title: p.purpose }))] as any[]) {
+                    emit({ kind: 'point', phase: 'map', action: 'note', parent_id: spanId(span), agent: label, target: it.evidence?.[0]?.path, target_kind: 'file', result: { id: it.id, category: it.category, module: it.module, title: clip(it.title) } });
+                }
                 console.log('  ' + label + ': ' + status + ', ' + st.items.length + ' notes, ' + st.proposals.length + ' proposals, ' + st.reads.size + '/' + g.reads + ' files, ' + st.searches + ' searches');
                 acks.push({ group: g.id, notes: path.relative(outDir, file), status });
                 s.dispose();
@@ -187,11 +212,16 @@ async function map(run: RefRun, root: any) {
 
 // ---- filter -----------------------------------------------------------------------------------------
 async function filter(run: RefRun, root: any) {
-    const span = tracer.startSpan('phase:filter', { attributes: { 'openinference.span.kind': 'CHAIN', 'session.id': run.runId } }, trace.setSpan(context.active(), root));
+    const span = stepSpan('filter', { attributes: { 'openinference.span.kind': 'CHAIN', 'session.id': run.runId } }, root);
     const min = num('keep-min', 0);
     const res = await runFilter(path.join(outDir, 'notes'), path.join(outDir, 'filtered'), {
         min, concurrency: Math.floor(num('jev-concurrency', 1)),
         onCall: (it, a, ms, err) => {
+            emit({
+                kind: 'point', phase: 'filter', action: 'filter.decision', parent_id: spanId(span), agent: 'jev-filter', target: it.evidence?.[0]?.path, target_kind: 'file',
+                result: { id: it.id, category: it.category, keep: !a || a.relevant >= min, p: a ? +a.relevant.toFixed(3) : null, why: a?.why ?? null, engine: 'jev', cached: a?.cached ?? null, error: a ? undefined : clip(err, 120) },
+                llm: a ? { model: 'typesafe/jev-latest', input_tokens: a.input, output_tokens: 0, total_tokens: a.input, cost_usd: a.cost } : undefined,
+            });
             const s = tracer.startSpan('jev:' + it.id, { attributes: { 'openinference.span.kind': 'LLM', 'llm.model_name': 'jev-latest', 'llm.provider': 'typesafe', 'session.id': run.runId, 'input.value': it.title, 'output.value': a ? 'relevant ' + a.relevant.toFixed(3) + ', ' + a.why : 'failed: ' + err, 'llm.token_count.prompt': a?.input ?? 0, 'llm.cost.total': a?.cost ?? 0, 'arch.cached': !!a?.cached } }, trace.setSpan(context.active(), span));
             if (!a) s.setStatus({ code: SpanStatusCode.ERROR, message: err ?? 'failed' });
             s.end();
@@ -214,7 +244,7 @@ function registryText(): string {
 }
 
 async function reduce(run: RefRun, root: any) {
-    const span = tracer.startSpan('phase:reduce', { attributes: { 'openinference.span.kind': 'CHAIN', 'session.id': run.runId } }, trace.setSpan(context.active(), root));
+    const span = stepSpan('reduce', { attributes: { 'openinference.span.kind': 'CHAIN', 'session.id': run.runId } }, root);
     const notes = loadNotes(path.join(outDir, 'filtered'));
     const items = notes.flatMap(allItems);
     run.ref.notes = new Map(items.map((i) => [i.id, i]));
@@ -233,6 +263,8 @@ async function reduce(run: RefRun, root: any) {
     const forbidden = forbiddenCurrentDeps(ref, graph.edges);
     writeFileSync(path.join(outDir, 'reference.json'), JSON.stringify({ repo: analysis.repoName, commit: analysis.commit, model: model.provider + '/' + model.id, notes: items.length, ...ref, forbiddenCurrentDependencies: forbidden }, null, 2) + '\n');
     writeFileSync(path.join(outDir, 'reference.md'), referenceMarkdown(ref, { repo: analysis.repoName, commit: analysis.commit, model: model.provider + '/' + model.id }, forbidden));
+    emit({ kind: 'point', phase: 'reduce', action: 'reference.recorded', parent_id: spanId(span), agent: 'reducer', target: analysis.repoName, target_kind: 'repo', result: { paradigm: clip(ref.paradigm), modules: ref.modules.length, gaps: ref.gaps.length, rules: ref.rules.length, forbidden: forbidden.length } });
+    for (const g of ref.gaps) emit({ kind: 'point', phase: 'reduce', action: 'gap', parent_id: spanId(span), agent: 'reducer', target: g.locations[0]?.path, target_kind: 'file', result: { id: g.id, kind: g.kind, severity: g.severity, modules: g.modules, title: clip(g.title) } });
     span.end();
     return { notesIn: items.length, targetModules: ref.modules.length, gaps: ref.gaps.length, rules: ref.rules.length, forbiddenCurrentDependencies: forbidden.length };
 }
@@ -241,7 +273,7 @@ async function reduce(run: RefRun, root: any) {
 async function compare(run: RefRun, root: any) {
     const dir = args['arch-run'] ?? runMeta().archRun;
     if (!dir) throw new Error('compare needs --arch-run <arch-agent run directory>');
-    const span = tracer.startSpan('phase:compare', { attributes: { 'openinference.span.kind': 'CHAIN', 'session.id': run.runId } }, trace.setSpan(context.active(), root));
+    const span = stepSpan('compare', { attributes: { 'openinference.span.kind': 'CHAIN', 'session.id': run.runId } }, root);
     const arch = loadArchRun(path.resolve(dir));
     const ref = JSON.parse(readFileSync(path.join(outDir, 'reference.json'), 'utf8'));
     const sel = selectArch(arch.findings);
@@ -267,6 +299,7 @@ async function compare(run: RefRun, root: any) {
     const cur = rankItems(run.ref.ranking.items, run.ref.archFindings, ref.gaps);
     writeFileSync(path.join(outDir, 'ranked.json'), JSON.stringify(toDepgraph(cur, run.ref.archFindings), null, 2) + '\n');
     writeFileSync(path.join(outDir, 'ranking-input.json'), JSON.stringify(run.ref.ranking, null, 2) + '\n');
+    for (const c of cur) emit({ kind: 'point', phase: 'compare', action: 'compare.rank', parent_id: spanId(span), agent: 'comparer', target: c.locations[0]?.path, target_kind: 'file', result: { rank: c.rank, id: c.id, source: c.source, score: +c.score.toFixed(3), title: clip((c as any).title), arch_agent_ids: (c as any).arch_agent_ids ?? [], gap_ids: (c as any).gap_ids ?? [] } });
     writeFileSync(path.join(outDir, 'ranked.md'), rankedMarkdown(cur, run.ref.ranking.dropped, { repo: analysis.repoName, commit: analysis.commit, model: model.provider + '/' + model.id, archRun: path.basename(dir) }));
     const m = runMeta(); m.archRun = path.resolve(dir); writeFileSync(path.join(outDir, 'run.json'), JSON.stringify(m, null, 2) + '\n');
     span.end();
@@ -293,4 +326,4 @@ try {
         console.log('output: ' + outDir);
     }
 } catch (e) { if (!process.exitCode) process.exitCode = 1; console.error((e as Error).message); }
-finally { await tracing.shutdown(); }
+finally { closeTrace(); await tracing.shutdown(); }

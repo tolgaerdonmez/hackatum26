@@ -12,6 +12,7 @@
     var TOUCH_COLOR = {};
     TOUCH_COLOR[T.scan] = '#7dd3fc'; TOUCH_COLOR[T.lint] = '#fbbf24'; TOUCH_COLOR[T.violation] = '#f43f5e'; TOUCH_COLOR[T.read] = '#e9d5ff';
     TOUCH_COLOR[T.verdictOk] = '#ef4444'; TOUCH_COLOR[T.verdictKo] = '#34d399'; TOUCH_COLOR[T.finding] = '#fb923c'; TOUCH_COLOR[T.signal] = '#c084fc'; TOUCH_COLOR[T.fix] = '#fde047'; TOUCH_COLOR[T.agentFinding] = '#a78bfa';
+    TOUCH_COLOR[T.note] = '#f9a8d4'; TOUCH_COLOR[T.keep] = '#86efac'; TOUCH_COLOR[T.drop] = '#64748b'; TOUCH_COLOR[T.gap] = '#f472b6'; TOUCH_COLOR[T.rank] = '#f472b6';
     var GLOW_MS = 1400, VIOLATION_MS = 1700, SPEEDS = [0.5, 1, 2, 4, 8, 16, 32, 64];
 
     var $ = function (id) { return document.getElementById(id); };
@@ -269,9 +270,9 @@
             if (tt < gFrom || tt > real) continue;
             var ag = (disp - M.warp.toDisplay(tt)) / GLOW_MS;
             if (ag < 0 || ag > 1) continue;
-            var kind = S.touchK[i2], rad = r0 * (1.6 + 3.2 * ag) * (kind >= T.verdictOk ? 1.8 : 1);
+            var kind = S.touchK[i2], big = kind >= T.verdictOk && kind !== T.note && kind !== T.keep && kind !== T.drop, rad = r0 * (1.6 + 3.2 * ag) * (big ? 1.8 : 1);
             ctx.globalAlpha = (1 - ag) * (kind === T.scan ? 0.35 : 0.85);
-            ctx.strokeStyle = TOUCH_COLOR[kind] || '#fff'; ctx.lineWidth = kind >= T.verdictOk ? 2 : 1.2;
+            ctx.strokeStyle = TOUCH_COLOR[kind] || '#fff'; ctx.lineWidth = big ? 2 : 1.2;
             ctx.beginPath(); ctx.arc(sx(pos[2 * i2]), sy(pos[2 * i2 + 1]), rad, 0, 2 * Math.PI); ctx.stroke();
         }
         ctx.globalAlpha = 1;
@@ -280,6 +281,7 @@
         for (var i3 = 0; i3 < n; i3++) {
             var x3 = sx(pos[2 * i3]), y3 = sy(pos[2 * i3 + 1]);
             if (S.signal[i3] >= 0.35) { ctx.strokeStyle = 'rgba(192,132,252,' + (0.25 + 0.5 * S.signal[i3]).toFixed(2) + ')'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(x3, y3, r0 * 2.2, 0, 2 * Math.PI); ctx.stroke(); }
+            if (S.gap[i3]) { var rg = Math.max(4, r0 * 2.6); ctx.strokeStyle = '#f472b6'; ctx.lineWidth = 1.6; ctx.strokeRect(x3 - rg, y3 - rg, 2 * rg, 2 * rg); }
             if (S.finding[i3] && !S.verdict[i3]) { ctx.fillStyle = '#fb923c'; ctx.beginPath(); ctx.moveTo(x3, y3 - r0 * 2); ctx.lineTo(x3 + r0 * 1.6, y3); ctx.lineTo(x3, y3 + r0 * 2); ctx.lineTo(x3 - r0 * 1.6, y3); ctx.closePath(); ctx.globalAlpha = 0.8; ctx.fill(); ctx.globalAlpha = 1; }
             if (S.verdict[i3]) {
                 var ok = S.verdict[i3] === 1, rv = Math.max(5, r0 * 3);
@@ -312,6 +314,15 @@
             ctx.fillStyle = pv.ok ? '#ef4444' : '#10b981'; ctx.beginPath(); ctx.arc(mx, my, 6, 0, 2 * Math.PI); ctx.fill();
             ctx.fillStyle = '#fff'; ctx.font = 'bold 9px ui-sans-serif, system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
             ctx.fillText(pv.ok ? '!' : '✓', mx, my + 0.5); ctx.textBaseline = 'alphabetic';
+        });
+        // The reference swarm's ranked fixes: pink numbered pins, beside any Fix-first pin.
+        S.rankItems.forEach(function (f) {
+            if (f.fi < 0) return;
+            var x5 = sx(pos[2 * f.fi]) + 11, y5 = sy(pos[2 * f.fi + 1]) - 9, pop = Math.min(1, (disp - M.warp.toDisplay(f.t)) / 500), rr5 = 8 * (0.6 + 0.4 * ease(pop));
+            ctx.fillStyle = '#f472b6'; ctx.strokeStyle = '#0b0f17'; ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.arc(x5, y5, rr5, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+            ctx.fillStyle = '#2a0718'; ctx.font = 'bold 9.5px ui-sans-serif, system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.fillText(String(f.rank), x5, y5 + 0.5); ctx.textBaseline = 'alphabetic';
         });
         drawAgents(real);
         if (hover >= 0) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(sx(pos[2 * hover]), sy(pos[2 * hover + 1]), r0 * 2.5, 0, 2 * Math.PI); ctx.stroke(); }
@@ -458,10 +469,12 @@
         if (comp === 'lint-aggregator') { kv('tool runs', c.tools); kv('files w/ findings', F.num(c.filesWithFindings)); kv('findings', F.num(c.findings)); }
         if (comp === 'depgraph') { kv('files scanned', F.num(c.files)); kv('edges', F.num(c.edges)); kv('groups', c.groups); kv('violations', F.num(c.violations)); kv('steps', c.spans); kv('', ''); }
         if (comp === 'arch-agent' || comp === 'arch-reference') {
-            var act = S.agents.filter(function (a, k) { return a.active > 0 && M.agents[k] && M.events; }).length;
+            var act = S.agents.filter(function (a, k) { return a.active > 0 && M.agents[k].component === comp; }).length;
             kv('agents live', act); kv('tool calls', F.num(c.tools)); kv('LLM calls', F.num(c.llm));
-            kv('tokens', F.tokens(c.tokens)); kv('cost', F.usd(c.cost)); kv('verdicts', '<span style="color:#fca5a5">' + c.verdictsOk + '!</span> <span style="color:#86efac">' + c.verdictsKo + '✓</span>');
-            kv('findings', F.num(c.findings)); kv('violations', F.num(c.violations)); kv('', '');
+            kv('tokens', F.tokens(c.tokens)); kv('cost', F.usd(c.cost));
+            if (comp === 'arch-agent') kv('verdicts', '<span style="color:#fca5a5">' + c.verdictsOk + '!</span> <span style="color:#86efac">' + c.verdictsKo + '✓</span>');
+            if (comp === 'arch-agent') { kv('findings', F.num(c.findings)); kv('violations', F.num(c.violations)); kv('', ''); }
+            else { kv('notes', F.num(c.notes)); kv('Jev kept', F.num(c.kept)); kv('Jev dropped', F.num(c.dropped)); kv('gaps / ranked', F.num(c.gaps) + ' / ' + F.num(c.ranked)); }
         }
         var open = M.spans.some(function (s) { return s.component === comp && s.root && s.t0 <= real && (s.t1 === null || s.t1 >= real); });
         var started = M.spans.some(function (s) { return s.component === comp && s.t0 <= real; });
@@ -497,6 +510,9 @@
         var box = $('fixfirst');
         box.hidden = !items.length;
         if (items.length) box.querySelector('ol').innerHTML = items.map(function (f) { return '<li><span>' + escapeHtml(f.title || f.target || '') + '</span></li>'; }).join('');
+        var ranked = S.rankItems.slice().sort(function (a, b) { return a.rank - b.rank; }), rbox = $('ranked');
+        rbox.hidden = !ranked.length;
+        if (ranked.length) rbox.querySelector('ol').innerHTML = ranked.map(function (f) { return '<li><span>' + escapeHtml(f.title || '') + '</span> <em>' + escapeHtml(f.source || '') + '</em></li>'; }).join('');
         $('clock').innerHTML = '<b>' + clock(real) + '</b> / ' + clock(M.duration) + ' real · ' + clock(disp) + ' / ' + clock(M.warp.total) + ' replay';
         $('play').innerHTML = playing ? '&#x23F8;' : '&#x25B6;';
     }
@@ -516,6 +532,7 @@
         html.push('<span><span class="sw" style="background:#fb923c"></span>finding</span>');
         html.push('<span><span class="sw" style="background:#fde047"></span>Fix first</span>');
         html.push('<span><span class="sw" style="background:#c4b5fd"></span>agent</span>');
+        if (M.components.indexOf('arch-reference') >= 0) { html.push('<span><span class="ring" style="border-color:#f472b6;border-radius:2px"></span>reference gap</span>'); html.push('<span><span class="sw" style="background:#f472b6"></span>ranked fix</span>'); }
         $('legend').innerHTML = html.join('');
     }
 

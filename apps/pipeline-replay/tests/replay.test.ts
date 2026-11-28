@@ -37,8 +37,10 @@ test('the model orders events, keeps idle gaps short and stretches short key ste
     assert.ok(w.toDisplay(30600) - w.toDisplay(30500) >= 6999);
     const real = RM.buildModel(fixtureEvents(), null, { compress: false }).warp;
     assert.ok(real.toDisplay(28990) - real.toDisplay(30) >= 28960);
-    assert.equal(m.agents.length, 4);
+    assert.deepEqual([...m.agents].map((a: any) => a.name), ['reviewer:a', 'mapper:a', 'jev-filter', 'reducer', 'comparer']);
     assert.equal(m.agents[0].module, 0, 'reviewer:a reviews module a');
+    assert.equal(m.agents[1].module, 0, 'mapper:a maps module a (from its dispatch)');
+    assert.equal(m.agents[1].component, 'arch-reference');
 });
 
 test('the state at the end counts what the log holds, and seeking back gives the same state', () => {
@@ -52,8 +54,13 @@ test('the state at the end counts what the log holds, and seeking back gives the
     assert.equal(s.c['arch-agent'].tokens, 1200);
     assert.equal(s.c['arch-agent'].verdictsOk, 1);
     assert.equal(s.c['arch-agent'].tools, 1);
-    assert.equal(s.c['arch-reference'].tokens, 3500);
-    assert.ok(Math.abs(s.c['arch-reference'].cost - 0.004) < 1e-9);
+    // The mapper's model call and Jev's decision both count for arch-reference.
+    assert.equal(s.c['arch-reference'].tokens, 3900);
+    assert.ok(Math.abs(s.c['arch-reference'].cost - 0.0041) < 1e-9);
+    assert.equal(s.c['arch-reference'].llm, 2);
+    assert.deepEqual([s.c['arch-reference'].notes, s.c['arch-reference'].kept, s.c['arch-reference'].dropped, s.c['arch-reference'].gaps, s.c['arch-reference'].ranked], [1, 1, 0, 1, 1]);
+    assert.equal(s.gap[0], 1);
+    assert.equal(s.rankItems[0].rank, 1);
     assert.equal(s.verdict[0], 1);
     assert.equal(s.fix[0], 1);
     assert.equal(s.c['lint-aggregator'].elapsed, 29880);

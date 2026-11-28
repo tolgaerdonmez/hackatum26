@@ -27,7 +27,7 @@ function textOf(content: any): string {
 interface SessionSpans { agent?: Span; agentStart?: number; llm?: Span; llmStart?: number; tools: Map<string, Span> }
 
 /** Pipeline trace (pipeline-trace.ts): the phase of a session's events. */
-const phaseOf = (run: RunState) => (run.mode === 'rules' ? 'rules' : 'review');
+const phaseOf = (run: RunState) => (run as any).tracePhase ?? (run.mode === 'rules' ? 'rules' : 'review');
 const clip160 = (s: unknown) => (typeof s === 'string' && s.length > 160 ? s.slice(0, 160) + '…' : s);
 
 export default function tracingExtension(pi: ExtensionAPI) {
