@@ -5,7 +5,7 @@ import { parse as parseYaml, stringify as toYaml } from 'yaml';
 import { scan, trackedFiles } from './scan.js';
 import { defaultIgnorePath, IgnoreError, loadIgnore, matchIgnore, summariseIgnore, type IgnoreSpec } from './ignore.js';
 import { extractImports } from './imports/index.js';
-import { buildGroups, suggestFeatures } from './groups/index.js';
+import { buildGroups, parseFeatures, suggestFeatures, type DeclaredGroup } from './groups/index.js';
 import { emitViewer } from './viewer/emit.js';
 import { joinFindings, readFindings, type JoinResult } from './findings.js';
 import { buildArch, sourceBase } from './arch/index.js';
@@ -16,7 +16,7 @@ import type { RulesFile } from './arch/types.js';
 import { DEFAULT_SEEDS, runClusterings, type ClusterRuns } from './clustering/index.js';
 import { driftSnapshot, intendedGroupings, type DriftSnapshot } from './drift/index.js';
 import { assignModules, validateModules } from './modules.js';
-import type { FeaturesFile, Graph, Loc } from './types.js';
+import type { Graph, Loc } from './types.js';
 
 const USAGE = `Usage: npm run depgraph -- <repo> [options]
 
@@ -75,6 +75,11 @@ const name = path.basename(repoRoot);
 const outDir = path.resolve(opts.out ?? path.join('out', name));
 const featuresPath = opts.features ?? path.join('features', `${name}.yml`);
 if (opts.features && !existsSync(featuresPath)) fail(`features file not found: ${featuresPath}`);
+// Groups keep the file's order (first declared group wins), which a parsed object would lose for integer-like keys.
+let declared: DeclaredGroup[] | undefined;
+if (existsSync(featuresPath)) {
+    try { declared = parseFeatures(readFileSync(featuresPath, 'utf8')); } catch (e) { fail(`${featuresPath}: ${(e as Error).message}`); }
+}
 const rulesPath = opts.rules ?? path.join('rules', `${name}.yml`);
 if (opts.rules && !existsSync(rulesPath)) fail(`rules file not found: ${rulesPath}`);
 let rules: RulesFile | undefined;
@@ -127,7 +132,6 @@ const edges = imported.edges.filter((e) => kept.has(e.from) && kept.has(e.to));
 const unresolved = imported.unresolved.filter((u) => kept.has(u.from));
 const ignoredSummary = ignore ? summariseIgnore(ignore, tracked, scanned.filter((f) => !kept.has(f.id)).map((f) => ({ id: f.id, loc: f.loc.code })),
     imported.edges.filter((e) => kept.has(e.from) && !kept.has(e.to)).length) : undefined;
-const declared: FeaturesFile | undefined = existsSync(featuresPath) ? parseYaml(readFileSync(featuresPath, 'utf8')) : undefined;
 const grouped = time('groups', () => buildGroups(files, edges, declared));
 
 const totals: Graph['totals'] = { files: files.length, loc: { code: 0, comment: 0, blank: 0 }, languages: {} };

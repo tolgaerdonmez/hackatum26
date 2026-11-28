@@ -1,19 +1,57 @@
 import picomatch from 'picomatch';
+import { isMap, isNode, isScalar, parseDocument } from 'yaml';
 import type { FeaturesFile, FileNode } from '../types.js';
 import { cmp, nameKey, GENERIC_NAMES, slug, uniqueId, type State } from './util.js';
+
+/** One declared feature group, under its key in the features file. */
+export interface DeclaredGroup { key: string; name?: string; include: string[]; exclude?: string[] }
+
+/**
+ * Declared groups in a defined order. A `FeaturesFile` object cannot carry the file order: JavaScript lists
+ * integer-like keys (`"2024"`) before all others, so a features file read from YAML goes through `parseFeatures`,
+ * which keeps the order of the file. A plain object (tests, `suggestFeatures` output) is taken in `Object.entries`
+ * order; its groups are disjoint when it comes from `suggestFeatures`, so their order does not matter there.
+ */
+export type Declared = FeaturesFile | DeclaredGroup[];
+
+/** Reads a features file (YAML text) into its groups in file order. Throws on YAML errors such as duplicate keys. */
+export function parseFeatures(text: string): DeclaredGroup[] {
+    const doc = parseDocument(text);
+    if (doc.errors.length) throw doc.errors[0];
+    const groups = isMap(doc.contents) ? doc.contents.get('groups', true) : undefined;
+    if (groups == null || (isScalar(groups) && groups.value == null)) return [];
+    if (!isMap(groups)) throw new Error('features file: "groups" must be a map of group key to { name, include, exclude }');
+    return groups.items.map((pair) => {
+        const key = String(isScalar(pair.key) ? pair.key.value : pair.key);
+        const def = (isNode(pair.value) ? pair.value.toJS(doc) : pair.value) as FeaturesFile['groups'][string] | null;
+        return toGroup(key, def);
+    });
+}
+
+function toGroup(key: string, def: FeaturesFile['groups'][string] | null | undefined): DeclaredGroup {
+    return {
+        key,
+        ...(def?.name == null ? {} : { name: String(def.name) }),
+        include: (def?.include ?? []).map(String),
+        exclude: (def?.exclude ?? []).map(String),
+    };
+}
+
+function ordered(declared: Declared | undefined): DeclaredGroup[] {
+    if (!declared) return [];
+    if (Array.isArray(declared)) return declared;
+    return Object.entries(declared.groups ?? {}).map(([key, def]) => toGroup(key, def));
+}
 
 /**
  * Applies `features.yml`: every file goes to the first declared group (in file order) whose `include` matches and
  * whose `exclude` does not. Overlaps are reported in the evidence of both the winning and the losing group.
  */
-export function applyDeclared(files: FileNode[], declared: FeaturesFile | undefined, state: State): void {
-    const entries = Object.entries(declared?.groups ?? {});
+export function applyDeclared(files: FileNode[], declared: Declared | undefined, state: State): void {
     const opts = { dot: true };
-    const groups = entries.map(([key, def]) => {
-        const include = (def?.include ?? []).map(String);
-        const exclude = (def?.exclude ?? []).map(String);
+    const groups = ordered(declared).map(({ key, name: declaredName, include, exclude = [] }) => {
         const id = uniqueId(slug(key), state.drafts);
-        const name = def?.name ?? key;
+        const name = declaredName ?? key;
         state.drafts.set(id, {
             id,
             name,

@@ -62,6 +62,7 @@ checkout ──depgraph: scan, imports, groups ┴─> graph.json + graph-data.j
 
 Groups come from three sources, in this order of trust: a declared features file (`--features`, picomatch globs per group), directory names that recur across feature roots (for example `src/main/java/.../exam/` and `src/main/webapp/app/exam/`), and import-graph placement of leftovers.
 Leftover files are never grouped across feature roots, and the files of a separate package (a feature root no directory group reaches, such as a UI library) join only that package's group, so a library's component is not filed under the app feature that uses it most.
+A file matched by several declared groups goes to the first one in the features file; the groups keep the order of the YAML file, also for integer-like keys such as `"2024"` (which a plain JavaScript object would list first).
 Each run writes `features.suggested.yml` with the groups it found; copy it to `features/<repo>.yml` and edit it to fix the grouping.
 For Artemis there is no declared file yet, so all 41 groups are inferred (41 without the ignore file too).
 
