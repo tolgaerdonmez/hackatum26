@@ -5,10 +5,10 @@
  * Percentiles are repo-relative: pct(x) = share of the population with a value <= x; pctPos is the same but 0 for 0,
  * so "never changed" or "no findings" contributes nothing. The formulas per kind are in the README table.
  */
-import path from 'node:path';
 import type { Graph } from '../types.js';
 import type { CouplingPair, FixItem, MutualPair, RuleResult, Violation } from './types.js';
 import type { GroupingDrift } from '../drift/index.js';
+import { shortNames } from './names.js';
 
 export function percentiles(values: number[], include: (i: number) => boolean, positiveOnly: boolean): number[] {
     const pop: number[] = [];
@@ -21,7 +21,6 @@ export function percentiles(values: number[], include: (i: number) => boolean, p
 const mean = (xs: number[]): number => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : 0);
 const r4 = (x: number): number => Math.round(x * 10000) / 10000;
 const uniq = (xs: number[]): number[] => [...new Set(xs)];
-const base = (graph: Graph, f: number): string => path.posix.basename(graph.files[f].id);
 
 export interface FixInputs {
     prod: boolean[];
@@ -47,6 +46,8 @@ export interface FixInputs {
 }
 
 export function fixFirst(graph: Graph, x: FixInputs): FixItem[] {
+    const short = shortNames(graph.files.map((f) => f.id));
+    const base = (_: Graph, f: number): string => short(f);
     const isProd = (i: number): boolean => x.prod[i];
     const pRev = percentiles(x.revisions, isProd, true);
     const pCx = percentiles(x.complexity, isProd, false);

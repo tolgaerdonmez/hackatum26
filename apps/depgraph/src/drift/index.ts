@@ -32,6 +32,7 @@
  * clusters (at least `minClusterFiles` files, at least two non-kernel groups with `mixShare` each, reappear >=
  * `minStable`, from the reference run of the most stable algorithm). Each carries its evidence imports with lines.
  */
+import { shortNames } from '../arch/names.js';
 import type { ClusterGraph } from '../clustering/index.js';
 import { numberClusters } from '../clustering/partitions.js';
 import type { Graph } from '../types.js';
@@ -286,7 +287,7 @@ function groupingDrift(graph: Graph, cg: ClusterGraph, nodeFile: number[], runs:
     const NF = graph.files.length;
     const K = g.names.length;
     const R = runs.length;
-    const base = (f: number): string => graph.files[f].id.split('/').pop()!;
+    const base = shortNames(graph.files.map((f) => f.id));
     const name = (x: number): string => (x >= 0 ? (g.labels ?? g.names)[x] : 'no group');
 
     // ---------------------------------------------------------------- files

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { buildArch } from '../src/arch/index.js';
 import { classLevel } from '../src/arch/classlevel.js';
 import { fixFirst, percentiles } from '../src/arch/fixfirst.js';
+import { shortNames } from '../src/arch/names.js';
 import { bucketStarts, historyMetrics, NEW_FILE_WEIGHT, parseLog, renamedPath, type Commit } from '../src/arch/history.js';
 import { adjacency, declarationKind, graphMetrics, productionCode, propagationCost } from '../src/arch/metrics.js';
 import { checkRules, validateRules } from '../src/arch/rules.js';
@@ -322,4 +323,10 @@ test('history: the lines a file is created with count at a reduced weight in chu
     // 108 - (1 - 0.25) x 100 = 33: the creation counts a quarter, the later edit in full; an older file keeps its churn
     assert.deepEqual(h.churnScore, [33, 12]);
     assert.equal(h.meta.newFileWeight, NEW_FILE_WEIGHT);
+});
+
+test('shortNames: a repeated file name gets the shortest unique path suffix', () => {
+    const ids = ['apps/api/src/modules/announcements/repository.ts', 'apps/api/src/modules/events/repository.ts', 'apps/admin/src/lib/announcements.ts', 'a/x/index.ts', 'b/x/index.ts'];
+    const name = shortNames(ids);
+    assert.deepEqual(ids.map((_, i) => name(i)), ['announcements/repository.ts', 'events/repository.ts', 'announcements.ts', 'a/x/index.ts', 'b/x/index.ts']);
 });
