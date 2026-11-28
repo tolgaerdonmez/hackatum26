@@ -10,6 +10,6 @@ Closes #
 
 ## Checklist
 
-- [ ] Scope matches the linked issue
+- [ ] Scope matches the request (or the linked issue, if any)
 - [ ] Section indexes and links updated for added, moved or deleted docs
 - [ ] No secrets, credentials or API keys added

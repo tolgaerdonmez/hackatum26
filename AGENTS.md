@@ -41,19 +41,19 @@ Check every design and PR against these five criteria.
 `docs/` is the team's agreed source of truth and is kept tidy and indexed; `notes/` is a low-ceremony scratch space whose content may be incomplete or outdated.
 When a note becomes shared knowledge, move its substance into `docs/`.
 
-Reserved, not created yet (do not create them without a matching issue):
+Reserved, not created yet:
 
 - Shared libraries under `packages/`, each with its own README. Code changes start directly; OpenSpec is opt-in (see "Spec-driven development with OpenSpec" below).
 
 ## How we work
 
-1. Start from a GitHub issue. Pick an open one or create one with the task template (goal, acceptance criteria, relevant files).
-2. Work on a branch named `<issue-number>-<short-slug>`. Never push to `main`; never force-push a shared branch.
+1. Start directly from the request. Open a GitHub issue only when someone asks for one or the work needs tracking across people (use the task template: goal, acceptance criteria, relevant files).
+2. Work on a branch named `<short-slug>`, prefixed `<issue-number>-` only when an issue exists. Never push to `main`; never force-push a shared branch.
 3. Make small, focused commits with imperative subject lines (`Add meeting note for 2026-11-27`).
-4. Open a PR using the template, link the issue (`Closes #12`), and let a human review and merge it.
+4. Open a PR using the template (link the issue with `Closes #12` if one exists), and let a human review and merge it.
 5. When you add, move, rename or delete a doc, update the section index and every link to it in the same PR.
 6. Ask the human before deciding anything product- or scope-level (what to build, which repositories to analyze, tools or services, cost). Record agreed decisions as ADRs.
-7. Stay inside the task's scope. Mention unrelated problems you notice in the PR or a new issue instead of fixing them.
+7. Stay inside the task's scope. Mention unrelated problems you notice in the PR (open a new issue only if one is worth tracking) instead of fixing them.
 
 ## Spec-driven development with OpenSpec
 
