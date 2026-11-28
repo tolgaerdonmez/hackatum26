@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { clusterGraph, compareClusterings, type ClusterGraph } from '../src/clustering/index.js';
+import { clusterGraph, compareClusterings, detect, type ClusterGraph } from '../src/clustering/index.js';
 import { ari, composition, modularity, nmi, numberClusters, stability, type WEdge } from '../src/clustering/partitions.js';
 import { toViewerData } from '../src/viewer/emit.js';
 import { makeGraph, type FileSpec } from './fixtures/build.js';
@@ -152,4 +152,24 @@ test('viewer data carries the clustering block', () => {
     const data = toViewerData(graph);
     assert.equal(data.clustering?.algorithms.length, 2);
     assert.equal(data.clustering?.algorithms[0].membership.length, data.files.path.length);
+});
+
+test('Leiden reaches the modularity of Louvain on a ring of cliques', () => {
+    // 8 cliques of 5 nodes in a ring, each joined to the next by one edge: the best split is one cluster per clique.
+    const size = 5, count = 8;
+    const nodes = Array.from({ length: size * count }, (_, i) => `n${String(i).padStart(3, '0')}`);
+    const edges: WEdge[] = [];
+    for (let c = 0; c < count; c++) {
+        for (let i = 0; i < size; i++) for (let j = i + 1; j < size; j++) edges.push([c * size + i, c * size + j, 1]);
+        edges.push([c * size + size - 1, ((c + 1) % count) * size, 1]);
+    }
+    edges.sort((x, y) => Math.min(x[0], x[1]) - Math.min(y[0], y[1]) || Math.max(x[0], x[1]) - Math.max(y[0], y[1]));
+    const cg: ClusterGraph = { nodes, edges: edges.map(([u, v, w]) => [Math.min(u, v), Math.max(u, v), w] as WEdge), groups: nodes.map(() => null), unconnected: 0 };
+    const seeds = [1, 2, 3, 4, 5];
+    const best = (labellings: number[][]) => Math.max(...labellings.map((l) => modularity(nodes.length, cg.edges, l)));
+    const louvain = best(detect('louvain', cg, seeds));
+    const leiden = detect('leiden', cg, seeds);
+    assert.ok(best(leiden) >= louvain - 0.01, `leiden ${best(leiden)} vs louvain ${louvain}`);
+    // every run keeps each clique together
+    for (const l of leiden) for (let c = 0; c < count; c++) assert.equal(new Set(l.slice(c * size, (c + 1) * size)).size, 1);
 });
