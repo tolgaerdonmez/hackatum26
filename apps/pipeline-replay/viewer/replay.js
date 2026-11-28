@@ -82,14 +82,14 @@
 
     function onFiles(list) {
         var files = Array.from(list), traceFile = null, graphFile = null;
-        files.forEach(function (f) { if (/\.jsonl$/i.test(f.name)) traceFile = f; else if (/\.json$/i.test(f.name)) graphFile = f; });
+        files.forEach(function (f) { if (/\.jsonl(\.gz)?$/i.test(f.name)) traceFile = f; else if (/\.json(\.gz)?$/i.test(f.name)) graphFile = f; });
         if (!traceFile) { alert('Pick a trace.jsonl (and optionally depgraph\'s graph.json).'); return; }
-        var read = function (f) { return new Promise(function (ok, no) { var r = new FileReader(); r.onload = function () { ok(r.result); }; r.onerror = no; r.readAsText(f); }); };
+        var read = function (f) { return /\.gz$/i.test(f.name) ? new Response(f.stream().pipeThrough(new DecompressionStream('gzip'))).text() : f.text(); };
         Promise.all([read(traceFile), graphFile ? read(graphFile) : Promise.resolve(null)]).then(function (x) {
             var events = RM.parseJsonl(x[0]);
             var graph = x[1] ? JSON.parse(x[1]) : null;
             if (graph && !Array.isArray(graph.files)) graph = null;
-            if (graph && graph.files.length && typeof graph.files[0] === 'object') graph = RM.compactGraph(graph);
+            if (graph) graph = RM.compactGraph(graph);
             load({ runId: events[0] && events[0].run_id, events: events, graph: graph });
         }).catch(function (e) { alert('Could not load: ' + e.message); });
     }

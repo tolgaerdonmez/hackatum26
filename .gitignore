@@ -45,3 +45,6 @@ references/
 
 # Output of the one-command analysis
 apps/pipeline/out/
+
+# Replay pages packed from the committed pipeline traces
+apps/pipeline-replay/traces/*/replay/

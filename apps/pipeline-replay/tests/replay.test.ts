@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { gzipSync } from 'node:zlib';
 import { SpanStatusCode } from '@opentelemetry/api';
 import { exportToPhoenix, toReadableSpans, traceIdOf } from '../src/otel.ts';
 import { pack, replayModel } from '../src/pack.ts';
@@ -116,6 +117,19 @@ test('the export posts OTLP protobuf to /v1/traces', async () => {
     assert.equal(got.url, '/v1/traces');
     assert.equal(got.type, 'application/x-protobuf');
     assert.ok(got.bytes > 500);
+});
+
+test('pack reads a gzipped trace and a gzipped compact graph, as committed in traces/', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'pr-gz-'));
+    const trace = path.join(dir, 'trace.jsonl.gz'), graph = path.join(dir, 'graph.json.gz');
+    const compact = replayModel().compactGraph(fixtureGraph());
+    writeFileSync(trace, gzipSync(fixtureEvents().map((e) => JSON.stringify(e)).join('\n') + '\n'));
+    writeFileSync(graph, gzipSync(JSON.stringify(compact)));
+    pack({ trace, graph, out: path.join(dir, 'replay') });
+    const js = readFileSync(path.join(dir, 'replay', 'replay-data.js'), 'utf8');
+    const data = JSON.parse(js.replace(/^window\.REPLAY_DATA = /, '').replace(/;\n$/, ''));
+    assert.equal(data.events.length, fixtureEvents().length);
+    assert.deepEqual(data.graph, JSON.parse(JSON.stringify(compact)));
 });
 
 test('pack writes a page that opens from disk with the data inlined', () => {

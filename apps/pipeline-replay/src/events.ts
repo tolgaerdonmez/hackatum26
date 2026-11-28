@@ -5,6 +5,7 @@
  */
 import { closeSync, openSync, readFileSync, writeSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
+import { gunzipSync } from 'node:zlib';
 
 export const SCHEMA_VERSION = 1;
 export const KINDS = ['start', 'end', 'point'] as const;
@@ -55,8 +56,14 @@ export interface TraceEvent {
 }
 
 /** Reads a JSONL event log; a line that is not JSON fails with its line number. */
+/** A text file, gunzipped when it holds gzip data (the committed traces/). */
+export function readText(file: string): string {
+    const data = readFileSync(file);
+    return (data[0] === 0x1f && data[1] === 0x8b ? gunzipSync(data) : data).toString('utf8');
+}
+
 export function readEvents(file: string): TraceEvent[] {
-    return parseEvents(readFileSync(file, 'utf8'), file);
+    return parseEvents(readText(file), file);
 }
 
 export function parseEvents(text: string, name = 'log'): TraceEvent[] {
