@@ -594,7 +594,7 @@ details.rulegrp[open] .rn { color: var(--text); }
 
 /* ---------- clustering cross-check (clusters.js) ---------- */
 table.cltab td .rng { display: block; color: var(--faint); font-size: 10.5px; white-space: nowrap; }
-table.cltab td.l { text-align: left; color: var(--muted); }
+table.cltab td.l { text-align: left; }
 table.t tr.on td { background: var(--accent-soft); }
 .seg.clseg { margin: 14px 0 2px; }
 .seg.clseg button { padding: 4px 12px; color: var(--muted); }
@@ -615,3 +615,22 @@ button.ghost.on { color: var(--text); border-color: var(--accent); box-shadow: i
 .legend .li small { color: var(--faint); margin-left: 3px; }
 .legend .li.note { color: var(--faint); flex-basis: 100%; white-space: normal; }
 .legend .li .clsw { margin-right: 0; }
+.clpick { display: flex; align-items: center; gap: 10px; margin: 10px 0 4px; flex-wrap: wrap; }
+.clpick > span { color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; min-width: 54px; }
+.clpick .seg.clseg { margin: 0; }
+.clmatrix { overflow-x: auto; margin: 10px 0 4px; border: 1px solid var(--line); border-radius: 6px; }
+.clmatrix table { border-collapse: collapse; font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.clmatrix th, .clmatrix td { border: 1px solid #1d2229; padding: 0; }
+.clmatrix th.corner { font-weight: 400; color: var(--faint); text-align: left; padding: 4px 6px; vertical-align: bottom; min-width: 120px; font-size: 10px; }
+.clmatrix th.vh { height: 96px; width: 28px; min-width: 28px; vertical-align: bottom; font-weight: 400; color: var(--muted); }
+.clmatrix th.vh span { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; display: inline-block; padding: 4px 0; max-height: 90px; overflow: hidden; text-overflow: ellipsis; }
+.clmatrix th.vh .clsw { display: block; margin: 2px auto 4px; width: 8px; height: 8px; }
+.clmatrix th.rh { text-align: left; font-weight: 400; color: var(--text); padding: 2px 6px; white-space: nowrap; cursor: pointer; max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.clmatrix th.rh small { color: var(--faint); margin-left: 6px; }
+.clmatrix th.rh:hover { background: var(--raise); }
+.clmatrix td { width: 28px; min-width: 28px; height: 20px; text-align: center; color: #eef3fa; }
+.clmatrix td.cell { cursor: pointer; }
+.clmatrix td.cell:hover { outline: 1px solid #ffffff; outline-offset: -1px; }
+.clmatrix td.best { box-shadow: inset 0 0 0 1.5px #f2f4f7; }
+.clmatrix td.z { background: transparent; }
+table.cltab td.l { text-align: left; }

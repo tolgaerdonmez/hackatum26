@@ -26,7 +26,7 @@ import louvainModule from 'graphology-communities-louvain';
 import createGraph from 'ngraph.graph';
 import { detectClusters } from 'ngraph.leiden';
 import { mulberry32 } from '../groups/util.js';
-import type { ClusteringAlgorithm, ClusteringResult, Edge, Graph } from '../types.js';
+import type { ClusteringAlgorithm, ClusteringResult, Edge, Graph, GroupingPair, GroupingSummary } from '../types.js';
 import { ari, composition, modularity, nmi, numberClusters, round, spread, stability, type WEdge } from './partitions.js';
 
 // Same CommonJS default-export workaround as groups/attach.ts.
@@ -162,6 +162,43 @@ function notRun(algorithm: Algorithm, status: 'skipped' | 'failed', reason: stri
     };
 }
 
+/** One grouping of the clustered nodes: a label per node, null = the node has no group in it. */
+export interface NodeGrouping {
+    id: GroupingSummary['id'];
+    kind: GroupingSummary['kind'];
+    name: string;
+    labels: (string | null)[];
+}
+
+/**
+ * Summaries of the groupings and their pairwise agreement (NMI, ARI) over the nodes labelled in both.
+ * Modularity counts every unlabelled node as a group of its own.
+ */
+export function compareGroupings(cg: ClusterGraph, groupings: NodeGrouping[]): { groupings: GroupingSummary[]; pairs: GroupingPair[] } {
+    const n = cg.nodes.length;
+    const summaries = groupings.map((g) => {
+        const labelled = g.labels.filter((l) => l !== null);
+        return {
+            id: g.id, kind: g.kind, name: g.name,
+            groups: new Set(labelled).size,
+            labelled: labelled.length,
+            modularity: round(modularity(n, cg.edges, g.labels.map((l, i) => l ?? `\0${i}`))),
+        };
+    });
+    const pairs: GroupingPair[] = [];
+    for (let i = 0; i < groupings.length; i++) {
+        for (let j = i + 1; j < groupings.length; j++) {
+            const a: string[] = [], b: string[] = [];
+            groupings[i].labels.forEach((la, k) => {
+                const lb = groupings[j].labels[k];
+                if (la !== null && lb !== null) { a.push(la); b.push(lb); }
+            });
+            pairs.push({ a: groupings[i].id, b: groupings[j].id, files: a.length, nmi: round(nmi(a, b)), ari: round(ari(a, b)) });
+        }
+    }
+    return { groupings: summaries, pairs };
+}
+
 /** Clusters the graph's files and compares the result with its feature groups. Deterministic for a given graph. */
 export function compareClusterings(graph: Graph, opts: ClusterOptions = {}): ClusteringResult {
     const seedCount = opts.seeds ?? DEFAULT_SEEDS;
@@ -185,10 +222,21 @@ export function compareClusterings(graph: Graph, opts: ClusterOptions = {}): Clu
         }
     });
     const totalWeight = cg.edges.reduce((s, [, , w]) => s + w, 0);
+    const nodeFile = cg.nodes.map((id) => fileIndex.get(id)!);
+    const groupings: NodeGrouping[] = [];
+    for (const a of algorithms) {
+        if (a.status !== 'ok') continue;
+        groupings.push({ id: a.algorithm, kind: 'calculated', name: a.algorithm === 'louvain' ? 'Louvain clusters' : 'Leiden clusters', labels: nodeFile.map((f) => `#${a.membership[f]}`) });
+    }
+    if (graph.modules) groupings.push({ id: 'modules', kind: 'declared', name: 'Developer modules', labels: nodeFile.map((f) => graph.modules!.assignment[f]) });
+    groupings.push({ id: 'features', kind: 'features', name: 'Feature groups', labels: cg.groups });
+    const compared = compareGroupings(cg, groupings);
     return {
         scope: { tests, kinds: KINDS, seeds },
         graph: { nodes: cg.nodes.length, edges: cg.edges.length, totalWeight, unconnected: cg.unconnected, grouped: cg.groups.filter((g) => g !== null).length },
         groups: { count: new Set(cg.groups.filter((g) => g !== null)).size, modularity: round(modularity(cg.nodes.length, cg.edges, groupLabels)) },
         algorithms,
+        groupings: compared.groupings,
+        pairs: compared.pairs,
     };
 }

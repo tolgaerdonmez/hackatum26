@@ -1,0 +1,18 @@
+# Modules the Artemis developers declare (ls1intum/Artemis). Format: modules/README.md.
+# Same module regex convention as the module-access rule in rules/artemis.yml (named group `module`).
+source:
+  file: src/test/java/de/tum/cit/aet/artemis/shared/architecture/module/AbstractModuleAccessArchitectureTest.java
+  line: 31
+  quote: "a module is a package directly below de.tum.cit.aet.artemis; classes outside it may use only its api, domain and dto packages"
+note: >-
+  Server modules are the packages directly below de.tum.cit.aet.artemis, as in the module architecture tests; the client
+  mirrors them as folders below src/main/webapp/app, so a server package and a client folder with the same name are one
+  module. Client-only folders (foundation, shared-ui, openapi, ...) are modules of their own. Files directly in the root
+  package or the app folder belong to no module.
+modules:
+  - name: server
+    scope: ["src/main/java/de/tum/cit/aet/artemis/**", "src/test/java/de/tum/cit/aet/artemis/**"]
+    module: '^src/(?:main|test)/java/de/tum/cit/aet/artemis/(?<module>[^/]+)/'
+  - name: client
+    scope: ["src/main/webapp/app/**"]
+    module: '^src/main/webapp/app/(?<module>[^/]+)/'

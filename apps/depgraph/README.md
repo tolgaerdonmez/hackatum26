@@ -21,11 +21,12 @@ npm run depgraph -- --help
 | `<repo>` | Git checkout to analyse (default: current directory) |
 | `--out <dir>` | Output directory (default `out/<repo name>/`, git-ignored) |
 | `--features <file>` | Declared feature groups as YAML (default `features/<repo name>.yml` when it exists) |
+| `--modules <file>` | The developers' declared modules as YAML ([format](modules/README.md); default `modules/<repo name>.yml` when it exists); adds them to the [groupings comparison](#clustering-cross-check) |
 | `--findings <file>` | `findings.json` of the [lint aggregator](../lint-aggregator/README.md); adds the findings layer |
 | `--seeds <n>` | Runs per algorithm for the [clustering cross-check](#clustering-cross-check) (default 5) |
 | `--no-clustering` | Skip the clustering cross-check |
 
-The output directory gets `graph.json`, `features.suggested.yml` and the viewer (`index.html`, `app.js`, `quality.js`, `lenses.js`, `clusters.js`, `styles.css`, `cytoscape.min.js`, `graph-data.js`).
+The output directory gets `graph.json`, `features.suggested.yml` and the viewer (`index.html`, `app.js`, `quality.js`, `lenses.js`, `groupings.js`, `clusters.js`, `styles.css`, `cytoscape.min.js`, `graph-data.js`).
 Open `index.html` directly from disk; it needs no server or network.
 The output is deterministic: the same checkout and findings file give byte-identical files.
 
@@ -73,13 +74,15 @@ It answers the question behind issue #8; the architecture research found such gr
 - **Reference grouping**: the run with the highest modularity (lowest seed on ties). Its clusters are numbered 1, 2, ... by size and described both ways: which groups each cluster mixes, and how each group is split over clusters. `membership` gives each file's cluster (0 = not clustered), aligned with `graph.files`.
 
 The result is deterministic: the same graph gives the same `graph.clustering`.
-In the viewer, the **Clusters** button (key `C`) switches the graph to cluster colours until it is closed again (Close, `C` or Escape), which restores the lens colours:
+With a modules file (`modules/<repo>.yml`, [format](modules/README.md)) the developers' declared modules are a third grouping of the same files, and every pair of groupings is compared (NMI and ARI over the files in both, stored as `clustering.groupings` and `clustering.pairs`).
 
-- Each cluster has a colour (the 12 largest get their own colour, smaller ones share grey; a legend lists them). In the group overview every feature group is drawn as a pie of the clusters its files fall into, so a group the code itself keeps together is one colour and a split group is several. Inside an opened group, files take their cluster's colour and folders are pies; files without dependencies are dashed and grey.
-- The panel starts with a plain-language explanation, then the comparison table (choosing a row or tab switches between Louvain and Leiden), the clusters with the groups they mix, how each group is split and the per-seed runs.
-- Clicking a cluster highlights it: each node shows its share of files in that cluster and nodes without any are faded. Clicking a group selects it and its panel describes the split, with the same proportions as its pie.
+In the viewer, the **Groupings** button (key `C`) opens the comparison and colours the graph until it is closed again (Close, `C` or Escape), which restores the lens colours:
 
-Group and file panels name their clusters, and the repository summary has the headline numbers.
+- **Colour the graph by** Louvain clusters, Leiden clusters, developer modules or feature groups, on the same layout. In the group overview every feature group is drawn as a pie of the groups its files belong to in the chosen grouping, so flipping between groupings shows where they disagree; inside an opened group, files take their group's colour and folders are pies. The 12 largest groups get their own colour (a legend lists them), smaller ones share grey; files that are not compared (no dependencies) are dashed and grey.
+- The panel starts with a plain-language explanation, then how much each pair of groupings agrees, the groupings with their group counts and modularity, and a matrix of where the files of one grouping go in another (rows and columns can be any grouping; picking a pair in the agreement table maps that pair). Clicking a cell or a row name lights up those files on the graph: each node shows its share of them and the rest fade.
+- A cluster, module or group chip anywhere in the panels opens the same highlight, with where those files sit in every grouping.
+
+Group and file panels list the groups of each grouping they fall into, and the repository summary has the headline numbers.
 The test and edge-kind filters do not change these numbers.
 
 Artemis `d8fc451` (5 seeds):
@@ -92,6 +95,18 @@ Artemis `d8fc451` (5 seeds):
 | Java only, 4,304 files | Feature groups | 32 | 0.47 | - | - | - |
 | | Louvain | 20 | 0.58 | 0.55 (0.53 to 0.57) | 0.29 | 0.55 (0.43 to 0.82) |
 | | Leiden | 24 | 0.56 | 0.54 (0.52 to 0.55) | 0.30 | 0.43 (0.37 to 0.52) |
+
+The three groupings of the same 8,681 files (all languages):
+
+| Pair | NMI | ARI |
+| --- | ---: | ---: |
+| Louvain clusters and developer modules | 0.38 | 0.08 |
+| Louvain clusters and feature groups | 0.41 | 0.08 |
+| Leiden clusters and developer modules | 0.36 | 0.12 |
+| Developer modules and feature groups | 1.00 | 1.00 |
+| Louvain and Leiden clusters | 0.61 | 0.27 |
+
+On Artemis the inferred feature groups reproduce the developer modules wherever both apply (8,282 files): both come from the folder names that recur in the server packages and the client folders. The feature groups add groups for code outside the declared modules (scripts, docs, unassigned files).
 
 On the Java server the numbers match the research (about 20 Louvain communities, NMI about 0.5, seed-to-seed ARI well below 1); groups such as `exercise` and `assessment`, or `atlas` and `lecture`, land in one cluster.
 On the whole repository the clusters separate server and client code of a feature, which the feature groups join on purpose, so NMI is lower there.
@@ -164,4 +179,4 @@ npm run typecheck
 npm test
 ```
 
-`tests/findings.test.ts` covers the join, coverage, commit check and validation; `tests/quality.test.ts` covers the analytics on small hand-built fixtures in `tests/fixtures/`; `tests/clustering.test.ts` covers NMI, ARI, modularity, stability and composition on synthetic partitions and graphs, and both algorithms on two joined cliques.
+`tests/findings.test.ts` covers the join, coverage, commit check and validation; `tests/quality.test.ts` covers the analytics on small hand-built fixtures in `tests/fixtures/`; `tests/clustering.test.ts` covers NMI, ARI, modularity, stability and composition on synthetic partitions and graphs, and both algorithms on two joined cliques; `tests/groupings.test.ts` covers the declared-module mapping, the pairwise comparison of groupings and the viewer's cross table (`groupings.js`).
