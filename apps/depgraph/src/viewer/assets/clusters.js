@@ -260,10 +260,28 @@
       'The table below shows how well each pair agrees (1 = identical, about 0 = unrelated), and the matrix shows where the files of one grouping go in another; click a cell to light up those files.',
     ].join(' ');
 
+    const pairName = (id) => (summary.get(id) ? summary.get(id).name : id);
     function pairsTable() {
-      const name = (id) => (summary.get(id) ? summary.get(id).name : id);
-      const rows = C.pairs.map((p) => `<tr class="click${(rowsBy === p.a && colsBy === p.b) || (rowsBy === p.b && colsBy === p.a) ? ' on' : ''}" data-act="cl-pair" data-a="${p.a}" data-b="${p.b}"><td class="l">${esc(name(p.a))} ↔ ${esc(name(p.b))}</td><td>${f2(p.nmi)}</td><td>${f2(p.ari)}</td><td>${fmt(p.files)}</td></tr>`).join('');
-      return `<table class="t cltab"><thead><tr><th>Pair</th><th>NMI</th><th>ARI</th><th>Files</th></tr></thead><tbody>${rows}</tbody></table>`;
+      const rows = C.pairs.map((p) => {
+        // two groupings that agree by construction (for example both cut at the same folder level) are not evidence
+        const bc = p.byConstruction ? `<span class="bycon" title="${esc(p.byConstruction)} (NMI ${f2(p.nmi)}, ARI ${f2(p.ari)})">same by construction</span>` : '';
+        const nums = p.byConstruction ? '<td class="m">–</td><td class="m">–</td>' : `<td>${f2(p.nmi)}</td><td>${f2(p.ari)}</td>`;
+        return `<tr class="click${(rowsBy === p.a && colsBy === p.b) || (rowsBy === p.b && colsBy === p.a) ? ' on' : ''}" data-act="cl-pair" data-a="${p.a}" data-b="${p.b}"><td class="l">${esc(pairName(p.a))} ↔ ${esc(pairName(p.b))}${bc}</td>${nums}<td>${fmt(p.files)}</td></tr>`;
+      }).join('');
+      const bc = C.pairs.filter((p) => p.byConstruction);
+      return `<table class="t cltab"><thead><tr><th>Pair</th><th>NMI</th><th>ARI</th><th>Files</th></tr></thead><tbody>${rows}</tbody></table>`
+        + bc.map((p) => `<div class="note bycon">${esc(pairName(p.a))} and ${esc(pairName(p.b))} are the same by construction: ${esc(p.byConstruction)}. Their agreement says nothing about either.</div>`).join('');
+    }
+    /** Seed-to-seed stability: mean and minimum pairwise ARI, and the cluster count over seeds. */
+    function seedsText(a) {
+      const counts = (a.runs || []).map((r) => r.clusters);
+      const lo = counts.length ? Math.min(...counts) : a.clusters, hi = counts.length ? Math.max(...counts) : a.clusters;
+      const ari = a.stability && a.stability.ari;
+      return {
+        clusters: `${fmt(a.clusters)}${lo !== hi ? ` <span class="rng" title="cluster count over ${counts.length} seeds">${fmt(lo)}–${fmt(hi)}</span>` : ''}`,
+        ari: ari ? `${f2(ari.mean)} <span class="rng" title="lowest agreement between two seeds">min ${f2(ari.min)}</span>` : '-',
+        plain: `${fmt(lo)}${lo !== hi ? `–${fmt(hi)}` : ''} clusters over ${counts.length || 1} seeds${ari ? `, seed-to-seed ARI ${f2(ari.mean)} (min ${f2(ari.min)})` : ''}`,
+      };
     }
     function groupingsTable() {
       const rows = C.groupings.map((g) => `<tr class="click${g.id === (boxed() ? paneG[0] : colourBy) ? ' on' : ''}" data-act="cl-colour" data-g="${g.id}"><td class="l">${esc(g.name)}</td><td>${fmt(g.groups)}</td><td>${f2(g.modularity)}</td><td>${fmt(g.labelled)}</td></tr>`).join('');
@@ -320,7 +338,7 @@
       const cg = boxed() ? gr(paneG.find((id) => gr(id).kind === 'calculated') || firstCalc) : gr(colourBy);
       const calc = cg.kind === 'calculated' ? cg.alg : okAlgs[0];
       const algRows = C.algorithms.map((a) => (a.status === 'ok'
-        ? `<tr><td class="l">${a.algorithm === 'louvain' ? 'Louvain' : 'Leiden'}</td><td>${fmt(a.clusters)}</td><td>${range(a.vsGroups.nmi)}</td><td>${range(a.stability && a.stability.ari)}</td></tr>`
+        ? `<tr><td class="l">${a.algorithm === 'louvain' ? 'Louvain' : 'Leiden'}</td><td>${seedsText(a).clusters}</td><td>${range(a.vsGroups.nmi)}</td><td>${seedsText(a).ari}</td></tr>`
         : `<tr><td class="l">${a.algorithm}</td><td colspan="3" class="l">${esc(a.status)}: ${esc(a.reason)}</td></tr>`)).join('');
       setPanel(`
         <div class="head"><div><h1>Compare groupings</h1><div class="sub">${GR.length} groupings of the same ${fmt(C.graph.nodes)} files</div></div></div>
@@ -341,7 +359,7 @@
         ${calc ? `<h2>${calc.algorithm === 'louvain' ? 'Louvain' : 'Leiden'} clusters <span>largest first; click one to highlight it</span></h2><div class="list">${clusterList(calc)}</div>` : ''}
         <h2>Seeds <span>the calculated clusters change between seeds</span></h2>
         <table class="t"><thead><tr><th>Algorithm</th><th>Clusters</th><th>NMI vs feature groups</th><th>Seed-to-seed ARI</th></tr></thead><tbody>${algRows}</tbody></table>
-        <div class="note">The reference run (highest modularity of ${C.scope.seeds.length} seeds) is drawn. Seed-to-seed ARI 1 = the clusters do not change between seeds.</div>`);
+        <div class="note">The reference run (highest modularity of ${C.scope.seeds.length} seeds) is drawn; Clusters is its count, then the range over the seeds. Seed-to-seed ARI is the mean over every pair of seeds, then the lowest pair; 1 = the clusters do not change between seeds.</div>`);
     }
 
     /** Panel for a set of highlighted files: where they sit in every grouping, and the largest files. */
@@ -418,9 +436,10 @@
     }
 
     function summaryHTML() {
-      const p = C.pairs.map((x) => `${(summary.get(x.a) || {}).name} ↔ ${(summary.get(x.b) || {}).name}: NMI ${f2(x.nmi)}`).slice(0, 3);
+      const p = C.pairs.slice(0, 3).map((x) => `${pairName(x.a)} ↔ ${pairName(x.b)}: ${x.byConstruction ? 'same by construction' : 'NMI ' + f2(x.nmi)}`);
+      const seeds = okAlgs.map((a) => `${a.algorithm === 'louvain' ? 'Louvain' : 'Leiden'}: ${seedsText(a).plain}`);
       return `<h2>Groupings <span>calculated, declared and feature groups</span></h2>
-        <div class="note">${esc(p.join(' · '))}</div>
+        <div class="note">${esc(p.join(' · '))}</div>${seeds.length ? `<div class="note">${esc(seeds.join(' · '))}</div>` : ''}
         <div class="actions"><button class="btn" data-act="cl-open">Compare groupings on the graph</button></div>`;
     }
 

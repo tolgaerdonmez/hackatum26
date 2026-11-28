@@ -764,6 +764,10 @@ table.cltab td.l { text-align: left; }
 .mprob .score { color: var(--faint); font-size: 11px; margin-left: auto; }
 .mbody .showmore { margin-top: 12px; }
 @media (max-width: 760px) { .mhead { padding: 10px 16px; } .mbody { padding: 14px 16px 30px; } .mfilter { margin-left: 0; } .mfilter input { width: 200px; } }
+table.t td .rng { display: block; color: var(--faint); font-size: 10.5px; white-space: nowrap; }
+table.cltab td .bycon { display: block; color: var(--muted); font-style: italic; font-size: 11px; cursor: help; }
+table.cltab td.m { color: var(--faint); }
+.note.bycon { margin-top: 4px; }
 .list .it .cname { color: var(--muted); font-weight: 400; margin-left: 4px; }
 /* ---------- generated code and non-feature buckets ---------- */
 .badge.gen { color: #b8c0c9; border-color: #5f6873; border-style: dashed; }
