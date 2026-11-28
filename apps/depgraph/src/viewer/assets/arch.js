@@ -524,6 +524,7 @@
         const p = new URLSearchParams(location.hash.replace(/^#/, ''));
         p.set('lens', st.lens);
         if (on()) p.set('metric', AC.metric); else p.delete('metric');
+        if (S.hideTests) p.delete('tests'); else p.set('tests', 'show');  // tests are hidden by default
         const h = '#' + p.toString();
         if (location.hash !== h) { try { history.replaceState(null, '', h); } catch (e) { location.replace(h); } }
       }, 120);

@@ -1047,7 +1047,7 @@
       if (st.backends.length < M.backends.length) p.set('be', st.backends.join(',') || 'none');
       if (st.cats.length < M.categories.length) p.set('cat', st.cats.join(',') || 'none');
       if (st.repo) p.set('repo', '1');
-      if (S.hideTests) p.set('tests', 'hide');
+      if (!S.hideTests) p.set('tests', 'show');  // tests are hidden by default
       if (S.kinds.some((k) => !k)) p.set('kinds', KINDS.filter((k, i) => S.kinds[i]).join(',') || 'none');
       if (S.view === 'group' && ctx.GV) p.set('open', G[ctx.GV.gi].id);
       const s = selToken();
@@ -1070,7 +1070,7 @@
     st.repo = H.get('repo') === '1' && hasRepo;
     if (H.get('depth') === '1' || H.get('depth') === '2') st.depth = +H.get('depth');
     st.rule = ruleKeyFrom(H.get('rule'));
-    if (H.get('tests') === 'hide') { S.hideTests = true; const cb = $('hideTests'); if (cb) cb.checked = true; }
+    // tests: app.js reads the hash ("tests=show"; hidden otherwise) before the lenses are created
     if (H.get('kinds') != null) {
       const ks = list(H.get('kinds'), KINDS);
       KINDS.forEach((k, i) => { S.kinds[i] = ks.indexOf(k) >= 0; });
