@@ -1,0 +1,118 @@
+import { copyFileSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { ViewerFindings } from '../findings.js';
+import type { Graph } from '../types.js';
+
+const KINDS = ['import', 'template', 'http'] as const;
+
+/**
+ * Compact, column-oriented form of the graph for the browser.
+ * File paths and import specifiers are interned once; edges reference them by index.
+ * The viewer (assets/app.js) decodes this into typed arrays at load; assets/quality.js analyses the findings block.
+ * v2 added the optional `findings` block (present only when built with --findings); everything else is as in v1.
+ */
+export interface ViewerData {
+    v: 2;
+    repo: Graph['repo'];
+    totals: Graph['totals'];
+    cycles: string[][];
+    unresolved: { internal: number; external: number };
+    groups: { id: string; name: string; source: 'declared' | 'inferred'; evidence: string[]; metrics: Graph['groups'][number]['metrics'] }[];
+    langs: string[];
+    files: { path: string[]; lang: number[]; code: number[]; comment: number[]; blank: number[]; test: number[]; group: number[] };
+    kinds: readonly string[];
+    specs: string[];
+    edges: { from: number[]; to: number[]; kind: number[]; line: number[]; spec: number[] };
+    findings?: ViewerFindings;
+}
+
+export function toViewerData(graph: Graph, findings?: ViewerFindings): ViewerData {
+    const fileIndex = new Map<string, number>();
+    graph.files.forEach((f, i) => fileIndex.set(f.id, i));
+
+    const groupIndex = new Map<string, number>();
+    graph.groups.forEach((g, i) => groupIndex.set(g.id, i));
+    // Group.files is authoritative; FileNode.group is the fallback.
+    const fileGroup = graph.files.map((f) => (f.group !== undefined ? groupIndex.get(f.group) ?? -1 : -1));
+    graph.groups.forEach((g, gi) => {
+        for (const id of g.files) {
+            const fi = fileIndex.get(id);
+            if (fi !== undefined) fileGroup[fi] = gi;
+        }
+    });
+
+    const langs: string[] = [];
+    const langIndex = new Map<string, number>();
+    const intern = (table: string[], index: Map<string, number>, s: string): number => {
+        let i = index.get(s);
+        if (i === undefined) { i = table.length; table.push(s); index.set(s, i); }
+        return i;
+    };
+
+    const files: ViewerData['files'] = { path: [], lang: [], code: [], comment: [], blank: [], test: [], group: [] };
+    graph.files.forEach((f, i) => {
+        files.path.push(f.id);
+        files.lang.push(intern(langs, langIndex, f.lang));
+        files.code.push(f.loc.code);
+        files.comment.push(f.loc.comment);
+        files.blank.push(f.loc.blank);
+        files.test.push(f.test ? 1 : 0);
+        files.group.push(fileGroup[i]);
+    });
+
+    const specs: string[] = [];
+    const specIndex = new Map<string, number>();
+    const edges: ViewerData['edges'] = { from: [], to: [], kind: [], line: [], spec: [] };
+    for (const e of graph.edges) {
+        const from = fileIndex.get(e.from);
+        const to = fileIndex.get(e.to);
+        if (from === undefined || to === undefined) continue; // dangling edge: not traceable to a scanned file
+        edges.from.push(from);
+        edges.to.push(to);
+        edges.kind.push(Math.max(0, KINDS.indexOf(e.kind)));
+        edges.line.push(e.line);
+        edges.spec.push(intern(specs, specIndex, e.spec));
+    }
+
+    let external = 0;
+    for (const u of graph.unresolved) if (u.external) external++;
+
+    return {
+        v: 2,
+        repo: graph.repo,
+        totals: graph.totals,
+        cycles: graph.cycles,
+        unresolved: { internal: graph.unresolved.length - external, external },
+        groups: graph.groups.map((g) => ({ id: g.id, name: g.name, source: g.source, evidence: g.evidence, metrics: g.metrics })),
+        langs,
+        files,
+        kinds: KINDS,
+        specs,
+        edges,
+        ...(findings ? { findings } : {}),
+    };
+}
+
+function assetsDir(): string {
+    return path.join(path.dirname(fileURLToPath(import.meta.url)), 'assets');
+}
+
+/**
+ * Writes a static, offline viewer into `outDir`: index.html, its CSS/JS, cytoscape.min.js and graph-data.js
+ * (which assigns `window.__DEPGRAPH__`). Opens directly via file://, no server or network needed.
+ */
+export function emitViewer(graph: Graph, outDir: string, findings?: ViewerFindings): void {
+    mkdirSync(outDir, { recursive: true });
+
+    const src = assetsDir();
+    for (const name of readdirSync(src)) copyFileSync(path.join(src, name), path.join(outDir, name));
+
+    const require = createRequire(import.meta.url);
+    copyFileSync(require.resolve('cytoscape/dist/cytoscape.min.js'), path.join(outDir, 'cytoscape.min.js'));
+
+    // JSON.parse on a string literal is parsed much faster by JS engines than an equivalent object literal.
+    const json = JSON.stringify(toViewerData(graph, findings));
+    writeFileSync(path.join(outDir, 'graph-data.js'), `window.__DEPGRAPH__ = JSON.parse(${JSON.stringify(json)});\n`);
+}

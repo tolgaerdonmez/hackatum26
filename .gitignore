@@ -35,3 +35,6 @@ __pycache__/
 
 # Lint aggregator output
 lintagg-out/
+
+# Dependency graph / quality map output
+apps/depgraph/out/
