@@ -8,8 +8,9 @@ export interface Truth {
     repo: string;
     nodes: { id: string; name: string; description: string; in_scope?: boolean; external?: boolean }[];
     edges: { from: string; to: string }[];
-    /** Layer order, top first: an upper layer may depend on a lower one, never the reverse. */
-    layers: string[];
+    /** Layer order, top first: an upper layer may depend on a lower one, never the reverse. An entry may be a group of
+     *  components on the same layer (no order among them). */
+    layers: (string | string[])[];
 }
 
 /** The judge's matching: per ground-truth component the target modules that implement it. A module matches at most one component. */
@@ -66,12 +67,14 @@ export function score(truth: Truth, refIn: RefLike, m: Matching, inScopeOnly = t
     const ep = refEdges.size ? hit / refEdges.size : 0, er = gtEdges.size ? hit / gtEdges.size : 0;
     // Layer direction: each pair of layers (upper, lower) whose components are both matched counts when the target never
     // lets the lower one depend on the upper one.
-    const layers = truth.layers.filter((l) => ids.has(l) && matched.some((n) => n.id === l));
+    const isMatched = (l: string) => ids.has(l) && matched.some((n) => n.id === l);
+    const layers = truth.layers.map((l) => (Array.isArray(l) ? l : [l]).filter(isMatched)).filter((g) => g.length);
     const pairs: { upper: string; lower: string; ok: boolean }[] = [];
-    for (let i = 0; i < layers.length; i++) for (let j = i + 1; j < layers.length; j++) pairs.push({ upper: layers[i], lower: layers[j], ok: !refEdges.has(layers[j] + '>' + layers[i]) });
+    for (let i = 0; i < layers.length; i++) for (let j = i + 1; j < layers.length; j++) for (const u of layers[i]) for (const w of layers[j]) pairs.push({ upper: u, lower: w, ok: !refEdges.has(w + '>' + u) });
     return {
         components: nodes.length, matched: matched.length, componentRecall: r3(recall), componentPrecision: r3(precision), componentF1: f1(precision, recall), naming: r3(naming),
-        targetModules: ref.modules.length, peripheralModules: ref.modules.length - core.length, edges: { truth: gtEdges.size, reference: refEdges.size, hit, precision: r3(ep), recall: r3(er), f1: f1(ep, er), missing: [...gtEdges].filter((e) => !refEdges.has(e)), extra: [...refEdges].filter((e) => !gtEdges.has(e)) },
+        targetModules: ref.modules.length, peripheralModules: ref.modules.length - core.length, // A ground truth without edges (a layer stack, or a static view of a runtime picture) scores no edges.
+        edges: !gtEdges.size ? null : { truth: gtEdges.size, reference: refEdges.size, hit, precision: r3(ep), recall: r3(er), f1: f1(ep, er), missing: [...gtEdges].filter((e) => !refEdges.has(e)), extra: [...refEdges].filter((e) => !gtEdges.has(e)) },
         layerDirection: pairs.length ? { pairs: pairs.length, correct: pairs.filter((p) => p.ok).length, score: r3(pairs.filter((p) => p.ok).length / pairs.length), wrong: pairs.filter((p) => !p.ok).map((p) => p.lower + '>' + p.upper) } : null,
         errors,
     };
