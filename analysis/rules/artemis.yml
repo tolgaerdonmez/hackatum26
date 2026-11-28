@@ -112,13 +112,14 @@ rules:
     origin: rubric
     source: "rubric: Every style / No mutual dependency between packages"
     statement: Server packages must not have mutual dependencies.
-    rationale: Package cycles create hidden change coupling. The graph at this revision contains 267 mutual package pairs, which are existing
-      findings for this rule.
+    rationale: "Package cycles create hidden change coupling. The graph at this revision contains mutual package pairs, which are existing findings for this rule. The *WebsocketTopics classes are left out: Artemis requires them in web packages (WebsocketTopicArchitectureTest.java:58-61) and services use them to publish, which would otherwise make every service-web pair a cycle."
     kind: cycle
     files:
       parts:
         - server
     level: package
+    except_from:
+      - "**/*WebsocketTopics.java"
   - id: server-repository-no-service
     style: server-modular-monolith
     origin: declared
