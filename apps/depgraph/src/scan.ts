@@ -20,6 +20,18 @@ const LANGS: Record<string, [string, Style]> = {
 const SKIP = /(^|\/)(node_modules|vendor)\/|(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$|\.min\.(js|css)$|\.d\.ts$/;
 const TEST = /(^|\/)(test|tests|__tests__|e2e|spec|testFixtures)\/|\.(spec|test)\.[cm]?[jt]sx?$|Test\.java$/;
 
+/**
+ * Code templates: files a product copies or renders rather than runs (exercise templates, project scaffolds). A path is
+ * a template when a directory or file name holds a placeholder (`${packageNameFolder}`, `{{cookiecutter.slug}}`) or
+ * when it lies in a `template(s)/` directory below a `resources/` directory (the Maven / Gradle resources convention).
+ * A bare `templates/` directory elsewhere is not enough: in C++ (`core/templates/` in Godot) it holds real code.
+ * Templates are kept out of Java package resolution and out of inferred feature groups.
+ */
+const TEMPLATE_PATH = /\$\{[^}/]*\}|\{\{[^}/]*\}\}|(^|\/)resources\/(.+\/)?templates?\//;
+export function isTemplatePath(id: string): boolean {
+    return TEMPLATE_PATH.test(id);
+}
+
 export function countLoc(text: string, style: Style): Loc {
     const loc: Loc = { code: 0, comment: 0, blank: 0 };
     const [open, close] = style === 'c' ? ['/*', '*/'] : style === 'xml' ? ['<!--', '-->'] : ['', ''];
