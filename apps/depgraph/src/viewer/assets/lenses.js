@@ -56,13 +56,13 @@
     { selector: 'node.bpie', style: {
       'pie-size': '100%', 'pie-1-background-color': AFFECT, 'pie-1-background-size': 'data(pie)', 'pie-1-background-opacity': 1,
       'border-color': AFFECT, 'border-width': 2.5, width: 'data(bsize)', height: 'data(bsize)', color: '#e6f2ff',
-      'underlay-color': AFFECT, 'underlay-opacity': 0.2, 'underlay-padding': 5, 'z-index': 8,
+      'z-index': 8,
     } },
     { selector: 'node.bpie.lbl', style: { 'z-index': 9 } },
     { selector: 'node.bseed', style: {
       'background-color': '#f2f4f7', 'border-color': '#ffffff', 'border-width': 3, 'border-style': 'solid', width: 'data(bsize)', height: 'data(bsize)',
       'outline-color': '#ffffff', 'outline-width': 2.5, 'outline-offset': 5, 'outline-opacity': 1,
-      'underlay-color': '#ffffff', 'underlay-opacity': 0.14, 'underlay-padding': 16, color: '#ffffff', 'font-weight': 'bold', 'z-index': 12,
+      'underlay-color': '#ffffff', 'underlay-opacity': 0.14, 'underlay-padding': 16, 'underlay-shape': 'ellipse', color: '#ffffff', 'font-weight': 'bold', 'z-index': 12,
     } },
     { selector: 'node.ldim', style: { opacity: 0.28, 'text-opacity': 0.45 } },
     { selector: 'edge.ldim', style: { opacity: 0.05 } },
@@ -73,7 +73,7 @@
     { selector: 'edge.flag:selected', style: { 'line-color': '#ffb27a', 'target-arrow-color': '#ffb27a', opacity: 1 } },
     { selector: 'edge.flag.faded', style: { opacity: 0.1 } },
     { selector: 'edge.flag.hl', style: { opacity: 1, 'z-index': 8 } },
-    { selector: 'node.hover', style: { 'border-color': '#ffffff', 'border-width': 3, 'underlay-color': '#ffffff', 'underlay-opacity': 0.16, 'underlay-padding': 8, opacity: 1, 'text-opacity': 1, 'z-index': 20 } },
+    { selector: 'node.hover', style: { 'border-color': '#ffffff', 'border-width': 3, 'underlay-color': '#ffffff', 'underlay-opacity': 0.16, 'underlay-padding': 8, 'underlay-shape': 'ellipse', opacity: 1, 'text-opacity': 1, 'z-index': 20 } },
   ];
 
   function create(ctx) {

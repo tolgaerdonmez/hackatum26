@@ -900,7 +900,7 @@
   }
   function centerOn(ele, around) {
     if (!ele || ele.empty()) return;
-    if (around) { fitView(ele.closedNeighborhood().nodes().not('.ring').union(ele), 1.1); }
+    if (around) { fitView(ele.closedNeighborhood().nodes().union(ele), 1.1); }
     else cy.center(ele);
   }
   function panIntoView(n) {

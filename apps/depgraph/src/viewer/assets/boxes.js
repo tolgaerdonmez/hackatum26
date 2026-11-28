@@ -100,7 +100,7 @@
       } },
       { selector: 'node.fade', style: { opacity: 0.2, 'text-opacity': 0.35 } },
       { selector: 'node.hit', style: { 'border-color': '#ffffff', 'border-width': 3 } },
-      { selector: 'node.src', style: { 'border-color': '#ffffff', 'border-width': 3.5, 'underlay-color': '#ffffff', 'underlay-opacity': 0.16, 'underlay-padding': 8, opacity: 1, 'text-opacity': 1, 'z-index': 12 } },
+      { selector: 'node.src', style: { 'border-color': '#ffffff', 'border-width': 3.5, 'underlay-color': '#ffffff', 'underlay-opacity': 0.16, 'underlay-padding': 8, 'underlay-shape': 'ellipse', opacity: 1, 'text-opacity': 1, 'z-index': 12 } },
       { selector: 'node:selected', style: { 'border-color': '#ffffff', 'border-width': 3.5, 'border-style': 'solid', 'z-index': 15 } },
       { selector: 'node.frame:selected', style: { 'border-width': 2, 'border-color': '#5b9cf0', 'z-index': 0 } },
       { selector: 'edge', style: {
