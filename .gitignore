@@ -39,6 +39,9 @@ lintagg-out/
 # Dependency graph / quality map output
 apps/depgraph/out/
 
+# Pipeline runs (event log, stage outputs, replay page)
+apps/pipeline-replay/out/
+
 # Reference repositories: per-machine paths; references/ stays ignored in case of old in-repo clones (see REFERENCE.md)
 .references
 references/
