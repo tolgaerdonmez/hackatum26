@@ -38,7 +38,7 @@
   const fGen = D.files.generated ? Uint8Array.from(D.files.generated) : new Uint8Array(NF);
   const fBucket = D.files.bucket ? Int32Array.from(D.files.bucket) : new Int32Array(NF).fill(-1);
   const BUCKETS = D.buckets || [];
-  const BUCKET_NAMES = { generated: 'generated code', templates: 'templates', ci: 'CI and deployment', config: 'config and resources', scripts: 'scripts', docs: 'docs', other: 'other' };
+  const BUCKET_NAMES = { generated: 'generated code', templates: 'templates', ci: 'CI and deployment', config: 'config and resources', scripts: 'scripts', docs: 'docs', tests: 'tests', other: 'other' };
   const bucketName = (id) => BUCKET_NAMES[id] || id;
   const fGroup = new Int32Array(NF);
   for (let i = 0; i < NF; i++) { const g = D.files.group[i]; fGroup[i] = g < 0 ? UN : g; }
@@ -59,7 +59,7 @@
   }
 
   const G = D.groups.map((g, i) => ({ idx: i, id: g.id, name: g.name, source: g.source, evidence: g.evidence || [], metrics: g.metrics, node: 'g:' + i }));
-  G.push({ idx: UN, id: '(unassigned)', name: 'Not a feature', source: 'unassigned', evidence: ['Files that belong to no feature group: configuration and resources, templates, CI and deployment, scripts, docs, generated code and other files outside the feature folders. They are sorted into these buckets by fixed path rules and are never ranked as a feature.'], metrics: null, node: 'g:' + UN });
+  G.push({ idx: UN, id: '(unassigned)', name: 'Not a feature', source: 'unassigned', evidence: ['Files that belong to no feature group: configuration and resources, templates, CI and deployment, scripts, docs, tests no feature group claimed, generated code and other files outside the feature folders. They are sorted into these buckets by fixed path rules and are never ranked as a feature.'], metrics: null, node: 'g:' + UN });
 
   // files per group (CSR)
   const gStart = new Int32Array(NG + 2);
@@ -477,17 +477,10 @@
     return compress(root);
   }
   const buildTree = (gi) => treeOf(groupFiles(gi), '');
-  /** Files of a group per non-feature bucket under the filters, in bucket order: [{ b, files, loc }]; b = -1 = no bucket. */
-  function bucketsOf(files) {
-    const by = new Map();
-    for (const f of files) {
-      if (!fileOK(f)) continue;
-      let x = by.get(fBucket[f]);
-      if (!x) by.set(fBucket[f], (x = { b: fBucket[f], files: [], loc: 0 }));
-      x.files.push(f); x.loc += fCode[f];
-    }
-    return [...by.values()].sort((x, y) => (x.b < 0 ? 1e9 : x.b) - (y.b < 0 ? 1e9 : y.b));
-  }
+  /** Files of a group per non-feature bucket under the filters (groupings.js bucketRows): { rows: [{ b, files, loc }] in
+   *  bucket order (b = -1 = no bucket, last), files, loc, hidden, hiddenTests (test files left out by "Hide tests") }. */
+  const bucketSplit = (files) => window.DepgraphGroupings.bucketRows(files, (f) => fBucket[f], (f) => fCode[f], fileOK, (f) => fTest[f]);
+  const bucketsOf = (files) => bucketSplit(files).rows;
   const bucketLabel = (b) => (b < 0 ? 'no bucket' : bucketName(BUCKETS[b]));
   /** "Not a feature" opens into one node per bucket (when there are at least two); a bucket opens into its folders. */
   function bucketUnits() {
@@ -922,7 +915,7 @@
       const byBucket = GV.units.some((u) => u.bucket != null);
       const ringNote = GV.rest.length ? ` The ${RING_CAP} most connected groups surround it; ${GV.rest.length} others share one node.` : ' Connected groups surround it.';
       c.innerHTML = `<div class="path"><a data-act="overview">← Feature groups</a><span class="sep">/</span><b>${esc(g.name)}</b></div>${questionLine()}
-        <div class="note">${byBucket ? `${plural(total, 'file')} without a feature group, one node per bucket (config, templates, CI, scripts, docs, generated code, other). Double-click a bucket to open its folders.${ringNote}` : L && L.lens !== 'structure' ? `${plural(total, 'file')} shown as ${fmt(n)} nodes. Double-click a folder or bundle to open it; the Structure lens (key 1) explains the layout.` : `${clustered ? `${plural(total, 'file')} shown as ${fmt(n)} nodes: directories were opened largest first while the first view stayed under ${AUTO_CAP} nodes, and a directory's own files are bundled when it also has subdirectories. Double-click a directory or bundle to open it.` : `${plural(total, 'file')}, one node each.`}${ringNote} Select a node to see its own links.`}</div>`;
+        <div class="note">${byBucket ? `${plural(total, 'file')} without a feature group, one node per bucket (config, templates, CI, scripts, docs, tests, generated code, other). Double-click a bucket to open its folders.${ringNote}` : L && L.lens !== 'structure' ? `${plural(total, 'file')} shown as ${fmt(n)} nodes. Double-click a folder or bundle to open it; the Structure lens (key 1) explains the layout.` : `${clustered ? `${plural(total, 'file')} shown as ${fmt(n)} nodes: directories were opened largest first while the first view stayed under ${AUTO_CAP} nodes, and a directory's own files are bundled when it also has subdirectories. Double-click a directory or bundle to open it.` : `${plural(total, 'file')}, one node each.`}${ringNote} Select a node to see its own links.`}</div>`;
     }
     const lg = $('legend');
     const lensLegend = (CL && CL.legendHTML()) || (L && L.legendHTML());
@@ -994,7 +987,7 @@
       ${ignoredHTML()}
       <h2>Feature groups <span>by lines of code</span></h2>
       <div class="list">${groupsByLoc.map((g) => `<div class="it" data-act="group" data-g="${g.idx}"><span class="n"><span class="sw ${g.source}" style="width:9px;height:9px;margin-right:7px;vertical-align:-1px"></span>${esc(g.name)}</span><span class="c">${fmt(AG.cnt[g.idx])} files · ${short(AG.loc[g.idx])} LOC · ${pct(g.metrics.cohesion)} cohesive</span><span class="bar"><i style="width:${(100 * AG.loc[g.idx]) / maxLoc}%"></i></span></div>`).join('')}</div>
-      ${hasUnassigned ? `<h2>Not a feature <span>${fmt(AG.cnt[UN])} files · ${short(AG.loc[UN])} LOC</span></h2>${bucketListHTML()}` : ''}
+      ${hasUnassigned ? `<h2>Not a feature <span>${plural(AG.cnt[UN], 'file')} · ${short(AG.loc[UN])} LOC</span></h2>${bucketListHTML()}` : ''}
       ${CL ? CL.summaryHTML() : ''}
       ${AG.sccs.length ? `<h2>Group cycles <span>largest: ${fmt(bigCycle)} of ${fmt(NG)} groups</span></h2>${AG.sccs.slice().sort((a, b) => b.length - a.length).map((c) => `<div class="cyc"><span class="note">${c.length} of ${NG} groups depend on each other${c.length > NG / 2 ? ': almost every group can reach almost every other one' : ''}</span><div class="chips">${c.map((g) => `<span class="chip" data-act="group" data-g="${g}">${esc(G[g].name)}</span>`).join('')}</div></div>`).join('')}` : ''}
       ${filterNote()}
@@ -1003,11 +996,13 @@
 
   /** The "Not a feature" files by bucket under the filters; a row opens that bucket on the graph. */
   function bucketListHTML() {
-    const list = bucketsOf(groupFiles(UN));
-    if (!list.length) return '<div class="note">None under the current filters.</div>';
+    const split = bucketSplit(groupFiles(UN)), list = split.rows;
+    // "Hide tests" (on by default) hides the tests bucket and any other unassigned test file: say so, do not drop them silently
+    const hiddenNote = split.hiddenTests ? `<div class="note">${plural(split.hiddenTests, 'test file')} without a feature group hidden (Hide tests).</div>` : '';
+    if (!list.length) return `<div class="note">None under the current filters.</div>${hiddenNote}`;
     const max = Math.max(1, ...list.map((x) => x.loc));
     const rows = list.map((x) => `<div class="it" data-act="bucket" data-b="${x.b}"><span class="n"><span class="sw unassigned" style="width:9px;height:9px;margin-right:7px;vertical-align:-1px"></span>${esc(bucketLabel(x.b))}${x.b >= 0 && BUCKETS[x.b] === 'generated' ? ' <span class="badge gen">generated</span>' : ''}</span><span class="c">${fmt(x.files.length)} files · ${short(x.loc)} LOC</span><span class="bar"><i style="width:${(100 * x.loc) / max}%"></i></span></div>`).join('');
-    return `<div class="list">${rows}</div><div class="note">Files outside every feature group, sorted into buckets by fixed path rules. They are not a feature: Heat and the group rankings leave them out.</div>`;
+    return `<div class="list">${rows}</div>${hiddenNote}<div class="note">Files outside every feature group, sorted into buckets by fixed path rules. They are not a feature: Heat and the group rankings leave them out.</div>`;
   }
   function openBucket(b) {
     if (CL && CL.boxed()) { CL.showFeatureGroup(UN); return; }
