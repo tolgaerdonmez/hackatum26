@@ -35,11 +35,11 @@ export function roundRobin(fs: any[], n: number): any[] {
     return out;
 }
 
-/** The arch-agent findings the compare agent sees: review findings and the best rule-check findings, by rank, with a
- *  per-module quota (round robin) so that every module's best findings are among them. */
+/** The arch-agent findings the compare agent sees: review findings and the best rule-check findings, by rank. A per-module
+ *  quota (roundRobin) was measured on Artemis and lowered the golden items shown from 8 to 7 of 19, so the global rank stays. */
 export function selectArch(findings: any[], maxReview = 60, maxRule = 40): any[] {
     const byRank = [...findings].filter((f) => !f.comment_only).sort((a, b) => (a.rank || 1e9) - (b.rank || 1e9) || a.id.localeCompare(b.id));
-    return [...roundRobin(byRank.filter(isReview), maxReview), ...roundRobin(byRank.filter((f) => !isReview(f)), maxRule)]
+    return [...byRank.filter(isReview).slice(0, maxReview), ...byRank.filter((f) => !isReview(f)).slice(0, maxRule)]
         .sort((a, b) => (a.rank || 1e9) - (b.rank || 1e9) || a.id.localeCompare(b.id));
 }
 

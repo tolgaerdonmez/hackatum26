@@ -156,8 +156,9 @@ test('externals are matchable entities with edges from the modules that use them
     assert.deepEqual(e.map((x) => x.name + ':' + x.may_depend_on.join(',')), ['storage:Datastore', 'Datastore:']);
     const r: any = ref(); r.externals = [{ name: 'DB', kind: 'database', purpose: 'p', used_by: ['nobody'] }];
     assert.match(validateReference(fakeAnalysis, r, ['core', 'exercise', 'quiz'], notes).join(), /unknown: nobody/);
-    const { selectArch } = await import('../src/compare.ts');
+    const { roundRobin, selectArch } = await import('../src/compare.ts');
     const f = (id: string, rank: number, module: string) => ({ id, rank, origin: 'review', locations: [{ module }] });
-    const sel = selectArch([f('a1', 1, 'a'), f('a2', 2, 'a'), f('a3', 3, 'a'), f('b1', 9, 'b')], 2, 0);
-    assert.deepEqual(sel.map((x) => x.id), ['a1', 'b1']);
+    const fs = [f('a1', 1, 'a'), f('a2', 2, 'a'), f('a3', 3, 'a'), f('b1', 9, 'b')];
+    assert.deepEqual(roundRobin(fs, 2).map((x) => x.id), ['a1', 'b1']);
+    assert.deepEqual(selectArch(fs, 2, 0).map((x) => x.id), ['a1', 'a2']);
 });
