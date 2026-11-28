@@ -1,0 +1,57 @@
+# Files of godotengine/godot the analysis leaves out. Format: README.md in this folder.
+# Started from `lintagg detect-ignores` at 7c97c2977 and checked by an agent (file headers and .gitattributes) on
+# 2026-11-28; not yet reviewed by the team.
+version: 1
+repo: godot
+ignore:
+  - category: vendored
+    reason: Third-party libraries kept in the repository.
+    evidence: ".gitattributes: thirdparty/* linguist-vendored"
+    globs:
+      - thirdparty/**
+      - modules/mono/thirdparty/**
+  - category: generated
+    reason: Generated code; the file name or its header says so.
+    evidence: generated-file headers (dynamic loading wrappers)
+    globs:
+      - "**/*.generated.*"
+      - platform/linuxbsd/{wayland,x11}/dynwrappers/**
+      - "{drivers,platform}/**/*-so_wrap.{c,h}"
+      - platform/android/java/app/dataLib/src/main/res/values/themes.xml
+  - category: docs
+    reason: Documentation and class reference.
+    globs:
+      - doc/**
+      - "**/doc_classes/**"
+      - "**/*.{adoc,md,rst}"
+  - category: i18n
+    reason: Translation files. The C++ code in editor/translations/ stays.
+    globs:
+      - editor/translations/**/*.{po,pot}
+  - category: fixtures
+    reason: Test inputs.
+    globs:
+      - tests/python_build/fixtures/**
+  - category: assets
+    reason: Images, fonts, media and archives.
+    globs:
+      - "**/*.{bmp,ico,jar,jpg,png,svg,webp,woff2,zip}"
+  - category: data
+    reason: Large data files.
+    globs:
+      - core/extension/gdextension_interface.json
+      - core/input/gamecontrollerdb.txt
+  - category: build-config
+    reason: "Build and tool configuration. Every Python file belongs to the SCons build (methods.py, each module's config.py, each platform's detect.py, the *_builders.py and make_*.py generators) or is a repository script; the engine itself is C and C++. misc/ holds packaging (misc/dist), CI scripts (misc/scripts) and debugger helpers."
+    evidence: "SConstruct:1246: \"# Build subdirs, the build order is dependent on link order.\""
+    globs:
+      - "**/*.py"
+      - misc/**
+      - "**/{build.gradle,settings.gradle}"
+      - "**/*.config.{js,cjs,mjs,ts}"
+      - "**/{package.json,package-lock.json}"
+  - category: ci-ops
+    reason: CI pipelines and hooks.
+    globs:
+      - .github/**
+      - .pre-commit-config.yaml

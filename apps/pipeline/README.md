@@ -30,7 +30,7 @@ python3 apps/pipeline/analyze.py /path/to/checkout
 | `--model <p/id>`, `--budget-usd <n>`, `--scope <part>` | Model (default `hackatum/gpt-6-luna`), cost cap of each LLM stage (default 2) and part of the declared modules (default `server`) for `--review` and `--reference` |
 | `--verbose` | Also print every stage's output to stderr, as `[stage] line` |
 
-Clone with enough history for churn and hotspots (see [REFERENCE.md](../../REFERENCE.md)); `coverage.md` says when the clone is shallow.
+Clone with enough history for churn and hotspots (see [REFERENCE.md](../../REFERENCE.md)); `coverage.md` says when the clone's history is shorter than the analysed window.
 
 ## Stages
 

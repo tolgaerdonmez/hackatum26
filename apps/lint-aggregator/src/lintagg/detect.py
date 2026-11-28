@@ -80,6 +80,14 @@ def generated_header(lines: Sequence[str]) -> bool:
     return False
 
 
+def minified(size: int, lines: int, longest: int) -> bool:
+    """True for machine-written text: long lines on average, or one very long line that holds most of the file. A
+    hand-written file with one long table in it (webpack's HTML tokenizer) is neither."""
+    if size < MINIFIED_MIN_BYTES:
+        return False
+    return size / max(lines, 1) >= MINIFIED_MEAN_LINE or (longest >= MINIFIED_MAX_LINE and longest * 2 >= size)
+
+
 def _line_stats(root: Path, path: str) -> Tuple[int, int, int]:
     """(bytes, lines, longest line) of a text file; zeros when unreadable."""
     try:
@@ -213,11 +221,10 @@ def detect(root: Path) -> Detection:
     long_lines = []
     for p in paths:
         if os.path.splitext(p)[1].lower() in (".js", ".mjs", ".cjs", ".css"):
-            size, lines, longest = _line_stats(root, p)
-            if size >= MINIFIED_MIN_BYTES and (size / max(lines, 1) >= MINIFIED_MEAN_LINE or longest >= MINIFIED_MAX_LINE):
+            if minified(*_line_stats(root, p)):
                 long_lines.append(p)
     add("minified", "Machine-written JavaScript or CSS (very long lines).", long_lines,
-        "mean line >= %d or a line >= %d characters" % (MINIFIED_MEAN_LINE, MINIFIED_MAX_LINE))
+        "mean line >= %d, or a line >= %d characters holding half the file" % (MINIFIED_MEAN_LINE, MINIFIED_MAX_LINE))
 
     # ---- docs
     add("docs", "Documentation site and documents, not product code.",
@@ -248,7 +255,16 @@ def detect(root: Path) -> Detection:
         "directory and file names")
 
     # ---- i18n
-    i18n = named("i18n", "l10n", "locale", "locales", "translations", data_only=True) + exts("po", "pot", "mo")
+    i18n = []
+    for glob in named("i18n", "l10n", "locale", "locales", "translations", data_only=True):
+        d = glob[:-3]
+        if not any(is_code(p) for p in files_in[d]):
+            i18n.append(glob)
+            continue
+        # Code lives there too (Godot's editor/translations/): leave out the translation files only.
+        data = sorted({os.path.splitext(p)[1][1:] for p in files_in[d] if not is_code(p)} - {""})
+        i18n += ["%s/**/*.%s" % (d, ext) for ext in data]
+    i18n += exts("po", "pot", "mo")
     if sum(1 for p in paths if re.search(r"(^|/)messages_[^/]+\.properties$", p)) >= 3:
         i18n.append("**/messages_*.properties")
     add("i18n", "Translations: one file per language that changes together with the feature, not code.", i18n,

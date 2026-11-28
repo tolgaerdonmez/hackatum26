@@ -128,7 +128,7 @@ def coverage_rows(findings: dict, graph: dict, backend_languages: Dict[str, tupl
 
 
 def gaps(rows: List[dict], runs: List[dict], config: Dict[str, Optional[str]], unread: Dict[str, int],
-         unlinted: Dict[str, int], shallow: bool, agent: Optional[str]) -> List[str]:
+         unlinted: Dict[str, int], truncated: bool, agent: Optional[str]) -> List[str]:
     """Plain sentences for everything the result does not cover."""
     out = []
     for r in runs:
@@ -155,9 +155,16 @@ def gaps(rows: List[dict], runs: List[dict], config: Dict[str, Optional[str]], u
         out.append("No declared architecture rules: rule violations are not checked in the graph.")
     if agent:
         out.append(agent)
-    if shallow:
-        out.append("Shallow clone: change history may be incomplete, so churn, hotspots and coupling are unreliable.")
+    if truncated:
+        out.append("The clone's history is shorter than the analysed window, so churn, hotspots and coupling are unreliable.")
     return out
+
+
+def history_truncated(architecture: dict) -> bool:
+    """True when depgraph found the clone's history shorter than its window. A shallow clone that covers the window
+    (git clone --shallow-since) is complete for the analysis."""
+    history = architecture.get("history")
+    return history is None or bool(history.get("truncated"))
 
 
 def render_coverage(slug: str, commit: str, rows: List[dict], missing: List[str], config: Dict[str, Optional[str]],
@@ -399,14 +406,14 @@ def analyse(args) -> int:
     by_rule = sum(1 for p in kept if os.path.splitext(p)[1].lower() in LANGUAGE_BY_EXT and is_excluded(p))
     if by_rule:
         left_out["third-party, generated or minified by path"] = by_rule
-    shallow = subprocess.run(["git", "-C", str(root), "rev-parse", "--is-shallow-repository"], stdout=subprocess.PIPE,
-                             universal_newlines=True).stdout.strip() == "true"
+    architecture = json.loads((out / "graph" / "architecture.json").read_text(encoding="utf-8"))
+    truncated = history_truncated(architecture)
     used = {k: (v.relative_to(ROOT).as_posix() if v else None) for k, v in config.items()}
     if generated:
         used["ignore"] = "generated"
     rows = coverage_rows(findings, graph, {b.name: b.languages for b in get_backends(list(REGISTRY))})
     missing = gaps(rows, findings["runs"], used, count_sources(kept, UNREAD_EXTENSIONS),
-                   count_sources(kept, UNLINTED_EXTENSIONS), shallow, agent_gap)
+                   count_sources(kept, UNLINTED_EXTENSIONS), truncated, agent_gap)
     if lint_mode == "off":
         missing.insert(0, "Linters were left out (--no-lint).")
     (out / "coverage.md").write_text(render_coverage(slug, target.commit, rows, missing, used, left_out), encoding="utf-8")
@@ -414,7 +421,7 @@ def analyse(args) -> int:
     if generated:
         hashes["ignore"] = sha256(ignore)
     (out / "manifest.json").write_text(json.dumps({
-        "repo": slug, "commit": target.commit, "shallow": shallow, "configuration": used, "configuration_sha256": hashes,
+        "repo": slug, "commit": target.commit, "history_truncated": truncated, "configuration": used, "configuration_sha256": hashes,
         "runs": [{k: r.get(k) for k in ("backend", "ruleset", "status", "tool", "tool_version", "finding_count")} for r in findings["runs"]],
         "stages": stages, "gaps": missing,
         "outputs": {"graph": str(out / "graph"), "agent_findings": str(agent_findings) if agent_findings else None,

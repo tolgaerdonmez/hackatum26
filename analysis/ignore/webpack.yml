@@ -1,0 +1,65 @@
+# Files of webpack/webpack the analysis leaves out. Format: README.md in this folder.
+# Started from `lintagg detect-ignores` at 596f7c5de and checked by an agent against the repository's own repository map
+# (docs/architecture.md) on 2026-11-28; not yet reviewed by the team.
+version: 1
+repo: webpack
+ignore:
+  - category: generated
+    reason: Written by the generators in tooling/ and by schema-utils; each file says so in its header.
+    evidence: generated-file headers; docs/architecture.md (tooling/)
+    globs:
+      - lib/css/data.js
+      - lib/html/data.js
+      - lib/javascript/data.js
+      - lib/javascript/parse-error-codes.js
+      - lib/javascript/syntax-printer-data.js
+      - lib/util/internalSerializables.js
+      - schemas/**/*.check.js
+  - category: vendored
+    reason: Third-party packages checked in as inputs of examples and test cases, and the git submodules of test/external.
+    evidence: "docs/architecture.md:92: \"`external/` — what webpack doesn't maintain: every git submodule\""
+    globs:
+      - "**/node_modules/**"
+      - test/external/**
+  - category: minified
+    reason: Minified code.
+    globs:
+      - "**/*.min.{js,mjs,css}"
+  - category: docs
+    reason: Documentation.
+    globs:
+      - docs/**
+      - "**/*.md"
+  - category: examples
+    reason: Usage examples, not product code.
+    globs:
+      - examples/**
+  - category: fixtures
+    reason: Inputs the test suites compile and compare with, not test code. The runners in test/*.js, test/unitCases, test/harness, test/helpers and test/templates stay.
+    evidence: "docs/architecture.md:89: \"`templates/` — suite drivers [...] resolves case directories against `test/`\""
+    globs:
+      - test/{cases,configCases,hotCases,watchCases,statsCases,benchmarkCases,memoryLimitCases}/**
+      - test/{typesCases,specCases,sizeCoreReports,fixtures,hotPlayground,patches}/**
+      - "test/**/__snapshots__/**"
+  - category: assets
+    reason: Images, fonts, media and archives.
+    globs:
+      - "**/*.{eot,ico,jpg,mp3,mp4,ogg,pdf,png,svg,ttf,webm,woff,woff2}"
+  - category: data
+    reason: Large data files.
+    globs:
+      - schemas/WebpackOptions.json
+  - category: build-config
+    reason: Build scripts and tool configuration.
+    globs:
+      - "**/tsconfig*.json"
+      - "**/{package.json,package-lock.json,pnpm-lock.yaml,pnpm-workspace.yaml,yarn.lock}"
+      - "{eslint.config.mjs,jest.config.js,generate-types-config.js,.prettierrc.js,.istanbul.yml}"
+  - category: ci-ops
+    reason: CI pipelines, release and review automation, agent hooks.
+    globs:
+      - .github/**
+      - .husky/**
+      - .changeset/**
+      - .claude/**
+      - "{.coderabbit.yaml,codecov.yml,open-bot.yaml}"
