@@ -70,7 +70,10 @@
  *                            { seeds, depth, total, files: Int32Array, dist: Int32Array (hops, aligned with files,
  *                              sorted by dist then f), groupsAffected,
  *                              groups: [{group, affected, files (visible files in group), share}] by affected desc }
- *   V.risk({limit})          Blast-radius ranking over production files (graph test flag off) with score > 0:
+ *   V.risk({limit, generated})  Blast-radius ranking over production files (graph test flag off) with score > 0;
+ *                            generated false (default: files with a generated-code marker are left out, as in
+ *                            V.hotFiles) | true. A generated file still counts as a dependent of the files it imports:
+ *                            only its own rank entry goes, and the percentiles are taken over the ranked files.
  *                            reach = (pct(direct dependents) + pct(transitive dependents)) / 2,
  *                            risk = 100 x sqrt(pct(score) x reach), pct = share of those files with a value <= the
  *                            file's, rounded to 0.1. Direct dependents keep the ranking informative inside a large
@@ -144,7 +147,7 @@
   const FORMULAS = {
     score: 'score = 5 x errors + 2 x warnings + 0.5 x notes',
     density: 'density = score per 1,000 lines of analysed code',
-    risk: 'risk = 100 x sqrt(percentile of score x reach), reach = mean of the percentiles of direct and of transitive dependents; production files with findings',
+    risk: 'risk = 100 x sqrt(percentile of score x reach), reach = mean of the percentiles of direct and of transitive dependents; production files with findings, generated code left out',
     spread: 'local: top group holds >= 50% or <= 3 groups affected; systemic: >= half of the groups it could hit and top group < 25%; spread otherwise',
     flag: 'flagged: target group density in the top quarter of groups and >= 2 x the source group density',
     steps: 'colour steps: zero findings, then 5 quantile steps over non-zero densities',
@@ -652,10 +655,11 @@
       }
 
       function risk(opts) {
-        const rows = once('risk', () => {
+        const gen = !!(opts && opts.generated);
+        const rows = once(gen ? 'risk:generated' : 'risk', () => {
           const t = transitive(es);
           const cand = [];
-          for (let f = 0; f < NF; f++) if (visible[f] && !fTest[f] && heat.analysed[f] && heat.fileScore[f] > 0) cand.push(f);
+          for (let f = 0; f < NF; f++) if (visible[f] && !fTest[f] && (gen || !fGen[f]) && heat.analysed[f] && heat.fileScore[f] > 0) cand.push(f);
           const pS = percentileRanks(cand.map((f) => heat.fileScore[f]));
           const pDir = percentileRanks(cand.map((f) => es.direct[f]));
           const pTr = percentileRanks(cand.map((f) => t[f]));

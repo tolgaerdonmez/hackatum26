@@ -345,3 +345,26 @@ test('hot files leave out generated code unless asked for', () => {
     // generated files stay in their (non-feature) group's numbers; the Heat panel ranks feature groups only
     assert.equal(V.hotGroups({ limit: 100 }).find((g: { unassigned: boolean }) => g.unassigned).findings, 3);
 });
+
+test('the risk ranking leaves out generated code unless asked for; it still counts as a dependent', () => {
+    // a generated client with the highest score, imported by A1 and B1, that itself imports D1
+    const gen: FileSpec[] = [...files, { id: 'web/openapi/Api.ts', generated: true, bucket: 'generated' }];
+    const es: typeof edges = [...edges, ['a/A1.java', 'web/openapi/Api.ts'], ['b/B1.java', 'web/openapi/Api.ts'], ['web/openapi/Api.ts', 'd/D1.java']];
+    const d = build(gen, es, [...findings, ['web/openapi/Api.ts', 'eslint', 'no-unused', 'error'], ['web/openapi/Api.ts', 'eslint', 'no-any', 'error'], ['web/openapi/Api.ts', 'eslint', 'no-x', 'error']]);
+    const V = DQ.create(d).view({});
+    const path = (r: { path: string }) => r.path;
+    const rows = V.risk();
+    assert.ok(!rows.map(path).includes('web/openapi/Api.ts'), 'generated files are not ranked by default');
+    assert.equal(rows.length, 5);
+    // percentiles are taken over the ranked files only: B2 (score 5) is above 4 of the 5, as without the generated file
+    close(rows.find((r: { path: string }) => r.path === 'b/B2.ts').pScore, 0.8);
+    // the generated file is a real importer: D1 keeps it as a direct dependent (C2, F2 and Api.ts)
+    const d1 = rows.find((r: { path: string }) => r.path === 'd/D1.java');
+    assert.equal(d1.direct, 3);
+    assert.equal(V.dependents().direct[d.files.path.indexOf('d/D1.java')], 3);
+    const all = V.risk({ generated: true });
+    assert.equal(all.length, 6);
+    assert.equal(all[0].path, 'web/openapi/Api.ts', 'highest score and most dependents: first when generated files are included');
+    assert.equal(V.risk({ limit: 2 }).length, 2);
+    assert.ok(!V.risk({ limit: 2 }).map(path).includes('web/openapi/Api.ts'));
+});
