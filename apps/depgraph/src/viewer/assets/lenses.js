@@ -388,10 +388,18 @@
     }
 
     // ------------------------------------------------------------ legend
-    function rangeLabel(s) {
-      if (s.count === 0) return null;
-      if (s.step === 0) return '0';
-      return s.min === s.max ? fd(s.min) : fd(s.min) + '–' + fd(s.max);
+    // Ramp with tick labels on the boundaries between steps (min and max at the ends), so every value has a place:
+    // a step covers values above its left tick up to and including its right tick. Empty steps (ties) are left out.
+    function rampHTML(steps, unit) {
+      const z = steps.steps[0], nz = steps.steps.slice(1).filter((s) => s.count > 0);
+      let h = '<span class="ramp">';
+      if (z.count) h += `<span class="rz" title="Analysed, no findings: ${plural(z.count, unit)}"><i style="background:${RAMP[0]};border-color:${RAMP_LINE[0]}"></i><span>0</span></span>`;
+      if (nz.length) {
+        const ticks = [nz[0].min].concat(nz.map((s) => s.max));
+        h += `<span class="rscale" style="width:${nz.length * 44}px"><span class="rsteps">${nz.map((s, i) => `<i style="background:${RAMP[s.step]};border-color:${RAMP_LINE[s.step]}" title="Step ${s.step} of 5: ${i ? 'over ' + fd(ticks[i]) : 'from ' + fd(ticks[0])} up to ${fd(ticks[i + 1])} · ${plural(s.count, unit)}"></i>`).join('')}</span>`
+          + `<span class="ticks">${ticks.map((v, i) => `<span class="${i === 0 ? 'first' : i === ticks.length - 1 ? 'last' : ''}" style="left:${(100 * i) / nz.length}%">${fd(v)}</span>`).join('')}</span></span>`;
+      }
+      return h + '</span>';
     }
     function legendHTML() {
       if (st.lens === 'structure') return null;
@@ -407,15 +415,10 @@
       const steps = groupScale ? L.groupSteps : L.fileSteps;
       const ruleName = st.lens === 'rules' && st.rule && L.detail ? L.detail.spread.name : null;
       const title = (ruleName ? L.detail.spread.kind + ' ' : '') + 'score per 1k lines' + (groupScale ? ' · groups' : ' · files, folders');
-      const cells = steps.steps.map((s) => {
-        const r = rangeLabel(s);
-        if (r == null) return '';
-        return `<span class="st" title="${s.step === 0 ? 'Analysed, no findings' : 'Step ' + s.step + ' of 5: ' + plural(s.count, groupScale ? 'group' : 'file')}"><i style="background:${RAMP[s.step]};border-color:${RAMP_LINE[s.step]}"></i>${r}</span>`;
-      }).join('');
       const na = `<span class="li"><span class="sw na"></span>${st.lens === 'rules' && st.rule && L.detail && L.detail.spread.kind === 'rule' ? 'not checked by ' + esc(L.detail.spread.backend) : 'not analysed'}</span>`;
       const quiet = S.view === 'group' && st.lens !== 'bounds' ? '<span class="li"><span class="sw" style="background:#1b1f25;border-color:#3a424c"></span>other groups</span>' : '';
       const flag = st.lens === 'bounds' ? '<span class="li"><span class="ln-sw" style="border-color:' + ACCENT + ';border-top-width:3px"></span>flagged: into a finding-heavy group</span>' : '';
-      return `<span class="lg-t">${title}</span><span class="ramp">${cells}</span>${na}${quiet}${flag}${how}`;
+      return `<span class="lg-t">${title}</span>${rampHTML(steps, groupScale ? 'group' : 'file')}${na}${quiet}${flag}${how}`;
     }
     function howHTML() {
       const F = Q.FORMULAS;
