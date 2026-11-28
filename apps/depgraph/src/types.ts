@@ -35,9 +35,10 @@ export interface FileNode {
  * they are tried in, are in src/groups/buckets.ts.
  * generated = carries a generated-code marker; templates = exercise / code templates; ci = CI and deployment;
  * config = configuration and resources (Liquibase, YAML, XML, properties); scripts = build and helper scripts;
- * docs = documentation; other = anything else.
+ * docs = documentation; tests = test files (FileNode.test) that no feature group claimed, for example test fixtures
+ * and shared test helpers; other = anything else.
  */
-export const BUCKETS = ['generated', 'templates', 'ci', 'config', 'scripts', 'docs', 'other'] as const;
+export const BUCKETS = ['generated', 'templates', 'ci', 'config', 'scripts', 'docs', 'tests', 'other'] as const;
 export type Bucket = (typeof BUCKETS)[number];
 
 /** A resolved file-to-file dependency. One edge per (from, to, line). */
