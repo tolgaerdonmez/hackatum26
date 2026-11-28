@@ -702,10 +702,8 @@
     }
     function ruleRow(r) {
       return `<div class="srow" data-act="rule" data-k="${r.key}">
-        <span class="nm"><span class="fn">${esc(r.name)}</span><span class="fp">${r.kind === 'rule' ? esc(r.backend) + ' · ' + esc(r.category) : fmt(r.rules) + ' rules'}</span></span>
-        ${spreadGlyph(r)}
-        <span class="val">${fmt(r.count)}</span>
-        <span class="lbl l-${r.label}">${LABEL_TXT[r.label]}</span>
+        <span class="fn" title="${esc(r.name)}">${esc(r.name)}</span><span class="val">${fmt(r.count)}</span>
+        <span class="fp">${r.kind === 'rule' ? esc(r.backend) + ' · ' + esc(r.category) : fmt(r.rules) + ' rules'}</span>${spreadGlyph(r)}<span class="lbl l-${r.label}">${LABEL_TXT[r.label]}</span>
       </div>`;
     }
     function rulesPanel() {
@@ -727,7 +725,7 @@
         <li><span class="lbl l-systemic">Systemic</span> at least ${pct(T.systemic.groupShareAtLeast)} of the groups the rule could hit are affected and the top group holds under ${pct(T.systemic.topShareBelow)}.</li>
         <li><span class="lbl l-spread">Spread</span> everything in between.</li>
         <li>"Could hit" = groups with code checked by the rule's backend (for a category: any analysed code). The glyph shows groups affected of those (top bar) and the top group's share (bottom bar).</li></ul></details>`;
-      h += `<div class="srow shead"><span>rule</span><span>groups · top share</span><span>findings</span><span></span></div><div id="rulelist" class="slist"></div>`;
+      h += `<div class="srow shead"><span class="fn">${st.ruleTab === 'rules' ? 'rule' : 'category'} <span class="ghd">· bars: groups hit of groups it could hit, top group's share</span></span><span class="val">findings</span></div><div id="rulelist" class="slist"></div>`;
       setPanelH(h);
       drawRuleList();
       const q = $('ruleq');
@@ -750,6 +748,7 @@
         const k = st.ruleSort;
         list.sort((a, b) => b[k] - a[k] || b.count - a.count || (a.name < b.name ? -1 : 1));
       }
+      setTimeout(() => box.querySelectorAll('[data-act]:not(button)').forEach((el) => { el.tabIndex = 0; el.setAttribute('role', 'button'); }));
       box.innerHTML = list.length ? list.slice(0, st.ruleLimit).map(ruleRow).join('') + (list.length > st.ruleLimit ? `<button class="btn showmore" data-act="lset" data-k="ruleLimit" data-v="${st.ruleLimit + 100}">Show ${fmt(list.length - st.ruleLimit)} more</button>` : '') : empty(findingsFiltered() || st.ruleQuery || st.ruleCat || st.ruleLabel !== 'all' ? 'No rules match.' : undefined);
     }
     function rulePanel() {

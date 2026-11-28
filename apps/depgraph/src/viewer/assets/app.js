@@ -771,7 +771,14 @@
 
   // ------------------------------------------------------------------ panels
   const panel = $('panel');
-  function setPanel(html) { panel.innerHTML = html; panel.scrollTop = 0; }
+  function setPanel(html) {
+    panel.innerHTML = html; panel.scrollTop = 0;
+    // clickable rows are divs: make them reachable and operable from the keyboard
+    panel.querySelectorAll('[data-act]:not(a):not(button):not(summary [data-act])').forEach((el) => { el.tabIndex = 0; el.setAttribute('role', 'button'); });
+  }
+  panel.addEventListener('keydown', (ev) => {
+    if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches('[data-act][role="button"]')) { ev.preventDefault(); ev.target.click(); }
+  });
   function showDefaultPanel() {
     if (L && L.defaultPanel()) return;
     if (S.view === 'group') showGroupPanel(GV.gi); else showSummary();
