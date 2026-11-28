@@ -1,4 +1,4 @@
-"""Command line: scan, summary, report, backends."""
+"""Command line: scan, summary, report, detect-ignores, backends."""
 
 import argparse
 import json
@@ -9,7 +9,7 @@ from typing import List, Optional
 from . import __version__
 from .backends import REGISTRY, get_backends
 from .model import RULESETS, ScanResult
-from .runner import has_failures, scan
+from .runner import describe_target, has_failures, scan
 
 
 def _csv(value: str) -> List[str]:
@@ -39,9 +39,22 @@ def cmd_scan(args) -> int:
         print("not a directory: %s" % root, file=sys.stderr)
         return 2
     log = (lambda msg: None) if args.quiet else (lambda msg: print(msg, file=sys.stderr, flush=True))
+    from . import ignore as ignore_file
+
+    spec = None
+    if not args.no_ignore:
+        path = Path(args.ignore) if args.ignore else ignore_file.default_path(describe_target(root.resolve(), args.name).name)
+        if args.ignore or path.is_file():
+            try:
+                spec = ignore_file.load(path)
+            except ignore_file.IgnoreError as exc:
+                print("ignore file: %s" % exc, file=sys.stderr)
+                return 2
+        else:
+            log("ignore: no ignore file at %s; scanning every discovered source file" % path)
     result, run_log = scan(
         root, get_backends(args.backends), rulesets=args.rulesets, jobs=args.jobs, timeout=args.timeout,
-        exclude=args.exclude, include_tests=not args.no_tests, name=args.name, log=log,
+        exclude=args.exclude, include_tests=not args.no_tests, name=args.name, log=log, ignore=spec,
     )
     out = Path(args.out or Path("lintagg-out") / result.target.name)
     out.mkdir(parents=True, exist_ok=True)
@@ -79,6 +92,29 @@ def cmd_report(args) -> int:
     return 0
 
 
+def cmd_detect_ignores(args) -> int:
+    from . import detect
+
+    root = Path(args.repo)
+    if not root.is_dir():
+        print("not a directory: %s" % root, file=sys.stderr)
+        return 2
+    name = args.name or describe_target(root.resolve()).name
+    text = detect.render(detect.detect(root.resolve()), name, _git_head(root))
+    if args.output:
+        Path(args.output).write_text(text, encoding="utf-8")
+        print(args.output)
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
+def _git_head(root: Path) -> str:
+    from .runner import _git
+
+    return _git(root.resolve(), "rev-parse", "HEAD")
+
+
 def cmd_backends(args) -> int:
     for backend in get_backends(list(REGISTRY)):
         print("%-11s %-11s languages: %-28s rulesets: %s" % (
@@ -105,6 +141,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--exclude", action="append", default=[], metavar="GLOB", help="exclude paths matching this glob (repeatable)")
     p.add_argument("--no-tests", action="store_true", help="leave test code out of the scan")
     p.add_argument("--name", help="target name (default: from the origin remote or the directory)")
+    p.add_argument("--ignore", metavar="FILE",
+                   help="ignore file (default: analysis/ignore/<name>.yml of this repository when it exists)")
+    p.add_argument("--no-ignore", action="store_true", help="use no ignore file")
     p.add_argument("--no-report", action="store_true", help="write only findings.json and run-log.json")
     p.add_argument("--quiet", action="store_true")
     presentation(p)
@@ -121,6 +160,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-o", "--output")
     presentation(p)
     p.set_defaults(func=cmd_report)
+
+    p = sub.add_parser("detect-ignores", help="propose an ignore file (analysis/ignore/<repo>.yml) for a checkout")
+    p.add_argument("repo", help="path of the checkout")
+    p.add_argument("--name", help="repository name (default: from the origin remote or the directory)")
+    p.add_argument("-o", "--output", help="write the proposal here instead of printing it")
+    p.set_defaults(func=cmd_detect_ignores)
 
     p = sub.add_parser("backends", help="list available backends")
     p.set_defaults(func=cmd_backends)

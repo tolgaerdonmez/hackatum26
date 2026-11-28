@@ -3,6 +3,7 @@
  * All paths are repo-relative with forward slashes; a file's path is its id.
  * Every array in the output must be sorted deterministically (same repo => byte-identical graph.json).
  */
+import type { IgnoreSummary } from './ignore.js';
 
 export interface Loc {
     code: number;
@@ -107,6 +108,8 @@ export interface Graph extends GroupResult {
     modules?: DeclaredModules;
     /** Feature groups compared with Louvain/Leiden groupings of the file graph; absent with --no-clustering. */
     clustering?: ClusteringResult;
+    /** What the repository's ignore file (analysis/ignore/<repo>.yml) left out; absent without one. `files` holds only the kept files. */
+    ignored?: IgnoreSummary;
 }
 
 /** `modules.yml`: how the developers split the repository. See modules/README.md. */

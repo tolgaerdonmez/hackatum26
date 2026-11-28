@@ -1,0 +1,20 @@
+{
+  "comment": "Shared glob cases for the ignore-file matchers: apps/lint-aggregator/src/lintagg/ignore.py and apps/depgraph/src/ignore.ts must agree on every case (see README.md).",
+  "matches": [
+    { "glob": "docs/**", "yes": ["docs/a.md", "docs/x/y/z.ts"], "no": ["docs", "mydocs/a.md", "src/docs/a.md"] },
+    { "glob": "docs/", "yes": ["docs/a.md", "docs/x/y.ts"], "no": ["docs", "src/docs/a.md"] },
+    { "glob": "**/*.md", "yes": ["README.md", "a/b/c.md", ".github/x.md"], "no": ["a/b.mdx", "a/md", "a.md/b"] },
+    { "glob": "**/i18n/**", "yes": ["i18n/de.json", "src/main/webapp/i18n/de/a.json"], "no": ["i18n", "src/i18nx/a.json", "src/xi18n/a.json"] },
+    { "glob": "src/**/openapi/**", "yes": ["src/openapi/a.ts", "src/main/webapp/app/openapi/model/x.ts"], "no": ["src/openapi", "lib/openapi/a.ts"] },
+    { "glob": "*.gradle", "yes": ["build.gradle", "settings.gradle"], "no": ["gradle/x.gradle", "build.gradle.kts"] },
+    { "glob": "src/*/a?.ts", "yes": ["src/x/ab.ts", "src/yy/a1.ts"], "no": ["src/x/a.ts", "src/x/abc.ts", "src/x/y/ab.ts"] },
+    { "glob": "**/*.{stories,story}.{ts,tsx}", "yes": ["a/b.stories.ts", "x.story.tsx"], "no": ["a/b.stories.js", "a/stories.ts"] },
+    { "glob": "{deployment,docker}/**", "yes": ["deployment/a.yml", "docker/x/Dockerfile"], "no": ["src/deployment/a.yml"] },
+    { "glob": "**", "yes": ["a", "a/b/c"], "no": [] },
+    { "glob": "a/**/b", "yes": ["a/b", "a/x/b", "a/x/y/b"], "no": ["a/xb", "ab", "a/b/c"] },
+    { "glob": "src/main/resources/config/*.yml", "yes": ["src/main/resources/config/application.yml"], "no": ["src/main/resources/config/liquibase/x.yml", "src/main/resources/config/a.yaml"] },
+    { "glob": "a.b+c(d)$/e^f.ts", "yes": ["a.b+c(d)$/e^f.ts"], "no": ["aXb+c(d)$/e^f.ts"] },
+    { "glob": "**/Dockerfile*", "yes": ["Dockerfile", "x/Dockerfile.dev"], "no": ["x/dockerfile"] }
+  ],
+  "invalid": ["", "/abs/path", "a**b", "a/**b/c", "a//b", "[ab].ts", "!negated", "a\\b", "{a,b", "a}", "{a,{b,c}}"]
+}

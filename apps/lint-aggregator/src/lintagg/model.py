@@ -85,6 +85,8 @@ class ScanResult:
     file_metrics: List[FileMetric] = field(default_factory=list)
     # Number of discovered source files per language, e.g. {"java": 6504}.
     source_files: Dict[str, int] = field(default_factory=dict)
+    # Source files the repository's ignore file left out (ignore.summarise); empty when no ignore file was used.
+    ignored: Dict[str, object] = field(default_factory=dict)
     schema_version: int = SCHEMA_VERSION
 
     def dumps(self) -> str:
@@ -102,6 +104,10 @@ class ScanResult:
             '"schema_version":%d' % self.schema_version,
             '"target":%s' % line(self.target),
             '"source_files":%s' % json.dumps(self.source_files, sort_keys=True, separators=(",", ":")),
+        ]
+        if self.ignored:
+            parts.append('"ignored":%s' % json.dumps(self.ignored, sort_keys=True, ensure_ascii=False, separators=(",", ":")))
+        parts += [
             block("runs", self.runs),
             block("file_metrics", self.file_metrics),
             block("findings", self.findings),
@@ -122,6 +128,7 @@ class ScanResult:
             findings=[_build(Finding, f) for f in data.get("findings", [])],
             file_metrics=[_build(FileMetric, m) for m in data.get("file_metrics", [])],
             source_files=dict(data.get("source_files", {})),
+            ignored=dict(data.get("ignored", {})),
         )
 
     @classmethod

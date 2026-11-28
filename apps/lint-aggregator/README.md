@@ -14,11 +14,18 @@ PYTHONPATH=src python3 -m lintagg scan ../../references/artemis --rulesets basel
 PYTHONPATH=src python3 -m lintagg summary /tmp/lintagg-artemis/findings.json
 PYTHONPATH=src python3 -m lintagg report /tmp/lintagg-artemis/findings.json
 PYTHONPATH=src python3 -m lintagg backends
+PYTHONPATH=src python3 -m lintagg detect-ignores ../../references/keycloak -o /tmp/keycloak.yml
 ```
 
 `scan` writes `findings.json`, `run-log.json` (timings), `summary.md` and `report.html` into `--out` (default `lintagg-out/<name>/`, git-ignored).
 It exits with 1 when a backend failed, and never writes into the scanned checkout.
-Useful options: `--backends eslint,pmd`, `--rulesets baseline,repo`, `--exclude GLOB`, `--no-tests`, `--jobs N`, `--module-depth N`; see `scan --help`.
+Useful options: `--backends eslint,pmd`, `--rulesets baseline,repo`, `--exclude GLOB`, `--no-tests`, `--jobs N`, `--module-depth N`, `--ignore FILE`, `--no-ignore`; see `scan --help`.
+
+`scan` leaves out the files the repository's ignore file lists (`analysis/ignore/<name>.yml` of this repository, picked up by default; [format](../../analysis/ignore/README.md)): generated code, documentation, templates, translations, fixtures and the like are never given to a backend, and findings or metrics a backend still reports for them are dropped.
+`detect-ignores` proposes such a file for a new checkout from deterministic heuristics; review it before saving it there.
+
+Source files are the tracked files with a known language, minus third-party and generated directories (`node_modules`, `vendor`, `third_party`, `generated`, `gen`, ...) and minified or declaration files.
+Build output directories (`build`, `dist`, `target`, `out`, ...) are skipped only outside a git checkout: a tracked file in one is source (Artemis has a Java package named `build`).
 
 Tools are downloaded once at pinned versions into `~/.cache/lintagg` (override with `LINTAGG_CACHE`).
 
@@ -43,6 +50,8 @@ Java analysis is source-only (no classpath), so type-dependent rules are left ou
 - `runs`: one entry per backend and ruleset with status (`ok`, `skipped`, `failed`), tool version, reason, files analysed and finding count.
 - `findings`: `backend`, `ruleset`, `rule`, `severity` (`error`, `warning`, `note`), `category`, `path`, `start_line`, `end_line`, `start_col`, `message`, `rule_url`, `is_test`, `fingerprint`.
 - `file_metrics`: per file `nloc`, `functions`, `max_ccn`, `avg_ccn`, `language`, `is_test`.
+- `source_files`: discovered source files per language, after the ignore file.
+- `ignored` (only with an ignore file): its name, the number of source files it left out and per category the count and the reasons.
 
 The file contains no timestamps or timings, so two scans of the same commit are byte-identical.
 A fingerprint hashes backend, ruleset, rule, path and the text of the flagged line (not its number), so it survives line shifts and can match findings across commits.

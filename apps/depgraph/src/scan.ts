@@ -50,9 +50,13 @@ export function countLoc(text: string, style: Style): Loc {
     return loc;
 }
 
+/** The repo's tracked paths, as `git ls-files` lists them. */
+export function trackedFiles(repoRoot: string): string[] {
+    return execFileSync('git', ['-C', repoRoot, 'ls-files', '-z'], { maxBuffer: 1 << 28 }).toString().split('\0').filter(Boolean);
+}
+
 /** Lists the repo's tracked source files with cloc-style line counts, sorted by path. */
-export function scan(repoRoot: string): FileNode[] {
-    const listed = execFileSync('git', ['-C', repoRoot, 'ls-files', '-z'], { maxBuffer: 1 << 28 }).toString().split('\0').filter(Boolean);
+export function scan(repoRoot: string, listed: string[] = trackedFiles(repoRoot)): FileNode[] {
     const files: FileNode[] = [];
     for (const id of listed) {
         const def = LANGS[path.extname(id).slice(1).toLowerCase()];

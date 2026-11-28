@@ -30,11 +30,8 @@ const LINT_LANGUAGE_BY_EXT: Record<string, string> = {
     '.rs': 'rust', '.c': 'c', '.h': 'c', '.cc': 'cpp', '.cpp': 'cpp', '.hpp': 'cpp', '.cs': 'csharp', '.rb': 'ruby',
     '.php': 'php', '.swift': 'swift', '.scala': 'scala',
 };
-/** files.py EXCLUDED_DIRS and EXCLUDED_GLOBS. */
-const LINT_EXCLUDED_DIRS = new Set([
-    '.git', 'node_modules', 'bower_components', 'vendor', 'third_party', 'third-party', 'dist', 'build', 'out', 'target',
-    'coverage', '.gradle', '.venv', 'venv', '__pycache__', 'generated', 'gen', '.next', '.angular',
-]);
+/** files.py EXCLUDED_DIRS and EXCLUDED_GLOBS. Graph files are tracked, so files.py BUILD_OUTPUT_DIRS (applied only outside a git checkout) do not apply. */
+const LINT_EXCLUDED_DIRS = new Set(['.git', 'node_modules', 'bower_components', 'vendor', 'third_party', 'third-party', 'generated', 'gen']);
 const LINT_EXCLUDED_NAME = /\.min\.js$|\.min\.mjs$|\.d\.ts$|\.bundle\.js$|_pb2\.py$|\.generated\./;
 /** backends/*.py `languages`. */
 export const BACKEND_LANGUAGES: Record<string, readonly string[]> = {
@@ -97,7 +94,8 @@ export interface ViewerFindings {
     messages: string[];
     /** One entry per attached finding, sorted by file, line, rule, ruleset, message. */
     items: { file: number[]; rule: number[]; severity: number[]; ruleset: number[]; line: number[]; end: number[]; message: number[]; test: number[] };
-    unmatched: { findings: number; files: number; top: { path: string; count: number }[] };
+    /** Findings on files the graph does not have; `ignored` counts those on files the ignore file left out, which are not in `findings`. */
+    unmatched: { findings: number; files: number; top: { path: string; count: number }[]; ignored: number };
 }
 
 export interface JoinResult {
@@ -164,9 +162,15 @@ function interner(table: string[]): (s: string) => number {
     };
 }
 
-/** Attaches findings to graph files and builds the viewer block. Pure: the caller prints `warnings`. */
-export function joinFindings(graph: Graph, data: FindingsFile): JoinResult {
+/**
+ * Attaches findings to graph files and builds the viewer block. Pure: the caller prints `warnings`.
+ * Findings on paths `isIgnored` accepts (files the ignore file left out of the graph) are dropped and counted, never unmatched.
+ */
+export function joinFindings(graph: Graph, input: FindingsFile, isIgnored: (path: string) => boolean = () => false): JoinResult {
     const warnings: string[] = [];
+    const findings = input.findings.filter((f) => !isIgnored(f.path));
+    const data: FindingsFile = { ...input, findings, file_metrics: input.file_metrics.filter((m) => !isIgnored(m.path)) };
+    const ignoredFindings = input.findings.length - findings.length;
     const fileIndex = new Map<string, number>();
     graph.files.forEach((f, i) => fileIndex.set(f.id, i));
 
@@ -240,7 +244,9 @@ export function joinFindings(graph: Graph, data: FindingsFile): JoinResult {
     if (data.runs.length > 30) fail(`too many runs (${data.runs.length}); coverage bitmask holds 30`);
     const metricPaths = new Set(data.file_metrics.map((m) => m.path));
     const sourceTotal = Object.values(data.source_files).reduce((s, n) => s + (Number(n) || 0), 0);
-    const discovery: ViewerFindings['discovery'] = sourceTotal > 0 && metricPaths.size === sourceTotal ? 'file_metrics' : 'rules';
+    // Decided on the unfiltered metrics: source_files counts what the lint aggregator discovered, ignored files included when it had no ignore file.
+    const allMetricPaths = new Set(input.file_metrics.map((m) => m.path));
+    const discovery: ViewerFindings['discovery'] = sourceTotal > 0 && allMetricPaths.size === sourceTotal ? 'file_metrics' : 'rules';
     if (discovery === 'rules') warnings.push('file_metrics do not list every discovered file (lizard did not run?); coverage follows the lint aggregator discovery rules and may be approximate');
     const withFindings = new Map<number, Set<string>>(); // run index -> paths with a finding from that run
     const runIndex = new Map(data.runs.map((r, i) => [`${r.backend}\0${r.ruleset}`, i]));
@@ -301,7 +307,7 @@ export function joinFindings(graph: Graph, data: FindingsFile): JoinResult {
             rules,
             messages,
             items,
-            unmatched: { findings: unmatchedCount, files: unmatchedByPath.size, top },
+            unmatched: { findings: unmatchedCount, files: unmatchedByPath.size, top, ignored: ignoredFindings },
         },
         attached: items.file.length,
         attachedFiles,

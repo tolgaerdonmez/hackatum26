@@ -646,6 +646,10 @@
         <div class="span2"><details class="na"><summary><div class="v">${pct(naPct)} <small>${fmt(sum.notAnalysed.files)} files · ${short(sum.notAnalysed.code)} lines</small></div><div class="k">not analysed <u>by language</u></div></summary>
           <div class="nalangs">${sum.notAnalysed.byLang.map((x) => `<span>${esc(x.lang)} <b>${fmt(x.files)}</b></span>`).join('')}</div><div class="note">No selected backend checks these languages; they are hatched on the graph and never counted as clean.</div></details></div>
       </div>`;
+      if (D.ignored && D.ignored.files) {
+        const I = D.ignored;
+        h += `<div class="note">Left out by ${esc(I.source)}: ${plural(I.files, 'file')} (${short(I.loc)} lines) of ${I.categories.filter((c) => c.files).map((c) => `${esc(c.label)} ${fmt(c.files)}`).join(', ')}; the Structure lens (key 1) lists the reasons.</div>`;
+      }
       if (!sum.findings) { setPanelH(h + empty()); return; }
       const by = st.heatGroupSort, T = Q.THRESHOLDS;
       const gFloor = by === 'density' && st.heatGroupFloor;

@@ -52,8 +52,8 @@ interface Decision {
     total: number;
 }
 
-/** Best group for a set of leftover files, or undefined when the connection is not clear. */
-function decide(members: string[], adj: Adj, state: State): Decision | undefined {
+/** Best group for a set of leftover files, or undefined when the connection is not clear. `allowed` limits the candidate groups. */
+function decide(members: string[], adj: Adj, state: State, allowed?: Set<string>): Decision | undefined {
     const inside = new Set(members);
     const aff = new Map<string, number>();
     let other = 0; // weight to leftover files outside the entity
@@ -71,6 +71,7 @@ function decide(members: string[], adj: Adj, state: State): Decision | undefined
             aff.set(g, (aff.get(g) ?? 0) + w);
         }
     }
+    if (allowed) for (const g of [...aff.keys()]) if (!allowed.has(g)) { other += aff.get(g)!; aff.delete(g); }
     if (!aff.size) return undefined;
     const ranked = [...aff].sort((a, b) => b[1] - a[1] || cmp(a[0], b[0]));
     const total = ranked.reduce((s, [, w]) => s + w, 0);
@@ -130,7 +131,32 @@ interface Attached {
     clusters: number;
 }
 
-function runRounds(clusters: string[][], adj: Adj, state: State, log: Map<string, Attached>): void {
+/**
+ * Files under a standalone feature root (one no directory group reached: a separate package such as a UI library) join
+ * only groups that already hold files of that root, so a library's components are never filed under the app feature that
+ * uses them most. `standaloneOf` gives a file's standalone root, if any.
+ */
+interface RootGuard {
+    standaloneOf: (f: string) => string | undefined;
+}
+
+/** Per standalone root, the groups holding files of it; computed at the start of each pass. */
+function groupsByRoot(guard: RootGuard, state: State): Map<string, Set<string>> {
+    const out = new Map<string, Set<string>>();
+    for (const [f, g] of state.assign) {
+        const r = guard.standaloneOf(f);
+        if (r !== undefined) (out.get(r) ?? out.set(r, new Set()).get(r)!).add(g);
+    }
+    return out;
+}
+
+function allowedFor(members: string[], guard: RootGuard, under: Map<string, Set<string>>): Set<string> | undefined {
+    const root = guard.standaloneOf(members[0]);
+    if (root === undefined || members.some((f) => guard.standaloneOf(f) !== root)) return undefined;
+    return under.get(root) ?? new Set();
+}
+
+function runRounds(clusters: string[][], adj: Adj, state: State, log: Map<string, Attached>, guard: RootGuard): void {
     const note = (g: string, files: string[], cluster: boolean) => {
         const a = log.get(g) ?? log.set(g, { files: [], viaCluster: 0, clusters: 0 }).get(g)!;
         a.files.push(...files);
@@ -140,10 +166,11 @@ function runRounds(clusters: string[][], adj: Adj, state: State, log: Map<string
         let changed = false;
         // Cluster pass: what remains of each cluster, decided on the state at the start of the pass.
         const clusterMoves: [string, string[]][] = [];
+        let under = groupsByRoot(guard, state);
         for (const c of clusters) {
             const rest = c.filter((f) => !state.assign.has(f));
             if (rest.length < 2) continue;
-            const d = decide(rest, adj, state);
+            const d = decide(rest, adj, state, allowedFor(rest, guard, under));
             if (d) clusterMoves.push([d.group, rest]);
         }
         for (const [g, fs] of clusterMoves) {
@@ -153,9 +180,10 @@ function runRounds(clusters: string[][], adj: Adj, state: State, log: Map<string
         }
         // File pass.
         const fileMoves: [string, string][] = [];
+        under = groupsByRoot(guard, state);
         for (const f of new Set([...adj.out.keys(), ...adj.inc.keys()])) {
             if (state.assign.has(f)) continue;
-            const d = decide([f], adj, state);
+            const d = decide([f], adj, state, allowedFor([f], guard, under));
             if (d) fileMoves.push([d.group, f]);
         }
         fileMoves.sort((a, b) => cmp(a[1], b[1]));
@@ -173,21 +201,36 @@ export function attachLeftovers(files: FileNode[], edges: Edge[], state: State, 
     const leftovers = files.map((f) => f.id).filter((id) => !state.assign.has(id));
     const clusters = clusterLeftovers(leftovers, adj);
     const log = new Map<string, Attached>();
-    runRounds(clusters, adj, state, log);
+    const rootsByLength = [...roots].sort((a, b) => b.length - a.length || cmp(a, b));
+    const rootOf = (f: string): string | undefined => rootsByLength.find((r) => r === '' || f.startsWith(`${r}/`));
+    const reached = new Set<string>();
+    for (const f of state.assign.keys()) { const r = rootOf(f); if (r !== undefined) reached.add(r); }
+    const standalone = new Set(roots.filter((r) => r !== '' && !reached.has(r)));
+    const guard: RootGuard = { standaloneOf: (f) => { const r = rootOf(f); return r !== undefined && standalone.has(r) ? r : undefined; } };
+    runRounds(clusters, adj, state, log, guard);
 
-    // Unattached clusters become groups of their own, merged by anchor: the feature root holding most of their files,
-    // else their dominant directory. Louvain tends to split one leftover package (a UI kit) into several clusters;
-    // merging by anchor keeps it one group.
+    // Unattached clusters become groups of their own, merged by anchor: their feature root, else their dominant
+    // directory. Louvain tends to split one leftover package (a UI kit) into several clusters; merging by anchor keeps it
+    // one group. A cluster can also span feature roots (a client's root router and the UI kit it imports), so it is
+    // first split by feature root: a group made from leftovers never mixes roots.
     const minCluster = Math.max(8, Math.round(files.length * 0.0005));
     const byAnchor = new Map<string, { files: string[]; clusters: number; anchorIsRoot: boolean }>();
     for (const c of clusters) {
-        const rest = c.filter((f) => !state.assign.has(f));
-        if (rest.length < 2) continue;
-        const root = roots.find((r) => rest.filter((f) => r === '' || f.startsWith(`${r}/`)).length * 2 >= rest.length);
-        const anchor = root ?? dominantDir(rest).dir;
-        const a = byAnchor.get(anchor) ?? byAnchor.set(anchor, { files: [], clusters: 0, anchorIsRoot: root !== undefined }).get(anchor)!;
-        a.files.push(...rest);
-        a.clusters++;
+        const parts = new Map<string, { root: string | undefined; files: string[] }>();
+        for (const f of c) {
+            if (state.assign.has(f)) continue;
+            const root = rootOf(f);
+            const key = root ?? '\0';
+            (parts.get(key) ?? parts.set(key, { root, files: [] }).get(key)!).files.push(f);
+        }
+        for (const key of [...parts.keys()].sort(cmp)) {
+            const { root, files: rest } = parts.get(key)!;
+            if (rest.length < 2) continue;
+            const anchor = root ?? dominantDir(rest).dir;
+            const a = byAnchor.get(anchor) ?? byAnchor.set(anchor, { files: [], clusters: 0, anchorIsRoot: root !== undefined }).get(anchor)!;
+            a.files.push(...rest);
+            a.clusters++;
+        }
     }
     let made = false;
     for (const anchor of [...byAnchor.keys()].sort(cmp)) {
@@ -212,7 +255,7 @@ export function attachLeftovers(files: FileNode[], edges: Edge[], state: State, 
         for (const f of a.files) state.assign.set(f, id);
         made = true;
     }
-    if (made) runRounds(clusters, adj, state, log);
+    if (made) runRounds(clusters, adj, state, log, guard);
 
     for (const g of [...log.keys()].sort(cmp)) {
         const a = log.get(g)!;
