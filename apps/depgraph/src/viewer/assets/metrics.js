@@ -1,5 +1,5 @@
-/* depgraph Metrics page: every layer 1 metric and the grouping drift in sortable, filterable tables, and the first
- * static problems to fix. Plain browser JS, loaded after arch.js and clusters.js and before app.js.
+/* depgraph Full report page (key M): the Fix-first list, then every layer 1 metric and the grouping drift in sortable,
+ * filterable tables. Plain browser JS, loaded after arch.js and clusters.js and before app.js.
  * It presents the `arch` block of the viewer data (src/arch/, src/drift/) and computes only sums and counts over it.
  * window.DepgraphMetrics.create(ctx) returns { open(tab), close(), toggle(), isOpen(), hashParams(p) } or null without an
  * `arch` block. The page covers the graph; every row links back to the graph (closing the page and selecting the node)
@@ -9,11 +9,11 @@
   'use strict';
 
   const TABS = [
-    { id: 'problems', name: 'First problems' },
+    { id: 'problems', name: 'Fix first' },
     { id: 'summary', name: 'Repository' },
     { id: 'groups', name: 'Modules' },
     { id: 'files', name: 'Files' },
-    { id: 'clusters', name: 'Clusters' },
+    { id: 'clusters', name: 'Clusters (advanced)' },
   ];
   const KIND = { hotspot: 'Hotspot', boundary: 'Rule', cycle: 'Cycle', coupling: 'Coupling', drift: 'Drift' };
   const DRIFT = { misplaced: 'misplaced file', split: 'split module', fused: 'fused cluster' };
@@ -38,6 +38,8 @@
       limit: { files: 100, problems: 30 },
       kinds: Object.keys(KIND),
       onlyDrift: false,
+      // "More columns": the Modules and Files tables show a short default set until it is on
+      more: { groups: H.get('mc') === '1', files: H.get('mc') === '1' },
     };
     const algs = DR && DR.groupings.length ? DR.groupings[0].clusters.map((c) => c.algorithm) : [];
     const refAlg = DR && DR.reference && algs.indexOf(DR.reference) >= 0 ? DR.reference : algs[0] || null;
@@ -47,11 +49,29 @@
     const r2 = (x) => (x == null || x < 0 ? '–' : (Math.round(x * 100) / 100).toFixed(2));
     const pct = (x) => (x == null || x < 0 ? '–' : Math.round(x * 100) + '%');
     const num = (x) => (x == null ? '–' : fmt(x));
-    const href = (f, line) => A.sourceBase ? A.sourceBase + fPath[f].split('/').map(encodeURIComponent).join('/') + (line ? '#L' + line : '')
-      : (D.repo && D.repo.root ? 'vscode://file' + encodeURI(D.repo.root.replace(/\/$/, '') + '/' + fPath[f]) + ':' + (line || 1) : null);
-    const codeLink = (f, line, text) => { const u = href(f, line); return u ? `<a class="mcode" href="${esc(u)}" target="_blank" rel="noopener" title="Open ${esc(fPath[f])}${line ? ':' + line : ''} in the code">${text || (line ? 'L' + line : 'code')}</a>` : ''; };
+    // Code links: the hosted source pinned to the analysed commit first (GitHub), the local checkout in VS Code second.
+    // Line 1 is no evidence (hotspot and coupling items point at a whole file), so it reads "open file".
+    const webHref = (f, line) => (A.sourceBase ? A.sourceBase + fPath[f].split('/').map(encodeURIComponent).join('/') + (line > 1 ? '#L' + line : '') : null);
+    const vsHref = (f, line) => (D.repo && D.repo.root ? 'vscode://file' + encodeURI(D.repo.root.replace(/\/$/, '') + '/' + fPath[f]) + ':' + (line || 1) : null);
+    const href = (f, line) => webHref(f, line) || vsHref(f, line);
+    const where = (f, line) => esc(fPath[f]) + (line > 1 ? ':' + line : '');
+    const codeLink = (f, line, text) => {
+      const u = href(f, line);
+      if (!u) return '';
+      return `<a class="mcode" href="${esc(u)}" target="_blank" rel="noopener" title="Open ${where(f, line)} ${webHref(f, line) ? 'on GitHub at the analysed commit' : 'in VS Code'}">${text || (line > 1 ? 'L' + line : 'open file')}</a>`;
+    };
+    // the secondary link, only when the primary one goes to the hosted source
+    const vsLink = (f, line) => { const u = webHref(f, line) && vsHref(f, line); return u ? `<a class="mcode vs" href="${esc(u)}" title="Open ${where(f, line)} in VS Code">VS Code</a>` : ''; };
     const graphFile = (f, max) => `<a class="mgo path" data-mact="file" data-f="${f}" title="Show ${esc(fPath[f])} on the graph"><span class="dir">${esc(ctx.shortDir(fDir[f], max || 34))}</span><b>${esc(fBase[f])}</b></a>`;
     const evLine = (v) => v.from === v.to ? `<span class="mev">${graphFile(v.from, 22)}${codeLink(v.from, v.line)}</span>` : `<span class="mev">${graphFile(v.from, 22)}<span class="arr">→</span>${graphFile(v.to, 0).replace(/<span class="dir">[^<]*<\/span>/, '')}${codeLink(v.from, v.line)}</span>`;
+    // a change-coupling pair has no import between the files: one line, both files, no arrow
+    const evidenceHTML = (it) => {
+      if (it.kind === 'coupling' && it.at.length) {
+        const a = it.at[0].from, b = it.at[0].to;
+        return `<span class="mev">${graphFile(a, 22)}${codeLink(a, 1)}<span class="arr">changes with</span>${graphFile(b, 22)}${codeLink(b, 1)}</span>`;
+      }
+      return it.at.slice(0, 4).map(evLine).join('');
+    };
     const explain = (cols) => `<details class="mhelp"><summary>What the columns mean</summary><dl>${cols.filter((c) => c.title).map((c) => `<dt>${esc(c.name)}</dt><dd>${esc(c.title)}</dd>`).join('')}</dl></details>`;
     const grouping = () => groupings.find((g) => g.id === st.grouping) || null;
     const oneName = (gid) => (gid === 'modules' ? 'module' : 'feature group');
@@ -102,6 +122,10 @@
     }
     function showFix(i) {
       close();
+      // the item lives in the Fix first view: switch to it first, so its panel (not a generic one) opens
+      const V = window.__DEPGRAPH_VIEWER__;
+      const setLens = ctx.setLens || (V && V.lenses && V.lenses.setLens);
+      if (setLens) setLens('arch');
       if (ctx.arch) ctx.arch.act('afix', { dataset: { i: String(i) } });
     }
 
@@ -140,27 +164,37 @@
       return `<span class="mseg">${options.map(([v, l]) => `<button type="button" data-mact="set" data-k="${name}" data-v="${esc(v)}" class="${String(value) === String(v) ? 'on' : ''}">${esc(l)}</button>`).join('')}</span>`;
     }
 
-    // ------------------------------------------------------------ first static problems
+    /** The columns on screen: the default set, or every column with "More columns" on (then with group headers). */
+    function shownCols(key, cols) {
+      const out = st.more[key] ? cols : cols.filter((c) => !c.more).map((c) => Object.assign({}, c, { group: undefined }));
+      // a sort on a column that is no longer shown falls back to the table's default sort
+      if (!out.some((c) => c.id === st.sort[key][0])) st.sort[key] = key === 'groups' ? ['fixscore', -1] : ['fix', -1];
+      return out;
+    }
+    const moreSwitch = (key, all) => `<label class="switch" title="Show every metric column, with a plain explanation on each header"><input type="checkbox" data-mact="morecols" data-k="${key}"${st.more[key] ? ' checked' : ''}><span class="track"></span>More columns <small class="mcnt">${fmt(all)}</small></label>`;
+
+    // ------------------------------------------------------------ Fix first
     function problemsHTML() {
       const items = A.fixFirst.map((it, i) => ({ it, i })).filter(({ it }) => st.kinds.indexOf(it.kind) >= 0);
       const counts = {};
       for (const it of A.fixFirst) counts[it.kind] = (counts[it.kind] || 0) + 1;
-      const chips = Object.keys(KIND).filter((k) => counts[k]).map((k) => `<button type="button" class="mchip k-${k}${st.kinds.indexOf(k) >= 0 ? ' on' : ''}" data-mact="kind" data-k="${k}">${KIND[k]} <small>${counts[k]}</small></button>`).join('');
+      const chips = Object.keys(KIND).filter((k) => counts[k]).map((k) => `<button type="button" class="mchip k-${k}${st.kinds.indexOf(k) >= 0 ? ' on' : ''}" data-mact="kind" data-k="${k}" title="Show or hide ${KIND[k].toLowerCase()} items (alt-click: only this kind)">${KIND[k]} <small>${counts[k]}</small></button>`).join('');
       const rows = items.slice(0, st.limit.problems).map(({ it, i }) => {
-        const target = it.file != null ? `<a class="mbtn" data-mact="fix" data-i="${i}">Show on graph</a>${codeLink(it.file, it.at[0] && it.at[0].from === it.file ? it.at[0].line : 1, 'Open code')}`
-          : `<a class="mbtn" data-mact="fix" data-i="${i}">Show on graph</a>`;
+        const line = it.file != null && it.at[0] && it.at[0].from === it.file ? it.at[0].line : 1;
+        const target = `<a class="mbtn" data-mact="fix" data-i="${i}">Show on graph</a>${it.file != null ? codeLink(it.file, line, 'Open code') + vsLink(it.file, line) : ''}`;
         const sub = it.drift ? ` <span class="msub">${DRIFT[it.drift.type]}</span>` : '';
+        const how = `priority ${r2(it.score)} = activity ${r2(it.activity)} × badness ${r2(it.badness)} × reach ${r2(it.reach)}, each a percentile within the repository`;
         return `<li class="mprob">
           <span class="rk">${i + 1}</span>
           <div class="body">
-            <div class="t"><span class="akind k-${it.kind}">${KIND[it.kind]}</span>${sub}<b>${esc(it.title)}</b></div>
+            <div class="t"><span class="akind k-${it.kind}">${KIND[it.kind]}</span>${sub}<b>${esc(it.title)}</b><span class="score" title="${esc(how)}">priority ${r2(it.score)}</span></div>
             <div class="why">${esc(it.why)}</div>
-            ${it.at.length ? `<div class="evs"><span class="lbl">Evidence</span>${it.at.slice(0, 4).map(evLine).join('')}</div>` : ''}
-            <div class="acts">${target}<span class="score" title="activity × badness × reach">score ${r2(it.score)} = activity ${r2(it.activity)} × badness ${r2(it.badness)} × reach ${r2(it.reach)}</span></div>
+            ${it.at.length ? `<div class="evs"><span class="lbl">Evidence</span>${evidenceHTML(it)}</div>` : ''}
+            <div class="acts">${target}</div>
           </div>
         </li>`;
       }).join('');
-      return `<div class="mintro"><p>The ranked list of root causes to fix first, across every kind the analysis finds: <b>hotspots</b> (changed often, complex, widely used), <b>rule</b> breaks of the repository's own architecture rules, <b>cycles</b> between groups with their cheapest cut, hidden <b>change coupling</b>, and <b>drift</b> between the declared structure and the dependency graph (misplaced files, modules split across clusters, clusters that fuse modules). Each item is scored activity × badness × reach, each a repository-relative percentile; kinds take turns so no kind crowds out the others.</p></div>
+      return `<div class="mintro"><p>The ${fmt(A.fixFirst.length)} root causes to fix first, ranked across hotspots, breaks of the repository's own rules, cycles between modules, hidden change coupling and drift from the declared modules. Kinds take turns, so one cycle is not buried under twenty hotspots; hover a priority to see how it is calculated.</p></div>
         <div class="mbar"><span class="lbl">Kinds</span>${chips}</div>
         <ol class="mprobs">${rows || '<li class="empty">No item of the selected kinds.</li>'}</ol>
         ${items.length > st.limit.problems ? `<button type="button" class="btn showmore" data-mact="more" data-k="problems">Show more (${fmt(items.length - st.limit.problems)} left)</button>` : ''}`;
@@ -181,10 +215,10 @@
       h += '</div><h2>Structure</h2><div class="mcards">';
       h += card(pct(rp.propagationCost), 'propagation cost', `mean share of production code a file reaches through dependencies, itself included${Object.keys(rp.byLanguage).length ? ': ' + Object.entries(rp.byLanguage).map(([l, x]) => `${esc(l)} ${pct(x.propagationCost)}`).join(', ') : ''}`);
       h += card(fmt(rp.largestCycle), 'files in the largest import cycle', `${fmt(rp.filesInCycles)} files are in an import cycle`);
-      h += card(fmt(rp.mutualPairs), 'feature-group pairs that depend on each other', `cutting the weaker direction of every pair takes ${fmt(rp.cutImports)} imports`);
-      if (A.modules) h += card(fmt(A.modules.mutual.length), 'module pairs that depend on each other', `cheapest cuts total ${fmt(A.modules.mutual.reduce((s, m) => s + m.cut.length, 0))} imports`);
+      h += card(fmt(rp.mutualPairs), 'module pairs that depend on each other', `cutting the weaker direction of every pair takes ${fmt(rp.cutImports)} imports`);
+      if (A.modules && A.modules.mutual.length !== rp.mutualPairs) h += card(fmt(A.modules.mutual.length), 'declared-module pairs that depend on each other', `cheapest cuts total ${fmt(A.modules.mutual.reduce((s, m) => s + m.cut.length, 0))} imports`);
       for (const r of A.rules) h += card(fmt(r.imports), `imports break ${r.id}`, `${esc(r.name)}: ${fmt(r.filePairs)} file pairs in ${fmt(r.pairs.length)} module pairs${r.unenforcedImports != null ? `; ${fmt(r.unenforcedImports)} into modules the repository's own check does not cover` : ''}`, 'viol');
-      h += card(fmt(A.godClasses.length), 'god classes', 'PMD GodClass findings (WMC, ATFD, TCC)');
+      h += card(fmt(A.godClasses.length), 'god classes', 'classes that are large, complex and use much data of other classes (PMD GodClass)');
       h += '</div><h2>History</h2><div class="mcards">';
       if (A.history) {
         const hi = A.history;
@@ -194,16 +228,6 @@
         h += card(fmt(hot), 'hotspot files', 'hotspot score at least 0.8 (percentile of changes × percentile of complexity)');
       } else h += card('–', 'no history', 'built without git history (history window 0 or not a git checkout)');
       h += '</div>';
-      const C = D.clustering;
-      if (C) {
-        const nm = (id) => (C.groupings.find((g) => g.id === id) || { name: id }).name;
-        h += `<h2>Groupings and agreement</h2><div class="mintro"><p>The same ${fmt(C.graph.nodes)} files (production files with a dependency) grouped four ways: by the developers' modules, by the feature groups, and by community detection on the dependency graph (Louvain and Leiden, ${C.scope.seeds.length} seeds each). NMI and ARI are 1 for the same grouping and about 0 for unrelated ones; modularity says how well a grouping separates the graph (higher = fewer dependencies between groups).</p></div>`;
-        h += `<div class="mtable compact"><table><thead><tr><th>Grouping</th><th class="n">Groups</th><th class="n" title="Q: share of dependencies inside groups minus what chance would give">Modularity</th><th class="n" title="Mean pairwise ARI between the seed runs of one algorithm; 1 = every seed gives the same clusters">Seed-to-seed ARI</th></tr></thead><tbody>${C.groupings.map((g) => {
-          const a = C.algorithms.find((x) => x.algorithm === g.id);
-          return `<tr><td>${esc(g.name)}</td><td class="n">${fmt(g.groups)}</td><td class="n">${r2(g.modularity)}</td><td class="n">${a && a.stability ? r2(a.stability.ari.mean) : '–'}</td></tr>`;
-        }).join('')}</tbody></table></div>`;
-        h += `<div class="mtable compact"><table><thead><tr><th>Pair</th><th class="n">Files</th><th class="n">NMI</th><th class="n">ARI</th></tr></thead><tbody>${C.pairs.map((p) => `<tr><td>${esc(nm(p.a))} · ${esc(nm(p.b))}</td><td class="n">${fmt(p.files)}</td><td class="n">${r2(p.nmi)}</td><td class="n">${r2(p.ari)}</td></tr>`).join('')}</tbody></table></div>`;
-      }
       if (DR) {
         h += `<h2>Grouping drift</h2><div class="mintro"><p>Where the intended structure and the dependency graph disagree, counted only when it holds in at least ${pct(DR.options.minStable)} of the ${DR.runs} clustering runs (${DR.algorithms.join(', ')}). Dependencies on shared kernels (${esc(sharedNames().join(', ') || 'none')}) do not count for where a file belongs.</p></div><div class="mcards">`;
         for (const g of groupings) {
@@ -216,6 +240,22 @@
         }
         h += '</div>';
         if (DR.history) h += historyHTML(DR.history);
+      }
+      return h;
+    }
+    function agreementHTML() {
+      const C = D.clustering;
+      let h = '';
+      if (C) {
+        const nm = (id) => (C.groupings.find((g) => g.id === id) || { name: id }).name;
+        h += `<h2>Groupings and agreement</h2><div class="mintro"><p>The same ${fmt(C.graph.nodes)} files (production files with a dependency) grouped four ways: by the developers' modules, by the feature groups, and by community detection on the dependency graph (Louvain and Leiden, ${C.scope.seeds.length} seeds each). NMI and ARI are 1 for the same grouping and about 0 for unrelated ones; modularity says how well a grouping separates the graph (higher = fewer dependencies between groups).</p></div>`;
+        h += `<div class="mtable compact"><table><thead><tr><th>Grouping</th><th class="n">Groups</th><th class="n" title="Q: share of dependencies inside groups minus what chance would give">Modularity</th><th class="n" title="Mean pairwise ARI between the seed runs of one algorithm; 1 = every seed gives the same clusters">Seed-to-seed ARI</th></tr></thead><tbody>${C.groupings.map((g) => {
+          const a = C.algorithms.find((x) => x.algorithm === g.id);
+          return `<tr><td>${esc(g.name)}</td><td class="n">${fmt(g.groups)}</td><td class="n">${r2(g.modularity)}</td><td class="n">${a && a.stability ? r2(a.stability.ari.mean) : '–'}</td></tr>`;
+        }).join('')}</tbody></table></div>`;
+        h += `<div class="mtable compact"><table><thead><tr><th>Pair</th><th class="n">Files</th><th class="n">NMI</th><th class="n">ARI</th></tr></thead><tbody>${C.pairs.filter((p) => !p.byConstruction).map((p) => `<tr><td>${esc(nm(p.a))} · ${esc(nm(p.b))}</td><td class="n">${fmt(p.files)}</td><td class="n">${r2(p.nmi)}</td><td class="n">${r2(p.ari)}</td></tr>`).join('')}</tbody></table></div>`;
+        // a pair that agrees by construction is no evidence: one line instead of a row of 1.00s
+        h += C.pairs.filter((p) => p.byConstruction).map((p) => `<div class="mintro"><p>${esc(nm(p.a))} and ${esc(nm(p.b))} are not compared: they are the same by construction (${esc(p.byConstruction)}).</p></div>`).join('');
       }
       return h;
     }
@@ -269,56 +309,58 @@
     function groupCols() {
       const gd = grouping();
       const one = oneName(st.grouping);
-      const L = 'Layer 1', DD = 'Drift';
+      const K = 'At a glance', L = 'Coupling and design', DD = 'Drift';
+      // the default set first (no "more" flag), then the columns "More columns" reveals
       const cols = [
-        { id: 'name', name: one === 'module' ? 'Module' : 'Feature group', get: (r) => r.name, html: (r) => `<a class="mgo" data-mact="group" data-g="${st.grouping}" data-x="${r.x}" title="Show on the graph">${esc(r.name)}</a>${r.shared ? ' <span class="mtag">kernel</span>' : ''}` },
-        { id: 'files', name: 'Files', num: true, get: (r) => r.a.files, fmt: num, title: `All files of the ${one}, tests included` },
-        { id: 'loc', name: 'LOC', num: true, get: (r) => r.a.code, fmt: num, title: 'Lines of code of its production files' },
-        { id: 'ca', group: L, name: 'Ca', num: true, get: (r) => (r.m ? r.m.ca : null), fmt: num, title: `Afferent coupling: production code files outside the ${one} that depend on it` },
-        { id: 'ce', group: L, name: 'Ce', num: true, get: (r) => (r.m ? r.m.ce : null), fmt: num, title: `Efferent coupling: production code files outside the ${one} it depends on` },
-        { id: 'i', group: L, name: 'I', num: true, get: (r) => (r.m ? r.m.instability : null), fmt: r2, title: 'Instability Ce / (Ca + Ce): 0 = only used, 1 = only uses' },
-        { id: 'abs', group: L, name: 'A', num: true, get: (r) => (r.m ? r.m.abstractness : null), fmt: r2, title: 'Abstractness: files declaring only interfaces or abstract classes / files with a type declaration' },
-        { id: 'dist', group: L, name: 'D', num: true, get: (r) => (r.m ? r.m.distance : null), fmt: r2, title: 'Main-sequence distance |A + I − 1|: high = concrete and heavily used (rigid) or abstract and unused' },
-        { id: 'hub', group: L, name: 'Hub', num: true, get: (r) => (r.m ? r.m.hub : null), fmt: num, title: 'min(Ca, Ce): uses many and is used by many' },
-        { id: 'dep', group: L, name: 'Uses', num: true, get: (r) => (r.m ? r.m.dependsOn : null), fmt: num, title: `Other ${one}s it depends on` },
-        { id: 'used', group: L, name: 'Used by', num: true, get: (r) => (r.m ? r.m.dependedOnBy : null), fmt: num, title: `Other ${one}s that depend on it` },
-        { id: 'mutual', group: L, name: 'Mutual', num: true, get: (r) => r.mu.pairs, fmt: num, title: `Other ${one}s it depends on in both directions` },
-        { id: 'cut', group: L, name: 'Cut', num: true, get: (r) => r.mu.cut, fmt: num, title: 'Imports to remove from it to break its mutual dependencies (the weaker direction of each pair)' },
-        { id: 'cyc', group: L, name: 'In cycles', num: true, get: (r) => r.a.cyc, fmt: num, title: 'Production code files in an import cycle' },
-        { id: 'rev', group: L, name: 'Changes', num: true, get: (r) => r.a.rev, fmt: num, title: 'Commits changing its files in the history window (sum over files)' },
-        { id: 'churn', group: L, name: 'Churn', num: true, get: (r) => r.a.churn, fmt: num, title: 'Added + deleted lines in the window' },
-        { id: 'hot', group: L, name: 'Hotspots', num: true, get: (r) => r.a.hot, fmt: num, title: 'Files with a hotspot score of at least 0.8' },
-        { id: 'vout', group: L, name: 'Breaks', num: true, get: (r) => r.a.vout, fmt: num, cls: (r) => (r.a.vout ? 'viol' : ''), title: 'Imports from it that break a repo-declared rule' },
-        { id: 'vin', group: L, name: 'Broken into', num: true, get: (r) => r.a.vin, fmt: num, title: 'Rule-breaking imports that reach into it' },
-        { id: 'god', group: L, name: 'God classes', num: true, get: (r) => r.a.god, fmt: num, title: 'PMD GodClass findings' },
-        { id: 'fixscore', group: L, name: 'Fix first', num: true, get: (r) => r.a.fix, fmt: r2, title: 'Best Fix-first score of an item behind one of its files' },
+        { id: 'name', group: K, name: one === 'module' ? 'Module' : 'Feature group', get: (r) => r.name, html: (r) => `<a class="mgo" data-mact="group" data-g="${st.grouping}" data-x="${r.x}" title="Show on the graph">${esc(r.name)}</a>${r.shared ? ' <span class="mtag" title="A shared kernel: every module may use it">shared</span>' : ''}` },
+        { id: 'files', group: K, name: 'Files', num: true, get: (r) => r.a.files, fmt: num, title: `All files of the ${one}, tests included` },
+        { id: 'loc', group: K, name: 'LOC', num: true, get: (r) => r.a.code, fmt: num, title: 'Lines of code of its production files' },
+        { id: 'dep', group: K, name: 'Uses', num: true, get: (r) => (r.m ? r.m.dependsOn : null), fmt: num, title: `Other ${one}s it depends on` },
+        { id: 'used', group: K, name: 'Used by', num: true, get: (r) => (r.m ? r.m.dependedOnBy : null), fmt: num, title: `Other ${one}s that depend on it` },
+        { id: 'cyc', group: K, name: 'In cycles', num: true, get: (r) => r.a.cyc, fmt: num, title: 'Its production code files that sit in an import cycle' },
+        { id: 'rev', group: K, name: 'Changes', num: true, get: (r) => r.a.rev, fmt: num, title: 'Commits changing its files in the history window (sum over files)' },
+        { id: 'vout', group: K, name: 'Rule breaks', num: true, get: (r) => r.a.vout, fmt: num, cls: (r) => (r.a.vout ? 'viol' : ''), title: "Imports from it that break one of the repository's own architecture rules" },
+        { id: 'hot', group: K, name: 'Hotspots', num: true, get: (r) => r.a.hot, fmt: num, title: 'Files that change often and are complex (hotspot score at least 0.8)' },
+        { id: 'fixscore', group: K, name: 'Priority', num: true, get: (r) => r.a.fix || null, fmt: r2, title: 'Highest Fix-first priority (0 to 1) of an item at one of its files' },
+        { id: 'ca', more: true, group: L, name: 'Ca', num: true, get: (r) => (r.m ? r.m.ca : null), fmt: num, title: `Used by: production code files outside the ${one} that depend on it (afferent coupling)` },
+        { id: 'ce', more: true, group: L, name: 'Ce', num: true, get: (r) => (r.m ? r.m.ce : null), fmt: num, title: `Uses: production code files outside the ${one} it depends on (efferent coupling)` },
+        { id: 'i', more: true, group: L, name: 'I', num: true, get: (r) => (r.m ? r.m.instability : null), fmt: r2, title: 'Instability, Ce / (Ca + Ce): 0 = only used by others, 1 = only uses others' },
+        { id: 'abs', more: true, group: L, name: 'A', num: true, get: (r) => (r.m ? r.m.abstractness : null), fmt: r2, title: 'Abstractness: share of its typed files that declare only interfaces or abstract classes' },
+        { id: 'dist', more: true, group: L, name: 'D', num: true, get: (r) => (r.m ? r.m.distance : null), fmt: r2, title: 'Distance from the main sequence, |A + I − 1|: high = concrete and heavily used (hard to change) or abstract and unused' },
+        { id: 'hub', more: true, group: L, name: 'Hub', num: true, get: (r) => (r.m ? r.m.hub : null), fmt: num, title: 'min(Ca, Ce): high when it both uses many files and is used by many' },
+        { id: 'mutual', more: true, group: L, name: 'Mutual', num: true, get: (r) => r.mu.pairs, fmt: num, title: `Other ${one}s it depends on in both directions` },
+        { id: 'cut', more: true, group: L, name: 'Cut', num: true, get: (r) => r.mu.cut, fmt: num, title: 'Imports to remove from it to break its mutual dependencies (the weaker direction of each pair)' },
+        { id: 'churn', more: true, group: L, name: 'Churn', num: true, get: (r) => r.a.churn, fmt: num, title: 'Added + deleted lines in the history window' },
+        { id: 'vin', more: true, group: L, name: 'Broken into', num: true, get: (r) => r.a.vin, fmt: num, title: 'Rule-breaking imports from other modules that reach into it' },
+        { id: 'god', more: true, group: L, name: 'God classes', num: true, get: (r) => r.a.god, fmt: num, title: 'Classes PMD flags as god classes (large, complex, using much foreign data)' },
       ];
       if (gd) cols.push(
-        { id: 'cfiles', group: DD, name: 'Clustered', num: true, get: (r) => (r.d ? r.d.files : null), fmt: num, title: 'Files in the clustered graph (production files with a dependency)' },
-        { id: 'coh', group: DD, name: 'Cohesion', num: true, get: (r) => (r.d ? r.d.cohesion : null), fmt: pct, title: `Dependency weight inside the ${one} / weight touching it` },
-        { id: 'partner', group: DD, name: 'Most coupled to', get: (r) => (r.d && r.d.topPartner >= 0 ? gd.names[r.d.topPartner] : null), html: (r) => (r.d && r.d.topPartner >= 0 ? `${esc(gd.names[r.d.topPartner])} <small>${pct(r.d.topPartnerShare)}</small>` : '–'), title: `The other ${one} with the most dependency weight, and its share of the external weight` },
-        { id: 'agree', group: DD, name: 'Agreement', num: true, get: (r) => (r.d ? r.d.agreement : null), fmt: r2, title: `Best F1 between the ${one} and any cluster, averaged over the runs: 1 = it is exactly one cluster` },
-        { id: 'main', group: DD, name: 'Main share', num: true, get: (r) => (r.d ? r.d.mainShare : null), fmt: pct, title: 'Share of its files in its largest cluster, averaged over the runs' },
-        { id: 'pmain', group: DD, name: 'Per part', num: true, get: (r) => (r.d ? r.d.partMainShare : null), fmt: pct, title: 'The same within each part (server, client), weighted by size: the expected split between parts is not drift' },
-        { id: 'eff', group: DD, name: 'Eff. clusters', num: true, get: (r) => (r.d ? r.d.effClusters : null), fmt: r2, title: '2^entropy of its files over the clusters: how many clusters it effectively spreads over' },
-        { id: 'k80', group: DD, name: '80% in', num: true, get: (r) => (r.d ? r.d.clusters80 : null), fmt: (x) => (x == null ? '–' : (Math.round(x * 10) / 10).toFixed(1)), title: 'Clusters needed to hold 80% of its files, averaged' },
-        { id: 'split', group: DD, name: 'Split', num: true, get: (r) => (r.d ? r.d.splitStable : null), fmt: pct, cls: (r) => (r.d && r.d.splitStable >= DR.options.minStable && r.d.files >= DR.options.minGroupFiles ? 'drift' : ''), title: `Share of runs in which the per-part main share is under ${pct(DR.options.splitShare)}` },
-        { id: 'mout', group: DD, name: 'Misplaced out', num: true, get: (r) => (r.d ? r.d.misplacedOut : null), fmt: num, cls: (r) => (r.d && r.d.misplacedOut ? 'drift' : ''), title: `Its files that belong more to another ${one}` },
-        { id: 'min', group: DD, name: 'Misplaced in', num: true, get: (r) => (r.d ? r.d.misplacedIn : null), fmt: num, title: `Files of other ${one}s that belong more to this one` },
+        { more: true, id: 'cfiles', group: DD, name: 'Clustered', num: true, get: (r) => (r.d ? r.d.files : null), fmt: num, title: 'Files in the clustered graph (production files with a dependency)' },
+        { more: true, id: 'coh', group: DD, name: 'Cohesion', num: true, get: (r) => (r.d ? r.d.cohesion : null), fmt: pct, title: `Dependency weight inside the ${one} / weight touching it` },
+        { more: true, id: 'partner', group: DD, name: 'Most coupled to', get: (r) => (r.d && r.d.topPartner >= 0 ? gd.names[r.d.topPartner] : null), html: (r) => (r.d && r.d.topPartner >= 0 ? `${esc(gd.names[r.d.topPartner])} <small>${pct(r.d.topPartnerShare)}</small>` : '–'), title: `The other ${one} with the most dependency weight, and its share of the external weight` },
+        { more: true, id: 'agree', group: DD, name: 'Agreement', num: true, get: (r) => (r.d ? r.d.agreement : null), fmt: r2, title: `Best F1 between the ${one} and any cluster, averaged over the runs: 1 = it is exactly one cluster` },
+        { more: true, id: 'main', group: DD, name: 'Main share', num: true, get: (r) => (r.d ? r.d.mainShare : null), fmt: pct, title: 'Share of its files in its largest cluster, averaged over the runs' },
+        { more: true, id: 'pmain', group: DD, name: 'Per part', num: true, get: (r) => (r.d ? r.d.partMainShare : null), fmt: pct, title: 'The same within each part (server, client), weighted by size: the expected split between parts is not drift' },
+        { more: true, id: 'eff', group: DD, name: 'Eff. clusters', num: true, get: (r) => (r.d ? r.d.effClusters : null), fmt: r2, title: '2^entropy of its files over the clusters: how many clusters it effectively spreads over' },
+        { more: true, id: 'k80', group: DD, name: '80% in', num: true, get: (r) => (r.d ? r.d.clusters80 : null), fmt: (x) => (x == null ? '–' : (Math.round(x * 10) / 10).toFixed(1)), title: 'Clusters needed to hold 80% of its files, averaged' },
+        { more: true, id: 'split', group: DD, name: 'Split', num: true, get: (r) => (r.d ? r.d.splitStable : null), fmt: pct, cls: (r) => (r.d && r.d.splitStable >= DR.options.minStable && r.d.files >= DR.options.minGroupFiles ? 'drift' : ''), title: `Share of runs in which the per-part main share is under ${pct(DR.options.splitShare)}` },
+        { more: true, id: 'mout', group: DD, name: 'Misplaced out', num: true, get: (r) => (r.d ? r.d.misplacedOut : null), fmt: num, cls: (r) => (r.d && r.d.misplacedOut ? 'drift' : ''), title: `Its files that belong more to another ${one}` },
+        { more: true, id: 'min', group: DD, name: 'Misplaced in', num: true, get: (r) => (r.d ? r.d.misplacedIn : null), fmt: num, title: `Files of other ${one}s that belong more to this one` },
       );
       if (gd && DR.history && DR.history.grouping === st.grouping) cols.push(
-        { id: 'effthen', group: 'Since ' + (DR.history.baseline.date || '').slice(0, 10), name: 'Eff. then', num: true, get: (r) => (r.h ? r.h.effThen : null), fmt: r2, title: 'Effective clusters at the baseline commit' },
-        { id: 'pmaindelta', group: 'Since ' + (DR.history.baseline.date || '').slice(0, 10), name: 'Per part Δ', num: true, get: (r) => (r.h ? Math.round((r.h.partMainNow - r.h.partMainThen) * 100) : null), fmt: (x) => (x == null ? '–' : (x > 0 ? '+' : '') + x + ' pts'), cls: (r) => (r.h && r.h.partMainNow - r.h.partMainThen <= -0.1 ? 'drift' : ''), title: 'Change of the per-part main share since the baseline: negative = more spread now' },
+        { more: true, id: 'effthen', group: 'Since ' + (DR.history.baseline.date || '').slice(0, 10), name: 'Eff. then', num: true, get: (r) => (r.h ? r.h.effThen : null), fmt: r2, title: 'Effective clusters at the baseline commit' },
+        { more: true, id: 'pmaindelta', group: 'Since ' + (DR.history.baseline.date || '').slice(0, 10), name: 'Per part Δ', num: true, get: (r) => (r.h ? Math.round((r.h.partMainNow - r.h.partMainThen) * 100) : null), fmt: (x) => (x == null ? '–' : (x > 0 ? '+' : '') + x + ' pts'), cls: (r) => (r.h && r.h.partMainNow - r.h.partMainThen <= -0.1 ? 'drift' : ''), title: 'Change of the per-part main share since the baseline: negative = more spread now' },
       );
       return cols;
     }
     function groupsHTML() {
-      const cols = groupCols();
+      const allCols = groupCols();
+      const cols = shownCols('groups', allCols);
       const all = groupRows();
       const rows = sortRows(all.filter((r) => matches('groups', r.name)), cols, 'groups');
-      const pick = groupings.length > 1 ? `<span class="lbl">Intended structure</span>${seg('grouping', st.grouping, groupings.map((g) => [g.id, g.name]))}` : '';
-      return `<div class="mintro"><p>Every ${oneName(st.grouping)} with its layer 1 metrics (coupling, instability, abstractness, cycles, history, rule breaks) and how well the dependency graph agrees with it. Click a column to sort, a name to show it on the graph.</p></div>
-        <div class="mbar">${pick}${filterBox('groups', 'Filter by name', rows.length, all.length)}</div>${tableHTML('groups', cols, rows)}${explain(cols)}`;
+      const pick = groupings.length > 1 ? `<span class="lbl">Grouping</span>${seg('grouping', st.grouping, groupings.map((g) => [g.id, g.name]))}` : '';
+      return `<div class="mintro"><p>Every ${oneName(st.grouping)} with its size, dependencies, history and rule breaks. Click a column to sort, a name to show it on the graph; More columns adds coupling, design and drift metrics.</p></div>
+        <div class="mbar">${pick}${moreSwitch('groups', allCols.length)}${filterBox('groups', 'Filter by name', rows.length, all.length)}</div>${tableHTML('groups', cols, rows)}${explain(cols)}`;
     }
 
     // ------------------------------------------------------------ files
@@ -340,44 +382,45 @@
     function fileCols() {
       const gd = grouping();
       const one = oneName(st.grouping);
-      const L = 'Layer 1', DD = 'Drift';
+      const K = 'At a glance', L = 'Coupling, history and design', DD = 'Drift';
       const fv = (k) => (r) => F[k][r.f];
       const cols = [
-        { id: 'path', name: 'File', get: (r) => r.key, html: (r) => `${graphFile(r.f)} ${codeLink(r.f, 1)}` },
-        { id: 'grp', name: one === 'module' ? 'Module' : 'Group', get: (r) => r.g, html: (r) => esc(r.g || '–') },
-        { id: 'loc', name: 'LOC', num: true, get: (r) => fCode[r.f], fmt: num, title: 'Lines of code' },
-        { id: 'fanin', group: L, name: 'Fan-in', num: true, get: fv('fanIn'), fmt: num, title: 'Production code files that depend on it' },
-        { id: 'fanout', group: L, name: 'Fan-out', num: true, get: fv('fanOut'), fmt: num, title: 'Production code files it depends on' },
-        { id: 'hub', group: L, name: 'Hub', num: true, get: fv('hub'), fmt: num, title: 'min(fan-in, fan-out)' },
-        { id: 'cycle', group: L, name: 'Cycle', num: true, get: (r) => (F.cycle[r.f] > 1 ? F.cycle[r.f] : 0), fmt: (x) => (x ? fmt(x) : '–'), title: 'Size of the import cycle it is in' },
-        { id: 'rev', group: L, name: 'Changes', num: true, get: fv('revisions'), fmt: num, title: 'Commits changing it in the history window' },
-        { id: 'churn', group: L, name: 'Churn', num: true, get: fv('churn'), fmt: num, title: 'Added + deleted lines in the window' },
-        { id: 'authors', group: L, name: 'Authors', num: true, get: fv('authors'), fmt: num, title: 'Distinct authors in the window' },
-        { id: 'own', group: L, name: 'Main author', num: true, get: (r) => (F.revisions[r.f] ? F.mainShare[r.f] : null), fmt: pct, title: "Main author's share of the changes" },
-        { id: 'cx', group: L, name: A.complexitySource === 'lizard' ? 'Complexity' : 'Size', num: true, get: fv('complexity'), fmt: num, title: A.complexitySource === 'lizard' ? 'Sum of cyclomatic complexity (lizard)' : 'Lines of code (no lizard metrics)' },
-        { id: 'ccn', group: L, name: 'Max CCN', num: true, get: (r) => F.maxCcn[r.f] || null, fmt: num, title: 'Cyclomatic complexity of its most complex function' },
-        { id: 'hot', group: L, name: 'Hotspot', num: true, get: fv('hotspot'), fmt: r2, title: 'Percentile of changes × percentile of complexity' },
-        { id: 'vout', group: L, name: 'Breaks', num: true, get: fv('violationsOut'), fmt: num, cls: (r) => (F.violationsOut[r.f] ? 'viol' : ''), title: 'Its imports that break a repo-declared rule' },
-        { id: 'vin', group: L, name: 'Broken into', num: true, get: fv('violationsIn'), fmt: num, title: 'Rule-breaking imports that reach it' },
-        { id: 'god', group: L, name: 'God class', get: (r) => (god[r.f] ? 1 : 0), html: (r) => (god[r.f] ? '<span class="mtag warn">god class</span>' : ''), title: 'PMD GodClass finding' },
-        { id: 'fix', group: L, name: 'Fix first', num: true, get: (r) => fileFix[r.f] || null, fmt: r2, title: 'Best Fix-first score of an item at the file' },
+        { id: 'path', group: K, name: 'File', get: (r) => r.key, html: (r) => `${graphFile(r.f)} ${codeLink(r.f, 1)}` },
+        { id: 'grp', group: K, name: one === 'module' ? 'Module' : 'Group', get: (r) => r.g, html: (r) => esc(r.g || '–') },
+        { id: 'loc', group: K, name: 'LOC', num: true, get: (r) => fCode[r.f], fmt: num, title: 'Lines of code' },
+        { id: 'fanin', group: K, name: 'Used by', num: true, get: fv('fanIn'), fmt: num, title: 'Fan-in: production code files that depend on it' },
+        { id: 'rev', group: K, name: 'Changes', num: true, get: fv('revisions'), fmt: num, title: 'Commits changing it in the history window' },
+        { id: 'cx', group: K, name: A.complexitySource === 'lizard' ? 'Complexity' : 'Size', num: true, get: fv('complexity'), fmt: num, title: A.complexitySource === 'lizard' ? 'Sum of cyclomatic complexity (lizard)' : 'Lines of code (no lizard metrics)' },
+        { id: 'hot', group: K, name: 'Hotspot', num: true, get: fv('hotspot'), fmt: r2, title: 'Changes often and is complex: percentile of changes × percentile of complexity (0 to 1)' },
+        { id: 'vout', group: K, name: 'Rule breaks', num: true, get: fv('violationsOut'), fmt: num, cls: (r) => (F.violationsOut[r.f] ? 'viol' : ''), title: "Its imports that break one of the repository's own architecture rules" },
+        { id: 'fix', group: K, name: 'Priority', num: true, get: (r) => fileFix[r.f] || null, fmt: r2, title: 'Highest Fix-first priority (0 to 1) of an item at the file' },
+        { more: true, id: 'fanout', group: L, name: 'Uses', num: true, get: fv('fanOut'), fmt: num, title: 'Fan-out: production code files it depends on' },
+        { more: true, id: 'hub', group: L, name: 'Hub', num: true, get: fv('hub'), fmt: num, title: 'min(fan-in, fan-out)' },
+        { more: true, id: 'cycle', group: L, name: 'Cycle', num: true, get: (r) => (F.cycle[r.f] > 1 ? F.cycle[r.f] : 0), fmt: (x) => (x ? fmt(x) : '–'), title: 'Size of the import cycle it is in' },
+        { more: true, id: 'churn', group: L, name: 'Churn', num: true, get: fv('churn'), fmt: num, title: 'Added + deleted lines in the window' },
+        { more: true, id: 'authors', group: L, name: 'Authors', num: true, get: fv('authors'), fmt: num, title: 'Distinct authors in the window' },
+        { more: true, id: 'own', group: L, name: 'Main author', num: true, get: (r) => (F.revisions[r.f] ? F.mainShare[r.f] : null), fmt: pct, title: "Main author's share of the changes" },
+        { more: true, id: 'ccn', group: L, name: 'Max CCN', num: true, get: (r) => F.maxCcn[r.f] || null, fmt: num, title: 'Cyclomatic complexity of its most complex function' },
+        { more: true, id: 'vin', group: L, name: 'Broken into', num: true, get: fv('violationsIn'), fmt: num, title: 'Rule-breaking imports that reach it' },
+        { more: true, id: 'god', group: L, name: 'God class', get: (r) => (god[r.f] ? 1 : 0), html: (r) => (god[r.f] ? '<span class="mtag warn">god class</span>' : ''), title: 'PMD GodClass finding' },
       ];
       if (gd) cols.push(
-        { id: 'ownshare', group: DD, name: `Own ${one}`, num: true, get: (r) => gd.files.ownShare[r.f], fmt: pct, title: `Share of its counted dependencies (both directions, shared kernels left out) with its own ${one}` },
-        { id: 'best', group: DD, name: 'Belongs more to', get: (r) => (gd.files.best[r.f] >= 0 ? gd.names[gd.files.best[r.f]] : null), html: (r) => (gd.files.best[r.f] >= 0 ? `${esc(gd.names[gd.files.best[r.f]])} <small>${pct(gd.files.bestShare[r.f])}</small>` : '–'), title: `The other ${one} with the most dependency weight, and its share` },
-        { id: 'deg', group: DD, name: 'Counted deps', num: true, get: (r) => (gd.files.away[r.f] >= 0 ? gd.files.degree[r.f] : null), fmt: num, title: 'Dependency weight counted for the shares (a file pair weighs 1, or 2 when both depend on each other)' },
-        { id: 'away', group: DD, name: 'Cluster elsewhere', num: true, get: (r) => gd.files.away[r.f], fmt: pct, title: `Share of the ${DR.runs} runs in which its cluster is mostly another ${one}` },
+        { more: true, id: 'ownshare', group: DD, name: `Own ${one}`, num: true, get: (r) => gd.files.ownShare[r.f], fmt: pct, title: `Share of its counted dependencies (both directions, shared kernels left out) with its own ${one}` },
+        { more: true, id: 'best', group: DD, name: 'Belongs more to', get: (r) => (gd.files.best[r.f] >= 0 ? gd.names[gd.files.best[r.f]] : null), html: (r) => (gd.files.best[r.f] >= 0 ? `${esc(gd.names[gd.files.best[r.f]])} <small>${pct(gd.files.bestShare[r.f])}</small>` : '–'), title: `The other ${one} with the most dependency weight, and its share` },
+        { more: true, id: 'deg', group: DD, name: 'Counted deps', num: true, get: (r) => (gd.files.away[r.f] >= 0 ? gd.files.degree[r.f] : null), fmt: num, title: 'Dependency weight counted for the shares (a file pair weighs 1, or 2 when both depend on each other)' },
+        { more: true, id: 'away', group: DD, name: 'Cluster elsewhere', num: true, get: (r) => gd.files.away[r.f], fmt: pct, title: `Share of the ${DR.runs} runs in which its cluster is mostly another ${one}` },
         { id: 'mis', group: DD, name: 'Misplaced', get: (r) => gd.files.misplaced[r.f] * 2 + (r.newMis ? 1 : 0), html: (r) => (gd.files.misplaced[r.f] ? `<span class="mtag drift">misplaced</span>${r.newMis ? ' <span class="mtag">new</span>' : ''}` : ''), title: `Depends mostly on another ${one} (at least half) and its cluster agrees in most runs; "new" = not misplaced at the baseline` },
       );
       return cols;
     }
     function filesHTML() {
-      const cols = fileCols();
+      const allCols = fileCols();
+      const cols = shownCols('files', allCols);
       const all = fileRows();
       const rows = sortRows(all.filter((r) => matches('files', r.key + ' ' + (r.g || ''))), cols, 'files');
-      const pick = groupings.length > 1 ? `<span class="lbl">Intended structure</span>${seg('grouping', st.grouping, groupings.map((g) => [g.id, g.name]))}` : '';
-      return `<div class="mintro"><p>Production files with their layer 1 metrics and drift. Sort by any column to get the top files by that metric; the filter matches path and ${oneName(st.grouping)}. A file name shows it on the graph, <i>code</i> opens it.</p></div>
-        <div class="mbar">${pick}<label class="switch"><input type="checkbox" data-mact="onlydrift"${st.onlyDrift ? ' checked' : ''}><span class="track"></span>Only misplaced</label>${filterBox('files', 'Filter by path or ' + oneName(st.grouping), rows.length, all.length)}</div>
+      const pick = groupings.length > 1 ? `<span class="lbl">Grouping</span>${seg('grouping', st.grouping, groupings.map((g) => [g.id, g.name]))}` : '';
+      return `<div class="mintro"><p>Production files with their metrics. Sort by any column to get the top files by that metric; the filter matches path and ${oneName(st.grouping)}. A file name shows it on the graph, <i>open file</i> opens it on GitHub.</p></div>
+        <div class="mbar">${pick}${moreSwitch('files', allCols.length)}<label class="switch"><input type="checkbox" data-mact="onlydrift"${st.onlyDrift ? ' checked' : ''}><span class="track"></span>Only misplaced</label>${filterBox('files', 'Filter by path or ' + oneName(st.grouping), rows.length, all.length)}</div>
         ${tableHTML('files', cols, rows, st.limit.files)}
         ${rows.length > st.limit.files ? `<button type="button" class="btn showmore" data-mact="more" data-k="files">Show ${fmt(Math.min(200, rows.length - st.limit.files))} more of ${fmt(rows.length - st.limit.files)}</button>` : ''}${explain(cols)}`;
     }
@@ -386,6 +429,7 @@
     function clustersHTML() {
       const gd = grouping();
       if (!gd || !st.alg) return '<div class="note">Built without clustering (--no-clustering): no clusters to show.</div>';
+      const intro = `<div class="mintro"><p>A cross-check for researchers: community detection groups the files by their dependencies alone, and the tables compare that with the declared modules. It is not part of the Fix-first ranking except through drift.</p></div>`;
       const table = gd.clusters.find((t) => t.algorithm === st.alg);
       const one = oneName(st.grouping);
       const cols = [
@@ -404,17 +448,15 @@
       const rows = sortRows(all.filter((r) => matches('clusters', '#' + r.c.cluster + ' ' + r.key)), cols, 'clusters');
       const pickG = groupings.length > 1 ? `<span class="lbl">Composition by</span>${seg('grouping', st.grouping, groupings.map((g) => [g.id, g.name]))}` : '';
       const pickA = `<span class="lbl">Clusters</span>${seg('alg', st.alg, gd.clusters.map((t) => [t.algorithm, (t.algorithm === 'louvain' ? 'Louvain' : 'Leiden') + ' (seed ' + t.referenceSeed + ')']))}`;
-      return `<div class="mintro"><p>The clusters of the reference run (highest modularity) of ${st.alg === 'louvain' ? 'Louvain' : 'Leiden'}; its runs match each other at ${pct(table.stability)} on average (best Jaccard match per cluster, size-weighted). A cluster that mixes ${one}s is a hidden-coupling candidate when it reappears across seeds.</p></div>
+      return `${intro}${agreementHTML()}<h2>Clusters</h2><div class="mintro"><p>The clusters of the reference run (highest modularity) of ${st.alg === 'louvain' ? 'Louvain' : 'Leiden'}; its runs match each other at ${pct(table.stability)} on average (best Jaccard match per cluster, size-weighted). A cluster that mixes ${one}s is a hidden-coupling candidate when it reappears across seeds.</p></div>
         <div class="mbar">${pickA}${pickG}${filterBox('clusters', 'Filter by ' + oneName(st.grouping), rows.length, all.length)}</div>${tableHTML('clusters', cols, rows)}${explain(cols)}`;
     }
 
     // ------------------------------------------------------------ page
     function render() {
       const body = st.tab === 'problems' ? problemsHTML() : st.tab === 'summary' ? summaryHTML() : st.tab === 'groups' ? groupsHTML() : st.tab === 'files' ? filesHTML() : clustersHTML();
-      const fx = A.fixFirst.length;
-      const dsum = DR ? DR.groupings.find((g) => g.id === DR.primary).summary : null;
       page.innerHTML = `<div class="mhead">
-          <div class="mtitle"><h1>Metrics</h1><span class="sub">${esc(D.repo.name)}${D.repo.commit ? ' · ' + esc(D.repo.commit.slice(0, 8)) : ''} · ${fmt(A.codeFiles)} production code files${dsum ? ` · ${fmt(dsum.misplaced)} misplaced, ${fmt(dsum.splitGroups)} split, ${fmt(dsum.fusedClusters)} fused` : ''} · ${fmt(fx)} items to fix first</span></div>
+          <div class="mtitle"><h1>Full report</h1><span class="sub">${esc(D.repo.name)}${D.repo.commit ? ' · ' + esc(D.repo.commit.slice(0, 8)) : ''} · ${fmt(A.codeFiles)} production code files</span></div>
           <nav class="mtabs">${TABS.filter((t) => t.id !== 'clusters' || (DR && st.alg)).map((t) => `<button type="button" data-mact="tab" data-k="${t.id}" class="${st.tab === t.id ? 'on' : ''}">${esc(t.name)}</button>`).join('')}</nav>
           <button type="button" class="ghost" data-mact="close" title="Back to the graph (M or Escape)">Back to graph</button>
         </div><div class="mbody">${body}</div>`;
@@ -424,17 +466,19 @@
       st.open = true;
       page.hidden = false;
       document.body.classList.add('mpage');
+      page.setAttribute('aria-label', 'Full report');
       const b = document.getElementById('metricsBtn');
       if (b) b.classList.add('on');
       render();
       writeHash();
     }
     function hashParams(p) {
-      if (!st.open) { p.delete('page'); p.delete('mt'); p.delete('mg'); p.delete('ma'); return; }
+      if (!st.open) { p.delete('page'); p.delete('mt'); p.delete('mg'); p.delete('ma'); p.delete('mc'); return; }
       p.set('page', 'metrics');
       p.set('mt', st.tab);
       if (DR && st.grouping !== DR.primary) p.set('mg', st.grouping); else p.delete('mg');
       if (st.alg && st.alg !== refAlg) p.set('ma', st.alg); else p.delete('ma');
+      if (st.more.groups || st.more.files) p.set('mc', '1'); else p.delete('mc');
     }
     function writeHash() {
       const p = new URLSearchParams(location.hash.replace(/^#/, ''));
@@ -448,6 +492,7 @@
       if (!el) return;
       const a = el.dataset.mact, d = el.dataset;
       if (a === 'onlydrift') { st.onlyDrift = el.checked; render(); return; }
+      if (a === 'morecols') { st.more[d.k] = el.checked; render(); writeHash(); return; }
       ev.preventDefault();
       if (a === 'close') { close(); return; }
       if (a === 'tab') { st.tab = d.k; render(); page.querySelector('.mbody').scrollTop = 0; writeHash(); return; }

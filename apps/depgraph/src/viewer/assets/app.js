@@ -191,6 +191,39 @@
   const pairOf = (a, b) => AG.M.get(a * AG.K + b);
 
   // ------------------------------------------------------------------ cytoscape
+  const SIDE_COL = { server: '#5b8fd6', client: '#5fbf9f' };
+  /** Per module the share (0..100) of its lines under the filters on the server and the client side, by the first
+   *  folder below the repository's main source trunk (groupings.js sideOf naming); null when the repository has no
+   *  such split. */
+  let SIDES;
+  function sideShares() {
+    if (SIDES !== undefined) return SIDES;
+    SIDES = null;
+    const H = window.DepgraphGroupings;
+    if (!H || !H.dominantPrefix) return SIDES;
+    const all = [];
+    for (let f = 0; f < NF; f++) if (!fTest[f] && !fGen[f]) all.push(f);
+    const trunk = H.dominantPrefix(all, fPath, 0.8); // the share clusters.js uses for sides
+    const sideOfFile = (f) => {
+      const p = fPath[f];
+      if (trunk && !p.startsWith(trunk + '/')) return null;
+      const seg = (trunk ? p.slice(trunk.length + 1) : p).split('/')[0];
+      return H.SIDE_NAMES[seg] || null;
+    };
+    const fs = new Int8Array(NF);
+    let server = 0, client = 0;
+    for (const f of all) { const x = sideOfFile(f); fs[f] = x === 'server' ? 1 : x === 'client' ? 2 : 0; if (fs[f] === 1) server++; else if (fs[f] === 2) client++; }
+    if (!server || !client) return SIDES;
+    SIDES = { side: fs };
+    return SIDES;
+  }
+  function moduleSides(gi) {
+    const sd = sideShares();
+    if (!sd) return null;
+    let a = 0, b = 0, t = 0;
+    for (const f of groupFiles(gi)) { if (!fileOK(f)) continue; t += fCode[f]; if (sd.side[f] === 1) a += fCode[f]; else if (sd.side[f] === 2) b += fCode[f]; }
+    return t ? { server: Math.round((100 * a) / t), client: Math.round((100 * b) / t) } : null;
+  }
   const STYLE = [
     { selector: 'node', style: {
       width: 'data(size)', height: 'data(size)', label: 'data(label)', 'font-family': FONT, 'font-size': 'data(fs)',
@@ -204,6 +237,11 @@
     { selector: 'node.grp.inferred', style: { 'background-color': '#283039', 'border-color': '#9aa8ba', 'border-style': 'dashed', 'border-width': 2 } },
     { selector: 'node.grp.unassigned', style: { 'background-color': '#1d2126', 'border-color': '#5f6873', 'border-style': 'dotted', 'border-width': 2, color: '#98a1ac' } },
     { selector: 'node.ring', style: { color: '#aab3bd' } },
+    // Map: share of a module's lines on the server and the client side (sideShares), Structure view only
+    { selector: 'node.grp.sides', style: {
+      'pie-size': '100%', 'pie-1-background-color': SIDE_COL.server, 'pie-1-background-size': 'data(pServer)', 'pie-1-background-opacity': 0.8,
+      'pie-2-background-color': SIDE_COL.client, 'pie-2-background-size': 'data(pClient)', 'pie-2-background-opacity': 0.8,
+    } },
     // collapsed groups around an opened group put their label on the side away from it
     { selector: 'node.ring.lt', style: { 'text-valign': 'top', 'text-margin-y': -5 } },
     { selector: 'node.ring.ll', style: { 'text-valign': 'center', 'text-halign': 'left', 'text-margin-y': 0, 'text-margin-x': -6, 'text-justification': 'right' } },
@@ -368,22 +406,33 @@
     return AG.list[target - 1].edges.length;
   }
   function currentMinW() { return S.minW == null ? defaultMinW() : S.minW; }
+  // When one cycle holds more than half the modules, nearly every arrow is in it: orange would separate nothing, so
+  // cycle arrows are not painted and the Map panel says it once (body.cycq also drops the legend entry).
+  function cycleQuiet() {
+    const shown = G.filter((g) => AG.cnt[g.idx] > 0 && g.idx !== UN).length;
+    const big = AG.sccs.reduce((m, c) => Math.max(m, c.length), 0);
+    const quiet = big > shown / 2;
+    document.body.classList.toggle('cycq', quiet);
+    return quiet;
+  }
 
   function renderOverview() {
     S.view = 'overview'; GV = null;
     const maxLoc = Math.max(1, ...AG.loc);
     const maxW = AG.list.length ? AG.list[0].edges.length : 1;
     const minW = currentMinW();
+    const quiet = cycleQuiet();
     const els = [];
     for (const g of G) {
       if (AG.cnt[g.idx] === 0) continue;
       const r = Math.sqrt(AG.loc[g.idx] / maxLoc);
-      els.push({ group: 'nodes', data: { id: g.node, gi: g.idx, label: g.name + '\n' + short(AG.loc[g.idx]) + ' LOC', size: 30 + 110 * r, fs: 17 + 7 * r, fs0: 17 + 7 * r, px: 11 + 2 * r }, classes: 'grp ' + g.source });
+      const sd = g.idx !== UN ? moduleSides(g.idx) : null;
+      els.push({ group: 'nodes', data: { id: g.node, gi: g.idx, label: g.name + '\n' + short(AG.loc[g.idx]) + ' LOC', size: 30 + 110 * r, fs: 17 + 7 * r, fs0: 17 + 7 * r, px: 11 + 2 * r, pServer: sd ? sd.server : 0, pClient: sd ? sd.client : 0 }, classes: 'grp ' + g.source + (sd && (!L || L.lens === 'structure') ? ' sides' : '') });
     }
     for (const p of AG.list) {
       if (!AG.cnt[p.a] || !AG.cnt[p.b]) continue;
       const w = p.edges.length;
-      els.push({ group: 'edges', data: { id: 'ge:' + p.a + ':' + p.b, source: G[p.a].node, target: G[p.b].node, weight: w, w: edgeWidth(w, maxW) }, classes: (p.cycle ? 'cycle' : '') + (w < minW ? ' minor' : '') });
+      els.push({ group: 'edges', data: { id: 'ge:' + p.a + ':' + p.b, source: G[p.a].node, target: G[p.b].node, weight: w, w: edgeWidth(w, maxW) }, classes: (p.cycle && !quiet ? 'cycle' : '') + (w < minW ? ' minor' : '') });
     }
     cy.startBatch();
     cy.elements().remove();
@@ -655,10 +704,10 @@
     const restOut = [], restIn = [];
     for (const o of rest) { if (extOut.has(o)) restOut.push(...extOut.get(o)); if (extIn.has(o)) restIn.push(...extIn.get(o)); }
     if (rest.length) {
-      els.push({ group: 'nodes', data: { id: 'g:others', label: '+' + rest.length + ' more groups', size: 34, fs: 19, fs0: 19, px: 11.5 }, classes: 'ring others' });
+      els.push({ group: 'nodes', data: { id: 'g:others', label: '+' + rest.length + ' more modules', size: 34, fs: 19, fs0: 19, px: 11.5 }, classes: 'ring others' });
       maxX = Math.max(maxX, restOut.length, restIn.length);
-      if (restOut.length) { els.push({ group: 'edges', data: { id: 'xo:out', source: 'cmp', target: 'g:others', weight: restOut.length, w: edgeWidth(restOut.length, maxX) }, classes: 'ext' }); GV.lists.set('xo:out', { edges: restOut, a: { group: gi }, b: { label: rest.length + ' more groups' } }); }
-      if (restIn.length) { els.push({ group: 'edges', data: { id: 'xo:in', source: 'g:others', target: 'cmp', weight: restIn.length, w: edgeWidth(restIn.length, maxX) }, classes: 'ext' }); GV.lists.set('xo:in', { edges: restIn, a: { label: rest.length + ' more groups' }, b: { group: gi } }); }
+      if (restOut.length) { els.push({ group: 'edges', data: { id: 'xo:out', source: 'cmp', target: 'g:others', weight: restOut.length, w: edgeWidth(restOut.length, maxX) }, classes: 'ext' }); GV.lists.set('xo:out', { edges: restOut, a: { group: gi }, b: { label: rest.length + ' more modules' } }); }
+      if (restIn.length) { els.push({ group: 'edges', data: { id: 'xo:in', source: 'g:others', target: 'cmp', weight: restIn.length, w: edgeWidth(restIn.length, maxX) }, classes: 'ext' }); GV.lists.set('xo:in', { edges: restIn, a: { label: rest.length + ' more modules' }, b: { group: gi } }); }
     }
     for (const [o, l] of extOut) {
       if (!others.has(o)) continue;
@@ -671,6 +720,7 @@
       els.push({ group: 'edges', data: { id: 'xe:' + o + ':' + gi, source: G[o].node, target: 'cmp', weight: l.length, w: edgeWidth(l.length, maxX) }, classes: 'ext' + (p && p.cycle ? ' cycle' : '') });
     }
     GV.others = others;
+    if (cycleQuiet()) for (const el of els) if (el.classes === 'ext cycle') el.classes = 'ext';
     cy.startBatch();
     cy.elements().remove();
     cy.add(els);
@@ -778,7 +828,7 @@
     let maxX = 1;
     for (const x of agg.values()) maxX = Math.max(maxX, x.out.length, x.inc.length);
     const els = [];
-    const end = (x) => (x.group == null ? { label: GV.rest.length + ' more groups' } : { group: x.group });
+    const end = (x) => (x.group == null ? { label: GV.rest.length + ' more modules' } : { group: x.group });
     for (const [node, x] of agg) {
       if (x.out.length) { const id = 'ud:' + u.id + '>' + node; els.push({ group: 'edges', data: { id, source: u.id, target: node, weight: x.out.length, w: 0.6 + edgeWidth(x.out.length, maxX) / 3 }, classes: 'detail' }); GV.lists.set(id, { edges: x.out, a: { unit: ui }, b: end(x) }); }
       if (x.inc.length) { const id = 'ud:' + node + '>' + u.id; els.push({ group: 'edges', data: { id, source: node, target: u.id, weight: x.inc.length, w: 0.6 + edgeWidth(x.inc.length, maxX) / 3 }, classes: 'detail' }); GV.lists.set(id, { edges: x.inc, a: end(x), b: { unit: ui } }); }
@@ -791,10 +841,10 @@
     const gi = GV.gi;
     const rows = GV.rest.map((o) => { const po = pairOf(gi, o), pi = pairOf(o, gi); return { o, out: po ? po.edges.length : 0, inc: pi ? pi.edges.length : 0 }; });
     setPanel(`
-      <div class="head"><div><h1>${rows.length} more groups</h1><div class="sub">Groups with fewer links to ${esc(G[gi].name)} share this node so the view stays readable.</div></div></div>
-      <h2>Groups <span>edges out / in</span></h2>
+      <div class="head"><div><h1>${rows.length} more modules</h1><div class="sub">Modules with fewer links to ${esc(G[gi].name)} share this node so the view stays readable.</div></div></div>
+      <h2>Modules <span>edges out / in</span></h2>
       <div class="list">${rows.map((r) => `<div class="it" data-act="gedge" data-a="${r.out >= r.inc ? gi : r.o}" data-b="${r.out >= r.inc ? r.o : gi}"><span class="n">${esc(G[r.o].name)}</span><span class="c">${fmt(r.out)} → · ← ${fmt(r.inc)}</span></div>`).join('')}</div>
-      <div class="note">Click a group to list the file-level edges in its heavier direction.</div>`);
+      <div class="note">Click a module to list the file-level edges in its heavier direction.</div>`);
   }
 
   // ------------------------------------------------------------------ focus / selection
@@ -879,8 +929,8 @@
     const t = ev.target;
     let html = '';
     if (t.isNode()) {
-      if (t.hasClass('others')) html = `<b>${GV.rest.length} more groups</b><br><span class="m">Less connected groups, combined. Click to list them.</span>`;
-      else if (t.hasClass('grp')) { const gi = t.data('gi'); html = `<b>${esc(G[gi].name)}</b> <span class="m">${G[gi].source}</span><br>${plural(AG.cnt[gi], 'file')} · ${fmt(AG.loc[gi])} LOC<br><span class="m">Click for details, double-click to expand</span>`; }
+      if (t.hasClass('others')) html = `<b>${GV.rest.length} more modules</b><br><span class="m">Less connected modules, combined. Click to list them.</span>`;
+      else if (t.hasClass('grp')) { const gi = t.data('gi'); html = `<b>${esc(G[gi].name)}</b><br>${plural(AG.cnt[gi], 'file')} · ${fmt(AG.loc[gi])} lines of code<br><span class="m">Click for details, double-click to open</span>`; }
       else if (t.hasClass('unit')) {
         const u = GV.units[t.data('ui')];
         html = u.kind === 'file' ? `<b>${esc(fPath[u.f])}</b>${fileTags(u.f)}<br>${fmt(fCode[u.f])} LOC · ${esc(D.langs[fLang[u.f]])}` : `<b>${esc(u.bucket != null ? 'Not a feature: ' + bucketLabel(u.bucket) : u.kind === 'dir' ? u.node.path + '/' : (u.own ? 'Files directly in ' : 'More files in ') + u.dir + '/')}</b><br>${plural(u.count, 'file')} · ${fmt(u.loc)} LOC<br><span class="m">Double-click to open</span>`;
@@ -899,23 +949,38 @@
   cy.on('viewport', () => (tip.hidden = true));
 
   // ------------------------------------------------------------------ crumbs + legend
-  // cluster mode (clusters.js) takes the lens question line while it colours the graph
-  const questionLine = () => (CL && CL.questionHTML()) || (L ? L.questionHTML() : '');
+  // The breadcrumb is a path only ("Artemis / exercise"); how to read the graph sits behind the "?" button. Cluster
+  // mode (clusters.js) keeps its one-line question while it colours the graph.
+  const REPO_NAME = (() => { const n = String((D.repo && D.repo.name) || 'Repository'); return n.charAt(0).toUpperCase() + n.slice(1); })();
+  let helpOpen = false;
+  function helpHTML() {
+    if (S.view === 'overview') {
+      const shown = G.filter((g) => AG.cnt[g.idx] > 0 && g.idx !== UN).length;
+      return `<p><b>${fmt(shown)} modules</b>, each sized by its lines of code. An arrow points from the module that depends to the module it depends on; thicker arrows carry more file edges.</p>
+        <p>Click a module or arrow for details, double-click a module to open it. Keys: <b>/</b> search, <b>F</b> fit, <b>Esc</b> back.</p>`;
+    }
+    const total = GV.root.count, n = GV.units.length;
+    const clustered = GV.units.some((u) => u.kind !== 'file');
+    const byBucket = GV.units.some((u) => u.bucket != null);
+    const ringNote = GV.rest.length ? ` The ${RING_CAP} most connected modules surround it; ${GV.rest.length} others share one node.` : ' Connected modules surround it.';
+    const body = byBucket
+      ? `${plural(total, 'file')} without a module, one node per bucket (config, templates, CI, scripts, docs, tests, generated code, other). Double-click a bucket to open its folders.${ringNote}`
+      : clustered
+        ? `${plural(total, 'file')} shown as ${fmt(n)} nodes: the largest folders are opened first while the view stays under ${AUTO_CAP} nodes. Double-click a folder or bundle to open it.${ringNote}`
+        : `${plural(total, 'file')}, one node each.${ringNote}`;
+    return `<p>${body}</p><p>Select a node to see its own links. <b>Esc</b> goes back to all modules.</p>`;
+  }
+  const helpBits = () => `<button type="button" class="helpbtn" data-help="1" aria-expanded="${helpOpen}" aria-controls="helppop" title="How to read this graph">?</button>
+    <div class="helppop" id="helppop" role="note"${helpOpen ? '' : ' hidden'}>${helpHTML()}</div>`;
   function renderCrumbs() {
     const c = $('crumbs');
     const boxCrumbs = CL && CL.crumbsHTML();
+    const clusterLine = (CL && CL.questionHTML()) || '';
     if (boxCrumbs) c.innerHTML = boxCrumbs;
-    else if (S.view === 'overview') {
-      const shown = G.filter((g) => AG.cnt[g.idx] > 0 && g.idx !== UN).length;
-      c.innerHTML = `<div class="path"><b>Feature groups</b></div>${questionLine()}<div class="note">${shown} groups sized by lines of code; arrows point from the dependent group to its dependency. Click a group or arrow for details, double-click a group to open it.</div>`;
-    } else {
+    else if (S.view === 'overview') c.innerHTML = `<div class="path"><b>${esc(REPO_NAME)}</b></div>${helpBits()}${clusterLine}`;
+    else {
       const g = G[GV.gi];
-      const total = GV.root.count, n = GV.units.length;
-      const clustered = GV.units.some((u) => u.kind !== 'file');
-      const byBucket = GV.units.some((u) => u.bucket != null);
-      const ringNote = GV.rest.length ? ` The ${RING_CAP} most connected groups surround it; ${GV.rest.length} others share one node.` : ' Connected groups surround it.';
-      c.innerHTML = `<div class="path"><a data-act="overview">← Feature groups</a><span class="sep">/</span><b>${esc(g.name)}</b></div>${questionLine()}
-        <div class="note">${byBucket ? `${plural(total, 'file')} without a feature group, one node per bucket (config, templates, CI, scripts, docs, tests, generated code, other). Double-click a bucket to open its folders.${ringNote}` : L && L.lens !== 'structure' ? `${plural(total, 'file')} shown as ${fmt(n)} nodes. Double-click a folder or bundle to open it; the Structure lens (key 1) explains the layout.` : `${clustered ? `${plural(total, 'file')} shown as ${fmt(n)} nodes: directories were opened largest first while the first view stayed under ${AUTO_CAP} nodes, and a directory's own files are bundled when it also has subdirectories. Double-click a directory or bundle to open it.` : `${plural(total, 'file')}, one node each.`}${ringNote} Select a node to see its own links.`}</div>`;
+      c.innerHTML = `<div class="path"><a data-act="overview" title="Back to all modules (Esc)">${esc(REPO_NAME)}</a><span class="sep">/</span><b>${esc(g.name)}</b></div>${helpBits()}${clusterLine}`;
     }
     const lg = $('legend');
     const lensLegend = (CL && CL.legendHTML()) || (L && L.legendHTML());
@@ -927,7 +992,17 @@
       ? `<span class="li"><span class="sw declared"></span>declared group</span><span class="li"><span class="sw inferred"></span>inferred group</span>${hasUnassigned ? '<span class="li"><span class="sw unassigned"></span>not a feature (config, CI, scripts, ...)</span>' : ''}`
       : `<span class="li"><span class="sw dir"></span>directory</span><span class="li"><span class="sw more"></span>bundled files</span><span class="li"><span class="sw file"></span>file</span><span class="li"><span class="sw test"></span>test file</span>${GV && GV.gi === UN && groupFiles(UN).some((f) => fGen[f]) ? '<span class="li"><span class="sw gen"></span>generated file</span>' : ''}<span class="li"><span class="sw declared"></span>/<span class="sw inferred"></span> other group</span>`) + common;
   }
-  $('crumbs').addEventListener('click', (ev) => { if (ev.target.closest('[data-act="overview"]')) goOverview(); });
+  $('crumbs').addEventListener('click', (ev) => {
+    if (ev.target.closest('[data-act="overview"]')) { goOverview(); return; }
+    if (ev.target.closest('[data-help]')) setHelp(!helpOpen);
+  });
+  function setHelp(open) {
+    helpOpen = open;
+    const pop = $('helppop'), b = document.querySelector('#crumbs [data-help]');
+    if (pop) pop.hidden = !open;
+    if (b) b.setAttribute('aria-expanded', String(open));
+  }
+  document.addEventListener('mousedown', (ev) => { if (helpOpen && !ev.target.closest('#helppop, [data-help]')) setHelp(false); });
   function goOverview() { renderOverview(); }
   const fitAll = () => (CL && CL.boxed() ? CL.fit() : fitView());
   $('fit').addEventListener('click', fitAll);
@@ -953,51 +1028,70 @@
     if (L && L.defaultPanel()) return;
     if (S.view === 'group') showGroupPanel(GV.gi); else showSummary();
   }
-  const filterNote = () => (S.hideTests || S.kinds.some((k) => !k) ? `<div class="note">Filters active: ${[S.hideTests ? 'tests hidden' : '', ...KINDS.filter((k, i) => !S.kinds[i]).map((k) => k + ' edges hidden')].filter(Boolean).join(', ')}.</div>` : '');
+  // only what differs from the defaults (tests hidden, every edge kind shown)
+  const filterNote = () => (!S.hideTests || S.kinds.some((k) => !k) ? `<div class="note">Filters: ${[!S.hideTests ? 'test files included' : '', ...KINDS.filter((k, i) => !S.kinds[i]).map((k) => k + ' edges hidden')].filter(Boolean).join(', ')}.</div>` : '');
+  // Secondary detail sits in collapsed sections; what the user opened or closed stays that way across redraws
+  // (S.sects: data-sect key -> open). lenses.js reads the same map for its sections.
+  if (!S.sects) S.sects = new Map();
+  const sectOpen = (key, def) => (S.sects.has(key) ? S.sects.get(key) : !!def);
+  const fold = (key, title, aux, body, def) => (body ? `<details class="sect" data-sect="${key}"${sectOpen(key, def) ? ' open' : ''}><summary>${title}${aux ? ` <span>${aux}</span>` : ''}</summary>${body}</details>` : '');
+  panel.addEventListener('toggle', (ev) => { const d = ev.target; if (d instanceof HTMLDetailsElement && d.dataset.sect) S.sects.set(d.dataset.sect, d.open); }, true);
+  // a section another module renders with its own <h2> (clusters.js), folded under our summary line
+  const dropHead = (html) => String(html || '').replace(/^\s*<h2>[\s\S]*?<\/h2>/, '');
+  // Fix-first header (arch.js, C4) when the target belongs to the active Fix-first item
+  const banner = (t) => (AC && AC.bannerHTML ? AC.bannerHTML(t) || '' : '');
+  // "uses N · used by N": distinct modules under the filters, "Not a feature" left out
+  const usesCount = (gi) => AG.out[gi].filter((p) => p.b !== UN && AG.cnt[p.b]).length;
+  const usedByCount = (gi) => AG.inc[gi].filter((p) => p.a !== UN && AG.cnt[p.a]).length;
 
   /** What the repository's ignore file left out (D.ignored, from analysis/ignore/<repo>.yml): per category the files and why. */
   function ignoredHTML() {
     const I = D.ignored;
-    if (!I) return '<h2>Left out <span>no ignore file</span></h2><div class="note">Every tracked source file is analysed: there is no analysis/ignore file for this repository.</div>';
+    if (!I) return '<div class="note">Every tracked source file is analysed: there is no analysis/ignore file for this repository.</div>';
     const rows = I.categories.map((c) => `<details class="row ign"><summary><span class="cnt">${fmt(c.files)}</span><div class="pp"><b>${esc(c.label)}</b><div class="to">${fmt(c.tracked)} tracked files${c.files ? ` · ${short(c.loc)} lines of code` : ''}</div></div></summary>
         <div class="locs">${c.reasons.map((r) => `<div class="note">${esc(r)}</div>`).join('')}${c.examples.length ? `<div class="note mono">e.g. ${c.examples.map(esc).join(', ')}</div>` : ''}</div></details>`).join('');
-    return `<h2>Left out <span>${esc(I.source)}</span></h2>
-      <div class="note">${fmt(I.files)} source files (${short(I.loc)} lines of code) are not in the graph, the findings, the metrics, the history or the groupings, nor are the ${fmt(I.edges)} dependencies into them; ${fmt(I.tracked)} tracked files match the ignore file in all. Per category: source files left out, then all matching tracked files. Open a row for the reasons.</div>
+    return `<div class="note">${fmt(I.files)} source files (${short(I.loc)} lines of code) and the ${fmt(I.edges)} dependencies into them are left out of every number in this report. Per category: source files left out, then all matching tracked files.</div>
       <div class="ignlist">${rows}</div>`;
   }
 
   function showSummary() {
     S.edgePanel = null; S.redraw = showSummary;
     const T = D.totals;
-    const declared = G.filter((g) => g.source === 'declared').length, inferred = G.filter((g) => g.source === 'inferred').length;
     const langs = Object.entries(T.languages).sort((a, b) => b[1].code - a[1].code);
-    const groupsByLoc = G.filter((g) => g.idx !== UN).sort((a, b) => AG.loc[b.idx] - AG.loc[a.idx]);
-    const maxLoc = Math.max(1, ...AG.loc.slice(0, NG));
-    const bigCycle = AG.sccs.reduce((m, c) => Math.max(m, c.length), 0);
-    setPanel(`
-      <div class="head"><div><h1>${esc(D.repo.name)}</h1><div class="sub">${D.repo.commit ? '<code>' + esc(D.repo.commit.slice(0, 12)) + '</code>' : 'not a git checkout'}</div></div></div>
-      <div class="stats">
-        <div><div class="v">${fmt(T.files)}</div><div class="k">files</div></div>
-        <div><div class="v">${short(T.loc.code)}</div><div class="k">lines of code</div></div>
-        <div><div class="v">${fmt(NE)}</div><div class="k">file dependencies</div></div>
-        <div><div class="v">${fmt(NG)}</div><div class="k">groups · ${declared} declared, ${inferred} inferred</div></div>
-        <div><div class="v">${bigCycle ? `${fmt(bigCycle)} <small>of ${fmt(NG)}</small>` : 'none'}</div><div class="k">${bigCycle ? `groups in the largest group cycle${AG.sccs.length > 1 ? ` · ${AG.sccs.length} cycles` : ''}` : 'group cycles'}</div></div>
-        <div><div class="v">${fmt(AG.cnt[UN])}</div><div class="k">files not in a feature</div></div>
-        ${D.ignored ? `<div><div class="v">${fmt(D.ignored.files)}</div><div class="k">files left out · ${D.ignored.categories.filter((c) => c.files).length} kinds</div></div>` : ''}
-      </div>
-      <div class="note">${fmt(T.loc.comment)} comment and ${fmt(T.loc.blank)} blank lines. ${fmt(D.unresolved.internal)} imports did not resolve to a repo file (${fmt(D.unresolved.external)} more point outside the repo).</div>
-      <h2>Languages <span>cloc-style totals</span></h2>
-      <table class="t"><thead><tr><th>Language</th><th>Files</th><th>Code</th><th>Comment</th><th>Blank</th></tr></thead><tbody>
+    const mods = G.filter((g) => g.idx !== UN && AG.cnt[g.idx] > 0).sort((a, b) => AG.loc[b.idx] - AG.loc[a.idx] || a.idx - b.idx);
+    const maxLoc = Math.max(1, ...mods.map((g) => AG.loc[g.idx]));
+    const cycles = AG.sccs.slice().sort((a, b) => b.length - a.length);
+    const bigCycle = cycles.length ? cycles[0].length : 0;
+    const quiet = cycleQuiet();
+    const cycleLine = !bigCycle ? 'No module is in a dependency cycle.'
+      : quiet ? `<b>${fmt(bigCycle)} of ${fmt(NG)} modules sit in one dependency cycle</b>: almost every module can reach every other one through its imports. Because the cycle covers nearly everything, the map does not colour its arrows.`
+        : `<b>${fmt(bigCycle)} of ${fmt(NG)} modules</b> sit in the largest dependency cycle${cycles.length > 1 ? ` (${cycles.length} cycles)` : ''}; its arrows are orange.`;
+    const row = (g) => `<div class="it" data-act="group" data-g="${g.idx}"><span class="n">${esc(g.name)}</span><span class="c">${short(AG.loc[g.idx])} LOC · uses ${fmt(usesCount(g.idx))} · used by ${fmt(usedByCount(g.idx))}</span><span class="bar"><i style="width:${(100 * AG.loc[g.idx]) / maxLoc}%"></i></span></div>`;
+    const langBody = `<table class="t"><thead><tr><th>Language</th><th>Files</th><th>Code</th><th>Comment</th><th>Blank</th></tr></thead><tbody>
         ${langs.map(([l, v]) => `<tr><td><span class="lang"><i style="background:${langColor(l)}"></i>${esc(l)}</span></td><td>${fmt(v.files)}</td><td>${fmt(v.code)}</td><td>${fmt(v.comment)}</td><td>${fmt(v.blank)}</td></tr>`).join('')}
       </tbody><tfoot><tr><td>Total</td><td>${fmt(T.files)}</td><td>${fmt(T.loc.code)}</td><td>${fmt(T.loc.comment)}</td><td>${fmt(T.loc.blank)}</td></tr></tfoot></table>
-      ${ignoredHTML()}
-      <h2>Feature groups <span>by lines of code</span></h2>
-      <div class="list">${groupsByLoc.map((g) => `<div class="it" data-act="group" data-g="${g.idx}"><span class="n"><span class="sw ${g.source}" style="width:9px;height:9px;margin-right:7px;vertical-align:-1px"></span>${esc(g.name)}</span><span class="c">${fmt(AG.cnt[g.idx])} files · ${short(AG.loc[g.idx])} LOC · ${pct(g.metrics.cohesion)} cohesive</span><span class="bar"><i style="width:${(100 * AG.loc[g.idx]) / maxLoc}%"></i></span></div>`).join('')}</div>
-      ${hasUnassigned ? `<h2>Not a feature <span>${plural(AG.cnt[UN], 'file')} · ${short(AG.loc[UN])} LOC</span></h2>${bucketListHTML()}` : ''}
-      ${CL ? CL.summaryHTML() : ''}
-      ${AG.sccs.length ? `<h2>Group cycles <span>largest: ${fmt(bigCycle)} of ${fmt(NG)} groups</span></h2>${AG.sccs.slice().sort((a, b) => b.length - a.length).map((c) => `<div class="cyc"><span class="note">${c.length} of ${NG} groups depend on each other${c.length > NG / 2 ? ': almost every group can reach almost every other one' : ''}</span><div class="chips">${c.map((g) => `<span class="chip" data-act="group" data-g="${g}">${esc(G[g].name)}</span>`).join('')}</div></div>`).join('')}` : ''}
-      ${filterNote()}
-      <div class="foot">Loaded in ${fmt(LOAD_MS)} ms · ${fmt(NF)} files · ${fmt(NE)} edges indexed</div>`);
+      <div class="note">${fmt(D.unresolved.internal)} imports did not resolve to a file of the repository (${fmt(D.unresolved.external)} more point outside it).</div>`;
+    const cycleBody = cycles.map((c) => `<div class="cyc"><span class="note">${c.length} of ${NG} modules depend on each other</span><div class="chips">${c.map((g) => `<span class="chip" data-act="group" data-g="${g}">${esc(G[g].name)}</span>`).join('')}</div></div>`).join('');
+    setPanel(`
+      <div class="head"><div><h1>${esc(D.repo.name)}</h1><div class="sub">${D.repo.commit ? 'commit <code>' + esc(D.repo.commit.slice(0, 12)) + '</code> · ' : ''}how the code is built</div></div></div>
+      <div class="stats s4">
+        <div><div class="v">${fmt(NG)}</div><div class="k">modules</div></div>
+        <div><div class="v">${fmt(T.files)}</div><div class="k">files</div></div>
+        <div><div class="v">${short(T.loc.code)}</div><div class="k">lines of code</div></div>
+        <div><div class="v">${short(NE)}</div><div class="k">file dependencies</div></div>
+      </div>
+      <div class="lead">${cycleLine}</div>
+      <div class="note">Circles are modules sized by lines of code${sideShares() ? `, filled by their share of <span class="sidek" style="--c:${SIDE_COL.server}">server</span> and <span class="sidek" style="--c:${SIDE_COL.client}">client</span> code` : ''}; an arrow points from a module to the module it uses. Double-click a module to open it.</div>
+      <h2>Modules <span>by lines of code</span></h2>
+      <div class="list">${capped(mods.map(row), 20)}</div>
+      <div class="folds">
+      ${hasUnassigned ? fold('unassigned', 'Not a feature', `${plural(AG.cnt[UN], 'file')} · ${short(AG.loc[UN])} LOC`, bucketListHTML()) : ''}
+      ${fold('cycles', 'Dependency cycles', bigCycle ? `largest: ${fmt(bigCycle)} of ${fmt(NG)} modules` : 'none', cycleBody)}
+      ${fold('langs', 'Languages', `${plural(langs.length, 'language')} · ${short(T.loc.comment)} comment lines`, langBody)}
+      ${fold('ignored', 'Left out', D.ignored ? `${plural(D.ignored.files, 'file')} · ${esc(D.ignored.source)}` : 'nothing', ignoredHTML())}
+      ${CL ? fold('groupings', 'Groupings compared', '', dropHead(CL.summaryHTML())) : ''}
+      </div>
+      ${filterNote()}`);
   }
 
   /** The "Not a feature" files by bucket under the filters; a row opens that bucket on the graph. */
@@ -1017,14 +1111,29 @@
     if (n.nonempty()) { select(n); panelFor(n); } else showGroupPanel(UN);
   }
 
-  function depList(pairs, side, gi) {
+  /** Clickable module rows for one direction, the first `cap` shown and the rest behind "Show all". */
+  function depList(pairs, side, cap) {
     if (!pairs.length) return '<div class="note">None.</div>';
-    const max = pairs[0].edges.length;
-    const rows = pairs.slice(0, 25).map((p) => {
-      const o = side === 'out' ? p.b : p.a;
-      return `<div class="it${p.cycle ? ' cycle' : ''}" data-act="gedge" data-a="${p.a}" data-b="${p.b}"><span class="n">${esc(G[o].name)}${p.cycle ? ' <span class="badge cycle">cycle</span>' : ''}</span><span class="c">${fmt(p.edges.length)}</span><span class="bar"><i style="width:${(100 * p.edges.length) / max}%"></i></span></div>`;
-    }).join('');
-    return `<div class="list">${rows}${pairs.length > 25 ? `<div class="more">+${pairs.length - 25} more groups</div>` : ''}</div>`;
+    const max = pairs[0].edges.length, quiet = cycleQuiet();
+    const one = (p) => {
+      const o = side === 'out' ? p.b : p.a, cyc = p.cycle && !quiet;
+      return `<div class="it${cyc ? ' cycle' : ''}" data-act="gedge" data-a="${p.a}" data-b="${p.b}"><span class="n">${esc(G[o].name)}${cyc ? ' <span class="badge cycle">cycle</span>' : ''}</span><span class="c">${fmt(p.edges.length)}</span><span class="bar"><i style="width:${(100 * p.edges.length) / max}%"></i></span></div>`;
+    };
+    const head = pairs.slice(0, cap).map(one).join('');
+    if (pairs.length <= cap) return `<div class="list">${head}</div>`;
+    return `<div class="list">${head}<div class="clip" hidden>${pairs.slice(cap).map(one).join('')}</div><button type="button" class="linkbtn showall" data-act="unclip">Show all ${fmt(pairs.length)}</button></div>`;
+  }
+  /** At most `cap` rows of html, the rest behind "Show all n". */
+  function capped(rows, cap) {
+    if (rows.length <= cap) return rows.join('');
+    return rows.slice(0, cap).join('') + `<div class="clip" hidden>${rows.slice(cap).join('')}</div><button type="button" class="linkbtn showall" data-act="unclip">Show all ${fmt(rows.length)}</button>`;
+  }
+  /** Middle-truncated folder: first folder, an ellipsis, then the last two folders (the part that tells files apart). */
+  function midDir(d) {
+    if (!d) return '';
+    const parts = d.split('/');
+    if (d.length <= 46 || parts.length <= 3) return d + '/';
+    return parts[0] + '/…/' + parts.slice(-2).join('/') + '/';
   }
 
   function langsHTML(languages) {
@@ -1045,28 +1154,25 @@
     const topIn = [...fanIn.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, 10);
     const expanded = S.view === 'group' && GV.gi === gi;
     const fileRow = (f, c) => `<div class="it" data-act="file" data-f="${f}"><span class="n mono">${esc(fBase[f])} <span style="color:var(--faint)">${esc(shortDir(fDir[f], 40))}</span></span><span class="c">${c}</span></div>`;
+    const out = AG.out[gi], inc = AG.inc[gi];
+    const tests = m.tests && m.tests.files ? ` · ${plural(m.tests.files, 'test file')}` : '';
     setPanel(`
-      <div class="head"><span class="sw ${g.source}"></span><div><h1>${esc(g.name)}</h1><div class="sub"><code>${esc(g.id)}</code> · <span class="badge ${g.source}">${g.source}</span></div></div></div>
-      <div class="actions">${expanded ? '<button class="btn" data-act="overview">← Back to feature groups</button>' : `<button class="btn primary" data-act="expand" data-g="${gi}">Open group</button>`}</div>
-      <div class="stats">
-        <div><div class="v">${fmt(m.files)}</div><div class="k">files</div></div>
-        <div><div class="v">${short(m.loc)}</div><div class="k">lines of code</div></div>
-        <div><div class="v">${pct(m.cohesion)}</div><div class="k">cohesion</div></div>
-        <div><div class="v">${fmt(m.internalEdges)}</div><div class="k">internal edges</div></div>
-        <div><div class="v">${fmt(m.outgoingEdges)}</div><div class="k">outgoing · to ${plural(m.dependsOn, 'group')}</div></div>
-        <div><div class="v">${fmt(m.incomingEdges)}</div><div class="k">incoming · from ${plural(m.dependedOnBy, 'group')}</div></div>
-      </div>
-      <div class="note">Production code only, as in graph.json and architecture.json${m.tests && m.tests.files ? `; the group also has ${plural(m.tests.files, 'test file')} (${short(m.tests.loc)} LOC)` : ''}. Cohesion = internal / (internal + outgoing + incoming) file edges between production files. The lists below follow the active filters.</div>
-      ${gi === UN ? `<h2>Buckets <span>files outside every feature group</span></h2>${bucketListHTML()}` : ''}
+      ${banner({ group: gi })}
+      <div class="head"><span class="sw ${g.source}"></span><div><h1>${esc(g.name)}</h1><div class="sub">${gi === UN ? 'files outside every module' : 'module'} · ${plural(m.files, 'file')} · ${short(m.loc)} lines of code${tests}</div></div></div>
+      <div class="actions">${expanded ? '<button class="btn" data-act="overview">← All modules</button>' : `<button class="btn primary" data-act="expand" data-g="${gi}">Open module</button>`}</div>
+      ${gi === UN ? `<h2>Buckets <span>files outside every module</span></h2>${bucketListHTML()}` : ''}
+      <h2>Depends on <span>${out.length > 5 ? `top 5 of ${fmt(out.length)} · ` : ''}file edges</span></h2>${depList(out, 'out', 5)}
+      <h2>Used by <span>${inc.length > 5 ? `top 5 of ${fmt(inc.length)} · ` : ''}file edges</span></h2>${depList(inc, 'in', 5)}
+      ${sections({ group: gi, fold: true })}
+      ${L && L.dependentsHTML ? L.dependentsHTML({ group: gi }) : ''}
       ${CL && CL.on() ? CL.groupHTML(gi) : ''}
-      ${sections({ group: gi })}
-      <h2>Languages</h2>${langsHTML(m.languages)}
-      <h2>Depends on <span>file edges</span></h2>${depList(AG.out[gi], 'out', gi)}
-      <h2>Depended on by <span>file edges</span></h2>${depList(AG.inc[gi], 'in', gi)}
-      ${CL && !CL.on() ? CL.groupHTML(gi) : ''}
-      <h2>Why this group exists</h2><ul class="ev">${g.evidence.map((e) => `<li>${esc(e)}</li>`).join('') || '<li>No evidence recorded.</li>'}</ul>
-      <h2>Largest files <span>LOC</span></h2><div class="list">${topLoc.map((f) => fileRow(f, fmt(fCode[f]))).join('')}</div>
-      <h2>Most used from other groups <span>incoming edges</span></h2><div class="list">${topIn.map(([f, n]) => fileRow(f, fmt(n))).join('') || '<div class="note">None.</div>'}</div>
+      <div class="folds">
+      ${fold('gfiles', 'Largest files', 'lines of code', `<div class="list">${topLoc.map((f) => fileRow(f, fmt(fCode[f]))).join('')}</div>`)}
+      ${fold('gfanin', 'Most used from other modules', 'incoming edges', `<div class="list">${topIn.map(([f, n]) => fileRow(f, fmt(n))).join('') || '<div class="note">None.</div>'}</div>`)}
+      ${fold('glangs', 'Languages', '', langsHTML(m.languages))}
+      ${fold('gwhy', 'Why this module exists', '', `<ul class="ev">${g.evidence.map((e) => `<li>${esc(e)}</li>`).join('') || '<li>No evidence recorded.</li>'}</ul>`)}
+      ${CL && !CL.on() ? fold('ggroupings', 'Groupings compared', '', dropHead(CL.groupHTML(gi))) : ''}
+      </div>
       ${filterNote()}`);
   }
 
@@ -1082,18 +1188,18 @@
     for (const f of files) { const l = D.langs[fLang[f]]; langs[l] = (langs[l] || 0) + fCode[f]; }
     setPanel(`
       <div class="head"><span class="sw ${u.bucket != null ? 'unassigned' : u.kind === 'dir' ? 'dir' : 'more'}"></span><div><h1>${u.bucket != null ? esc(bucketLabel(u.bucket)) : u.kind === 'dir' ? esc(u.node.path.split('/').pop()) + '/' : u.own ? esc(u.dir.split('/').pop() || '(root)') + '/*' : 'More files'}</h1><div class="sub mono">${u.bucket != null ? 'Not a feature · bucket' : u.kind === 'dir' ? esc(u.node.path) + '/' : u.own ? 'Files directly in ' + esc(u.dir) + '/' : 'Smaller files of ' + esc(u.dir) + '/ beyond the largest shown'}</div></div></div>
-      <div class="actions"><button class="btn primary" data-act="open" data-u="${u.i}">${u.bucket != null ? 'Open bucket' : u.kind === 'dir' ? 'Open directory' : 'Show these files'}</button><button class="btn" data-act="showgroup">Group details</button></div>
+      <div class="actions"><button class="btn primary" data-act="open" data-u="${u.i}">${u.bucket != null ? 'Open bucket' : u.kind === 'dir' ? 'Open directory' : 'Show these files'}</button><button class="btn" data-act="showgroup">Module details</button></div>
       <div class="stats">
         <div><div class="v">${fmt(u.count)}</div><div class="k">files</div></div>
         <div><div class="v">${short(u.loc)}</div><div class="k">lines of code</div></div>
         <div><div class="v">${fmt(GV.unitInternal[u.i] || 0)}</div><div class="k">edges inside</div></div>
       </div>
-      ${sections({ files })}
-      <h2>Languages</h2>${langsHTML(langs)}
-      <h2>Links to other groups <span>out / in</span></h2>
+      ${sections({ files, fold: true })}
+      <h2>Links to other modules <span>out / in</span></h2>
       <div class="list">${extRows.slice(0, 20).map((r) => `<div class="it" data-act="group" data-g="${r.o}"><span class="n">${esc(G[r.o].name)}</span><span class="c">${fmt(r.out)} → · ← ${fmt(r.inc)}</span></div>`).join('') || '<div class="note">None.</div>'}</div>
       <h2>Files <span>${fmt(files.length)}, largest first</span></h2>
-      <div class="list">${files.slice(0, 40).map((f) => `<div class="it" data-act="file" data-f="${f}"><span class="n mono">${esc(fBase[f])}</span><span class="c">${fmt(fCode[f])}</span></div>`).join('')}${files.length > 40 ? `<div class="more">+${fmt(files.length - 40)} more</div>` : ''}</div>`);
+      <div class="list">${files.slice(0, 40).map((f) => `<div class="it" data-act="file" data-f="${f}"><span class="n mono">${esc(fBase[f])}</span><span class="c">${fmt(fCode[f])}</span></div>`).join('')}${files.length > 40 ? `<div class="more">+${fmt(files.length - 40)} more</div>` : ''}</div>
+      <div class="folds">${fold('ulangs', 'Languages', '', langsHTML(langs))}</div>`);
   }
 
   function showFilePanel(f) {
@@ -1101,26 +1207,30 @@
     const outs = Array.from(outEdges(f)).filter(edgeOK).sort((a, b) => eLine[a] - eLine[b] || a - b);
     const ins = Array.from(inEdges(f)).filter(edgeOK).sort((a, b) => fGroup[eFrom[a]] - fGroup[eFrom[b]] || eFrom[a] - eFrom[b] || eLine[a] - eLine[b]);
     const gi = fGroup[f];
-    const LIM = 300;
-    const outHTML = outs.slice(0, LIM).map((e) => `<div class="dep">${lnHTML(f, eLine[e])}<div>${pathHTML(eTo[e], 44)}<div class="meta">${kindHTML(eKind[e])}<code>${esc(specs[eSpec[e]])}</code>${fGroup[eTo[e]] !== gi ? ` · ${esc(G[fGroup[eTo[e]]].name)}` : ''}</div></div></div>`).join('');
-    const inHTML = ins.slice(0, LIM).map((e) => `<div class="dep">${lnHTML(eFrom[e], eLine[e])}<div>${pathHTML(eFrom[e], 44)}<div class="meta">${kindHTML(eKind[e])}${fGroup[eFrom[e]] !== gi ? esc(G[fGroup[eFrom[e]]].name) : 'same group'}</div></div></div>`).join('');
+    const LIM = 300, CAP = 10;
+    // one line per import: line link, file name (full path and import text in the tooltip), module when it is another one
+    const depRow = (lnF, other, e) => `<div class="dep1">${lnHTML(lnF, eLine[e])}<a class="path" data-act="file" data-f="${other}" title="${esc(fPath[other])}\n${esc(specs[eSpec[e]])}"><b>${esc(fBase[other])}</b></a><span class="m">${eKind[e] ? kindHTML(eKind[e]) + ' ' : ''}${fGroup[other] !== gi ? esc(G[fGroup[other]].name) : ''}</span></div>`;
+    const outRows = outs.slice(0, LIM).map((e) => depRow(f, eTo[e], e));
+    const inRows = ins.slice(0, LIM).map((e) => depRow(eFrom[e], eFrom[e], e));
+    const more = (all) => (all.length > LIM ? `<div class="more note">+${fmt(all.length - LIM)} more</div>` : '');
+    const hosted = Q && Q.sourceUrl ? Q.sourceUrl(f) : null;
     setPanel(`
-      <div class="head"><span class="sw ${fTest[f] ? 'test' : 'file'}"></span><div><h1>${esc(fBase[f])}</h1><div class="sub mono">${esc(fPath[f])}</div></div></div>
-      <div class="actions"><a class="btn" href="${esc(editorHref(f, 1))}" style="display:inline-block">Open in VS Code</a><span class="chip" data-act="group" data-g="${gi}">${esc(G[gi].name)}</span>${gi === UN && fBucket[f] >= 0 ? `<span class="chip" data-act="bucket" data-b="${fBucket[f]}">${esc(bucketLabel(fBucket[f]))}</span>` : ''}${fileTags(f)}</div>
-      ${fGen[f] ? '<div class="note">Generated code (a generated-code marker in its header): not a feature, no group colour, left out of the Heat rankings.</div>' : ''}
-      <div class="stats">
-        <div><div class="v">${fmt(fCode[f])}</div><div class="k">code · ${esc(D.langs[fLang[f]])}</div></div>
-        <div><div class="v">${fmt(fComment[f])}</div><div class="k">comment</div></div>
-        <div><div class="v">${fmt(fBlank[f])}</div><div class="k">blank</div></div>
-      </div>
-      ${CL ? CL.fileHTML(f) : ''}
-      ${sections({ file: f })}
-      <h2>Depends on <span>${fmt(outs.length)}</span></h2><div class="deps">${outHTML || '<div class="note">None.</div>'}${outs.length > LIM ? `<div class="more note">+${fmt(outs.length - LIM)} more</div>` : ''}</div>
-      <h2>Used by <span>${fmt(ins.length)}</span></h2><div class="deps">${inHTML || '<div class="note">None.</div>'}${ins.length > LIM ? `<div class="more note">+${fmt(ins.length - LIM)} more</div>` : ''}</div>
+      ${banner({ file: f })}
+      <div class="head"><span class="sw ${fTest[f] ? 'test' : 'file'}"></span><div><h1>${esc(fBase[f])}</h1><div class="sub mono fpath" title="${esc(fPath[f])}">${esc(midDir(fDir[f]))}</div></div></div>
+      <div class="facts"><span>${esc(D.langs[fLang[f]])}</span><span>${fmt(fCode[f])} lines of code</span><span class="chip" data-act="group" data-g="${gi}" title="Module">${esc(G[gi].name)}</span>${gi === UN && fBucket[f] >= 0 ? `<span class="chip" data-act="bucket" data-b="${fBucket[f]}">${esc(bucketLabel(fBucket[f]))}</span>` : ''}${fileTags(f)}
+        <span class="open">${hosted ? `<a class="linkbtn" href="${esc(hosted)}" target="_blank" rel="noopener">Open file ↗</a> · ` : ''}<a class="linkbtn" href="${esc(editorHref(f, 1))}">VS Code</a></span></div>
+      ${fGen[f] ? '<div class="note">Generated code (a generated-code marker in its header): not a feature, left out of the lint rankings.</div>' : ''}
+      ${AC ? AC.sectionHTML({ file: f }) : ''}
+      ${L ? L.findingsHTML({ file: f }) : ''}
+      ${L && L.dependentsHTML ? L.dependentsHTML({ file: f }) : ''}
+      <h2>Depends on <span>${fmt(outs.length)} imports</span></h2><div class="deps">${outRows.length ? capped(outRows, CAP) : '<div class="note">None.</div>'}${more(outs)}</div>
+      <h2>Used by <span>${fmt(ins.length)} imports</span></h2><div class="deps">${inRows.length ? capped(inRows, CAP) : '<div class="note">None.</div>'}${more(ins)}</div>
+      ${CL ? `<div class="folds">${fold('fgroupings', 'Groupings compared', '', CL.fileHTML(f))}</div>` : ''}
       ${filterNote()}`);
   }
 
-  // edge panel: the file-level edges behind any aggregated edge
+  // edge panel: the file-level edges behind any aggregated edge; the first EDGE_ROWS rows, then "show more"
+  const EDGE_ROWS = 25;
   function endLabel(x) {
     if (x.label != null) return esc(x.label);
     if (x.group != null) return esc(G[x.group].name);
@@ -1135,16 +1245,16 @@
       const [, a, b] = id.split(':').map(Number);
       const p = pairOf(a, b); if (!p) return;
       const rev = pairOf(b, a);
-      info = { title: `${esc(G[a].name)} <span style="color:var(--faint)">→</span> ${esc(G[b].name)}`, edges: p.edges, cycle: p.cycle, reverse: rev ? rev.edges.length : 0, rev: rev ? [b, a] : null };
+      info = { title: `${esc(G[a].name)} <span style="color:var(--faint)">→</span> ${esc(G[b].name)}`, edges: p.edges, cycle: p.cycle && !cycleQuiet(), reverse: rev ? rev.edges.length : 0, rev: rev ? [b, a] : null, pair: [a, b] };
     } else {
       const l = GV && GV.lists.get(id); if (!l) return;
       info = { title: `${endLabel(l.a)} <span style="color:var(--faint)">→</span> ${endLabel(l.b)}`, edges: l.edges, cycle: false, reverse: 0 };
     }
-    S.edgePanel = { info, tab: 'pairs', sort: 'count', limit: ROWS, rows: [] };
+    S.edgePanel = { info, tab: 'pairs', sort: 'count', limit: EDGE_ROWS, rows: [] };
     drawEdgePanel();
   }
   function showEdges(titleHTML, edges) {
-    S.edgePanel = { info: { title: titleHTML, edges, cycle: false, reverse: 0 }, tab: 'pairs', sort: 'count', limit: ROWS, rows: [] };
+    S.edgePanel = { info: { title: titleHTML, edges, cycle: false, reverse: 0 }, tab: 'pairs', sort: 'count', limit: EDGE_ROWS, rows: [] };
     drawEdgePanel();
   }
   function drawEdgePanel() {
@@ -1173,8 +1283,9 @@
       return `<details class="row" data-i="${i}"><summary><span class="cnt">${fmt(r.edges.length)}</span><div class="pp">${main}</div></summary><div class="locs"></div></details>`;
     };
     setPanel(`
+      ${info.pair ? banner({ edge: info.pair }) : ''}
       <div class="head"><div><h1>${info.title}</h1><div class="sub">${plural(info.edges.length, 'file-level dependency')} in ${plural(rows.length, P.tab === 'pairs' ? 'file pair' : P.tab === 'sources' ? 'source file' : 'target file')}</div></div></div>
-      ${info.cycle || info.reverse ? `<div class="actions">${info.cycle ? '<span class="badge cycle">part of a group cycle</span>' : ''}${info.reverse ? `<button class="btn" data-act="gedge" data-a="${info.rev[0]}" data-b="${info.rev[1]}">Reverse direction: ${fmt(info.reverse)} edges</button>` : ''}</div>` : ''}
+      ${info.cycle || info.reverse ? `<div class="actions">${info.cycle ? '<span class="badge cycle">part of a module cycle</span>' : ''}${info.reverse ? `<button class="btn" data-act="gedge" data-a="${info.rev[0]}" data-b="${info.rev[1]}">Reverse direction: ${fmt(info.reverse)} edges</button>` : ''}</div>` : ''}
       <div class="kinds">${kc.map((c, k) => (c ? `${kindHTML(k)}<span class="note" style="margin:0 8px 0 -2px">${fmt(c)}</span>` : '')).join('')}</div>
       <div class="tabs">
         <button data-act="tab" data-tab="pairs" class="${P.tab === 'pairs' ? 'on' : ''}">File pairs</button>
@@ -1182,11 +1293,11 @@
         <button data-act="tab" data-tab="targets" class="${P.tab === 'targets' ? 'on' : ''}">Target files</button>
         <select id="esort" aria-label="Sort"><option value="count"${P.sort === 'count' ? ' selected' : ''}>Most edges</option><option value="from"${P.sort === 'from' ? ' selected' : ''}>Source path</option><option value="to"${P.sort === 'to' ? ' selected' : ''}>Target path</option></select>
       </div>
-      <div class="note" style="margin:-4px 0 6px">Expand a row for every import with its line; the line number opens the file in VS Code.</div>
+      <div class="note" style="margin:-4px 0 6px">Expand a row for every import and its line.</div>
       <div>${shown.map(rowHTML).join('')}</div>
       ${rows.length > shown.length ? `<button class="btn showmore" data-act="more">Show ${fmt(Math.min(ROWS * 4, rows.length - shown.length))} more of ${fmt(rows.length - shown.length)}</button>` : ''}`);
     const sel = $('esort');
-    sel.addEventListener('change', () => { P.sort = sel.value; P.limit = ROWS; drawEdgePanel(); });
+    sel.addEventListener('change', () => { P.sort = sel.value; P.limit = EDGE_ROWS; drawEdgePanel(); });
   }
   panel.addEventListener('toggle', (ev) => {
     const d = ev.target;
@@ -1215,7 +1326,8 @@
     else if (act === 'overview') goOverview();
     else if (act === 'showgroup') { select(null); showGroupPanel(GV.gi); }
     else if (act === 'open') openUnit(GV.units[+el.dataset.u]);
-    else if (act === 'tab') { S.edgePanel.tab = el.dataset.tab; S.edgePanel.limit = ROWS; drawEdgePanel(); }
+    else if (act === 'unclip') { const c = el.previousElementSibling; if (c && c.classList.contains('clip')) c.hidden = false; el.remove(); }
+    else if (act === 'tab') { S.edgePanel.tab = el.dataset.tab; S.edgePanel.limit = EDGE_ROWS; drawEdgePanel(); }
     else if (act === 'more') { const y = panel.scrollTop; S.edgePanel.limit += ROWS * 4; drawEdgePanel(); panel.scrollTop = y; }
     else if (CL && CL.act(act, el)) { /* clustering panel */ }
     else if (L) L.act(act, el);
@@ -1306,34 +1418,39 @@
     if (!hits.length) { results.innerHTML = '<div class="empty">No matching file or group</div>'; results.hidden = false; return; }
     let html = '', sec = '';
     hits.forEach((h, i) => {
-      if (h.t !== sec) { sec = h.t; html += `<div class="sec">${h.t === 'g' ? 'Feature groups' : 'Files'}</div>`; }
+      if (h.t !== sec) { sec = h.t; html += `<div class="sec">${h.t === 'g' ? 'Modules' : 'Files'}</div>`; }
       html += h.t === 'g'
         ? `<div class="r${i === hit ? ' on' : ''}" data-i="${i}"><span class="sw ${G[h.g].source}" style="width:9px;height:9px"></span><span class="name">${esc(G[h.g].name)}</span><span class="sub">${fmt(G[h.g].metrics.files)} files</span></div>`
-        : `<div class="r${i === hit ? ' on' : ''}" data-i="${i}"><span class="name mono">${esc(fBase[h.f])}</span><span class="sub">${esc(fDir[h.f])}</span></div>`;
+        : `<div class="r${i === hit ? ' on' : ''}" data-i="${i}" title="${esc(fPath[h.f])}"><span class="name mono">${esc(fBase[h.f])}</span><span class="sub"><bdi>${esc(fDir[h.f])}</bdi></span></div>`;
     });
     results.innerHTML = html; results.hidden = false;
   }
   function pick(i) {
     const h = hits[i]; if (!h) return;
     results.hidden = true; q.blur();
+    if (MP && MP.isOpen()) MP.close();
     if (h.t === 'g') jumpToGroup(h.g); else jumpToFile(h.f);
   }
   q.addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTimeout(runSearch, 60); });
   q.addEventListener('focus', () => { if (q.value.trim()) runSearch(); });
-  q.addEventListener('blur', () => setTimeout(() => (results.hidden = true), 120));
+  q.addEventListener('blur', () => setTimeout(() => { results.hidden = true; if (!q.value.trim()) $('search').classList.remove('open'); }, 120));
+  // below 1200px the search is an icon that opens the field over the top bar
+  function openSearch() { $('search').classList.add('open'); q.focus(); q.select(); }
+  $('searchBtn').addEventListener('click', openSearch);
   q.addEventListener('keydown', (ev) => {
     if (ev.key === 'ArrowDown') { hit = Math.min(hits.length - 1, hit + 1); drawResults(); ev.preventDefault(); }
     else if (ev.key === 'ArrowUp') { hit = Math.max(0, hit - 1); drawResults(); ev.preventDefault(); }
     else if (ev.key === 'Enter') { clearTimeout(qTimer); runSearch(); pick(hit); }
-    else if (ev.key === 'Escape') { results.hidden = true; q.blur(); }
+    else if (ev.key === 'Escape') { results.hidden = true; q.value = ''; q.blur(); }
   });
   results.addEventListener('mousedown', (ev) => { const r = ev.target.closest('.r'); if (r) { ev.preventDefault(); pick(+r.dataset.i); } });
   document.addEventListener('keydown', (ev) => {
     if (ev.target === q || ev.target.tagName === 'SELECT') return;
-    if (ev.key === '/') { ev.preventDefault(); q.focus(); q.select(); }
+    if (ev.key === '/') { ev.preventDefault(); openSearch(); }
     else if (ev.key === 'f' || ev.key === 'F') fitAll();
     else if ((ev.key === 'c' || ev.key === 'C') && CL && !ev.metaKey && !ev.ctrlKey) CL.toggle();
     else if (ev.key === 'Escape') {
+      if (helpOpen) { setHelp(false); return; }
       if (L && L.escape()) return;
       if (CL && CL.boxed()) { if (!CL.escape()) CL.close(); return; }
       if (CL && CL.on() && cy.$(':selected').empty()) { CL.close(); return; }
@@ -1342,9 +1459,68 @@
     }
   });
 
+  // ------------------------------------------------------------------ shell: the three views and More
+  // Top bar navigation over the lens controller (lenses.js, or arch.js standalone without findings): three primary
+  // views, everything else behind More. Contract C3: body[data-lens] and body[data-view] follow every lens change.
+  const VIEWS = [
+    { view: 'fix', lens: 'arch', name: 'Fix first', title: 'What to fix first, ranked' },
+    { view: 'map', lens: 'structure', name: 'Map', title: 'The modules and how they depend on each other' },
+    { view: 'lint', lens: 'heat', name: 'Lint findings', title: 'Where the lint findings sit' },
+  ];
+  const MORE_LENSES = [
+    { lens: 'rules', name: 'Rule spread', sub: 'Is a lint rule a local problem or everywhere?' },
+    { lens: 'blast', name: 'Blast radius', sub: 'Which problem files the most code depends on' },
+    { lens: 'bounds', name: 'Boundaries', sub: 'Where clean modules depend on finding-heavy ones' },
+  ];
+  const viewOf = (lens) => (VIEWS.find((v) => v.lens === lens) || { view: 'more' }).view;
+  const keyOf = (lens) => (L && L.lensIds ? L.lensIds.indexOf(lens) + 1 : 0);
+  function initShell() {
+    const ids = (L && L.lensIds) || [];
+    const views = VIEWS.filter((v) => ids.indexOf(v.lens) >= 0);
+    const nav = $('viewnav');
+    nav.hidden = views.length < 2;
+    nav.innerHTML = views.map((v) => `<button type="button" data-view-lens="${v.lens}" title="${esc(v.title)} (key ${keyOf(v.lens)})">${esc(v.name)}</button>`).join('');
+    $('moreLenses').innerHTML = MORE_LENSES.filter((m) => ids.indexOf(m.lens) >= 0)
+      .map((m) => `<button type="button" class="mm-item" data-view-lens="${m.lens}"><span>${esc(m.name)}<small>${esc(m.sub)}</small></span><kbd>${keyOf(m.lens)}</kbd></button>`).join('');
+    nav.addEventListener('click', (ev) => { const b = ev.target.closest('[data-view-lens]'); if (b) goView(b.dataset.viewLens, true); });
+    $('moreLenses').addEventListener('click', (ev) => { const b = ev.target.closest('[data-view-lens]'); if (b) { closeMore(); goView(b.dataset.viewLens, false); } });
+    $('moreBtn').addEventListener('click', () => ($('moreMenu').hidden ? openMore() : closeMore()));
+    document.addEventListener('mousedown', (ev) => { if (!$('moreMenu').hidden && !ev.target.closest('#more')) closeMore(); });
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Escape' || $('moreMenu').hidden) return;
+      closeMore(); $('moreBtn').focus(); ev.stopImmediatePropagation(); ev.preventDefault();
+    }, true);
+    syncShell();
+  }
+  /** A view tab or More entry: leave the full report and the groupings comparison, then switch the lens. */
+  function goView(lens, primary) {
+    if (MP && MP.isOpen()) MP.close();
+    if (primary && CL && CL.on()) CL.close();
+    if (L && L.setLens) L.setLens(lens);
+  }
+  function openMore() {
+    $('moreMenu').hidden = false; $('moreBtn').setAttribute('aria-expanded', 'true');
+    const first = $('moreMenu').querySelector('button:not([hidden]), input'); if (first) first.focus();
+  }
+  function closeMore() { $('moreMenu').hidden = true; $('moreBtn').setAttribute('aria-expanded', 'false'); }
+  function syncShell() {
+    const lens = L ? L.lens : 'structure', view = viewOf(lens);
+    document.body.dataset.lens = lens;
+    document.body.dataset.view = view;
+    $('viewnav').querySelectorAll('[data-view-lens]').forEach((b) => {
+      const on = b.dataset.viewLens === lens;
+      b.classList.toggle('on', on);
+      if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    });
+    const extra = MORE_LENSES.find((m) => m.lens === lens);
+    $('moreMenu').querySelectorAll('[data-view-lens]').forEach((b) => b.classList.toggle('on', b.dataset.viewLens === lens));
+    $('moreBtn').classList.toggle('on', !!extra);
+    $('moreBtn').querySelector('.mlbl').textContent = extra ? extra.name : 'More';
+  }
+
   // ------------------------------------------------------------------ boot
-  $('repo').innerHTML = `<b>${esc(D.repo.name)}</b>${D.repo.commit ? `<code>${esc(D.repo.commit.slice(0, 8))}</code>` : ''}`;
-  document.title = D.repo.name + ' · depgraph';
+  $('repo').innerHTML = `<b>${esc(REPO_NAME)}</b>${D.repo.commit ? `<code title="Commit ${esc(D.repo.commit)}">${esc(D.repo.commit.slice(0, 8))}</code>` : ''}`;
+  document.title = REPO_NAME + ' · code quality report';
   let LOAD_MS = 0;
   const lensCtx = {
     D, Q, cy, esc, fmt, short, plural, G, NG, UN, KINDS, fPath, fBase, fDir, fCode, fGroup, fTest, fGen, fBucket, bucketName, groupFiles, S, panel,
@@ -1352,6 +1528,9 @@
     select, selectNone: () => select(null), refocus, centerOn, panIntoView, panelFor, setPanel, showDefaultPanel, showFilePanel, showGroupPanel,
     showEdgePanelFor, renderCrumbs, jumpToFile, jumpToGroup, selectGroupEdge, expandGroup, labels: scheduleLabels, touch: () => { if (L) L.touch(); },
     filterKey: () => (S.hideTests ? 't' : '') + S.kinds.map((k) => (k ? 1 : 0)).join(''),
+    // contract C1: switch the lens (view) from anywhere; lens ids structure, heat, blast, rules, bounds, arch
+    setLens: (id) => { if (L && L.setLens) L.setLens(id); },
+    lensChanged: () => syncShell(),
   };
   if (HAS_ARCH) { AC = window.DepgraphArch.create(lensCtx); lensCtx.arch = AC; }
   if (!Q && AC) L = window.DepgraphArch.standalone(lensCtx, AC);
@@ -1369,14 +1548,15 @@
       showEdges, showFilePanel, toast, syncThreshold,
     });
     $('clustersBtn').hidden = false;
-    $('clustersBtn').addEventListener('click', () => CL.toggle());
+    $('clustersBtn').addEventListener('click', () => { closeMore(); if (MP && MP.isOpen()) MP.close(); CL.toggle(); });
   }
   let MP = null;
   if (HAS_ARCH && window.DepgraphMetrics) {
     lensCtx.clusters = CL;
     MP = window.DepgraphMetrics.create({ ...lensCtx, D, clusters: CL, arch: AC });
-    if (MP) { $('metricsBtn').hidden = false; $('metricsBtn').addEventListener('click', () => MP.toggle()); lensCtx.metricsPage = MP; }
+    if (MP) { $('metricsBtn').hidden = false; $('metricsBtn').addEventListener('click', () => { closeMore(); MP.toggle(); }); lensCtx.metricsPage = MP; }
   }
+  initShell();
   aggregate();
   renderOverview();
   LOAD_MS = performance.now() - T0;
