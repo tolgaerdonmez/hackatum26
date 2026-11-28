@@ -8,8 +8,16 @@
  *   the number of directions in which one depends on the other (1 or 2), however many import lines are behind it.
  *   Files without any dependency in scope are left out. Nodes are sorted by path and edges by node, so every run sees
  *   the same input order.
- * - Louvain: graphology-communities-louvain with a mulberry32 rng per seed; Leiden: ngraph.leiden (refinement on)
- *   with `randomSeed`. Both optimise modularity at resolution 1 and run once per seed (1..seeds).
+ * - Louvain: graphology-communities-louvain with a mulberry32 rng per seed; Leiden: ngraph.leiden with `randomSeed`
+ *   and its refinement step off (`refine: false`). Both optimise modularity at resolution 1 and run once per seed
+ *   (1..seeds).
+ *   Why refinement is off: ngraph.leiden 0.3.0 samples refinement merges with probability exp(gain / theta), theta =
+ *   0.01, but its gains are normalised modularity (about 1 / total edge weight, 2.4e-5 on Artemis), so every allowed
+ *   merge is about equally likely whatever its gain. On Artemis (10 seeds) refinement on
+ *   reached modularity 0.47 to 0.57 and seed-to-seed ARI 0.29; a theta rescaled to the gain units 0.55 to 0.60;
+ *   refinement off 0.62 to 0.63 and ARI 0.52, level with Louvain (0.63). Without refinement the library is Louvain with
+ *   Leiden's queue-based fast local moving, so the second algorithm is a second, independently implemented
+ *   modularity optimiser rather than full Leiden (no well-connectedness guarantee).
  * - Comparison: NMI and ARI against the feature groups per seed, over the nodes that have a group; modularity of the
  *   feature groups and of every run on the same graph (each unassigned file is its own group there); stability as
  *   pairwise ARI and NMI between the seeds. The run with the highest modularity (lowest seed on ties) is the reference
@@ -112,7 +120,8 @@ export function detect(algorithm: Algorithm, cg: ClusterGraph, seeds: number[]):
     cg.nodes.forEach((_, i) => g.addNode(i));
     for (const [u, v, w] of cg.edges) g.addLink(u, v, { weight: w });
     return seeds.map((seed) => {
-        const res = detectClusters(g, { quality: 'modularity', randomSeed: seed, refine: true });
+        // Refinement off: see the header comment.
+        const res = detectClusters(g, { quality: 'modularity', randomSeed: seed, refine: false });
         return cg.nodes.map((_, i) => res.getClass(i));
     });
 }
