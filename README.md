@@ -22,14 +22,14 @@ From the [challenge brief](docs/project/check24-challenge.md):
 | [docs/](docs/README.md) | Documentation and wiki: challenge brief, architecture, decisions, research, meetings |
 | [presentations/](presentations/README.md) | Slide generators and design references |
 | [notes/](notes/README.md) | Free-form team notes |
-| [openspec/](openspec/config.yaml) | Specs and change proposals for code work |
+| [openspec/](openspec/config.yaml) | Specs and change proposals, used for code work only when a developer asks for it |
 | [AGENTS.md](AGENTS.md) | Instructions for AI coding agents and how we work |
 
 ## Getting started
 
 1. Clone the repository, using the clone URL shown on its GitHub page.
 2. Read the [challenge brief](docs/project/check24-challenge.md), then [docs/README.md](docs/README.md).
-3. For code work, run `npm install` to get the pinned OpenSpec CLI, then use it as `npx openspec ...`.
+3. Code work starts directly while we prototype; OpenSpec is opt-in. If a developer asks for an OpenSpec change, run `npm install` to get the pinned OpenSpec CLI, then use it as `npx openspec ...`.
 4. Optional: open the repository folder as an Obsidian vault. In Obsidian's settings, turn off `Use [[Wikilinks]]` and set `New link format` to `Relative path to file` so links also work on GitHub.
 
 Using an AI agent? It should read [AGENTS.md](AGENTS.md) first; most tools do this on their own.
