@@ -1,0 +1,5 @@
+# pi: project-local package installs and the app's private agent directory (sessions, caches)
+.pi/npm/
+.pi-agent/
+# Run output (styles, rules, findings, cost per run)
+out/
