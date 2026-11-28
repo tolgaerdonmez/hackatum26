@@ -65,7 +65,8 @@ Build the analysis first, then run the agent on it:
 
 ```sh
 cd apps/depgraph
-npm run depgraph -- ../../references/artemis --findings /tmp/lintagg-artemis/findings.json --out out/artemis
+ARTEMIS=/path/to/artemis   # the Artemis checkout listed in .references, see REFERENCE.md
+npm run depgraph -- "$ARTEMIS" --findings /tmp/lintagg-artemis/findings.json --out out/artemis
 cd ../arch-agent
 npm run arch-agent -- --graph ../depgraph/out/artemis --scope server --budget-usd 1
 ```

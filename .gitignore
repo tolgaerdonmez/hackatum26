@@ -39,6 +39,6 @@ lintagg-out/
 # Dependency graph / quality map output
 apps/depgraph/out/
 
-# Reference repositories: local clones and their per-machine paths (see REFERENCE.md)
+# Reference repositories: per-machine paths; references/ stays ignored in case of old in-repo clones (see REFERENCE.md)
 .references
 references/

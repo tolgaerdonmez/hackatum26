@@ -10,11 +10,12 @@ Needs Python 3.9+, Node.js with npm, Java and network access on first use. Nothi
 
 ```sh
 cd apps/lint-aggregator
-PYTHONPATH=src python3 -m lintagg scan ../../references/artemis --rulesets baseline,repo --out /tmp/lintagg-artemis
+ARTEMIS=/path/to/artemis   # the Artemis checkout listed in .references, see REFERENCE.md
+PYTHONPATH=src python3 -m lintagg scan "$ARTEMIS" --rulesets baseline,repo --out /tmp/lintagg-artemis
 PYTHONPATH=src python3 -m lintagg summary /tmp/lintagg-artemis/findings.json
 PYTHONPATH=src python3 -m lintagg report /tmp/lintagg-artemis/findings.json
 PYTHONPATH=src python3 -m lintagg backends
-PYTHONPATH=src python3 -m lintagg detect-ignores ../../references/keycloak -o /tmp/keycloak.yml
+PYTHONPATH=src python3 -m lintagg detect-ignores "$ARTEMIS" -o /tmp/artemis-ignores.yml
 ```
 
 `scan` writes `findings.json`, `run-log.json` (timings), `summary.md` and `report.html` into `--out` (default `lintagg-out/<name>/`, git-ignored).
