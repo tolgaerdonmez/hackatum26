@@ -6,7 +6,7 @@
  * single leftover file is attached to the group it is clearly most connected to. Affinity to group G counts edges
  * from G into the entity (G uses it) at weight 1 and edges from the entity into G at weight 1, or GENERIC_OUT_WEIGHT
  * when G is infrastructure (everything imports `core`; importing it says little about where a file belongs).
- * "Clear" means the best group has >= MIN_SHARE of the entity's affinity to all groups plus its edges to other
+ * "Clear" means the best group has >= MIN_SHARE (tunable: `State.tuned`) of the entity's affinity to all groups plus its edges to other
  * unplaced files, and >= MIN_AFFINITY, or is the only thing the entity is connected to at all. Assignments within a round are applied together (order-independent).
  * Files of a workspace package (`packageOf`) and of a standalone feature root join only groups that already hold files of
  * that package or root (RootGuard).
@@ -17,7 +17,7 @@
 import { UndirectedGraph } from 'graphology';
 import louvainModule from 'graphology-communities-louvain';
 import type { Edge, FileNode } from '../types.js';
-import { cmp, GENERIC_NAMES, mulberry32, nameKey, packageLabel, packageOf, parentDir, slug, STRUCTURAL_NAMES, topCounts, uniqueId, type State } from './util.js';
+import { cmp, mulberry32, nameKey, packageLabel, packageOf, parentDir, slug, topCounts, uniqueId, type State, type Tuned } from './util.js';
 
 export const GENERIC_OUT_WEIGHT = 0.25;
 export const MIN_SHARE = 0.6;
@@ -81,7 +81,7 @@ function decide(members: string[], adj: Adj, state: State, allowed?: Set<string>
     const [group, best] = ranked[0];
     // Edges to other unplaced files count against clarity: a barrel file tied to its own leftover package must not be
     // pulled into the one group that happens to import it; it waits until its package is placed.
-    const clear = best >= MIN_SHARE * (total + other) && (best >= MIN_AFFINITY || (ranked.length === 1 && other === 0));
+    const clear = best >= state.tuned.minShare * (total + other) && (best >= state.tuned.minAffinity || (ranked.length === 1 && other === 0));
     return clear ? { group, aff: best, total } : undefined;
 }
 
@@ -273,7 +273,7 @@ export function attachLeftovers(files: FileNode[], edges: Edge[], state: State, 
         let internal = 0;
         for (const f of a.files) for (const [t, w] of adj.out.get(f) ?? []) if (set.has(t)) internal += w;
         const under = a.files.filter((f) => !anchor || f.startsWith(`${anchor}/`)).length;
-        const name = a.kind === 'package' ? packageGroupName(anchor, a.files) : meaningfulName(anchor);
+        const name = a.kind === 'package' ? packageGroupName(anchor, a.files, state.tuned) : meaningfulName(anchor, state.tuned);
         const id = uniqueId(slug(name), state.drafts);
         state.drafts.set(id, {
             id,
@@ -295,7 +295,7 @@ export function attachLeftovers(files: FileNode[], edges: Edge[], state: State, 
     for (const g of [...log.keys()].sort(cmp)) {
         const a = log.get(g)!;
         state.drafts.get(g)!.evidence.push(
-            `import-graph attachment: ${a.files.length} leftover file(s) placed here because >= ${MIN_SHARE * 100}% of their import edges (to groups or other unplaced files) point to or from this group` +
+            `import-graph attachment: ${a.files.length} leftover file(s) placed here because >= ${+(state.tuned.minShare * 100).toFixed(4)}% of their import edges (to groups or other unplaced files) point to or from this group` +
                 (a.clusters ? ` (${a.viaCluster} of them as ${a.clusters} Louvain cluster(s))` : ''),
             `attached from: ${topCounts(countDirs(a.files), 6)}`,
         );
@@ -310,22 +310,22 @@ export const PACKAGE_SUBDIR_SHARE = 0.9;
  * below it when one subdirectory holds >= PACKAGE_SUBDIR_SHARE of the files (a library vendored into an Android module
  * becomes `editor/apksig`, not just `editor`).
  */
-function packageGroupName(pkg: string, files: string[]): string {
-    const label = packageLabel(pkg);
+function packageGroupName(pkg: string, files: string[], tuned: Tuned): string {
+    const label = packageLabel(pkg, tuned.generic);
     const { dir } = dominantDir(files, PACKAGE_SUBDIR_SHARE);
     if (!dir.startsWith(`${pkg}/`)) return label;
     const segs = dir.slice(pkg.length + 1).split('/');
     for (let i = segs.length - 1; i >= 0; i--) {
         const k = nameKey(segs[i]);
-        if (!GENERIC_NAMES.has(k) && !STRUCTURAL_NAMES.has(k)) return k === nameKey(label) ? label : `${label}/${segs[i]}`;
+        if (!tuned.generic.has(k) && !tuned.structural.has(k)) return k === nameKey(label) ? label : `${label}/${segs[i]}`;
     }
     return label;
 }
 
 /** Last path segment that is not a generic or structural container name (`packages/ui-kit/src/components` -> `ui-kit`). */
-function meaningfulName(dir: string): string {
+function meaningfulName(dir: string, tuned: Tuned): string {
     const segs = dir ? dir.split('/') : [];
-    for (let i = segs.length - 1; i >= 0; i--) if (!GENERIC_NAMES.has(nameKey(segs[i])) && !STRUCTURAL_NAMES.has(nameKey(segs[i]))) return segs[i];
+    for (let i = segs.length - 1; i >= 0; i--) if (!tuned.generic.has(nameKey(segs[i])) && !tuned.structural.has(nameKey(segs[i]))) return segs[i];
     return segs[segs.length - 1] ?? 'root';
 }
 

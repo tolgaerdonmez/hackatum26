@@ -7,6 +7,7 @@ Both analysis tools read it, so they leave out the same files:
 - [depgraph](../../apps/depgraph/README.md) leaves ignored files and every dependency into them out of the graph, so they are also out of the findings layer, the metrics, the history (churn, hotspots, change coupling), the clustering and the groupings. The viewer's repository summary lists what was left out per category, with the reasons.
 
 `<repo>` is the lower-cased name the tools use for the checkout: the last part of its origin remote for the lint aggregator, the checkout's directory name for depgraph (both `artemis` for `ls1intum/Artemis`). Both pick the file up by default; `--ignore FILE` uses another file and `--no-ignore` none.
+A checkout can also carry its own ignore file as `.tnil/ignore.yml` (same format), or in the directory given with `--config <dir>`. When present it takes precedence over `analysis/ignore/<repo>.yml` for depgraph, the lint aggregator and arch-agent; `--ignore FILE` still wins over both, and `--no-config` skips it. See the `.tnil` configuration sections of the [depgraph](../../apps/depgraph/README.md), [lint aggregator](../../apps/lint-aggregator/README.md) and [arch-agent](../../apps/arch-agent/README.md) READMEs.
 
 Tests stay in: they are first-party code, and both tools already mark them (`is_test`, the viewer's "Hide tests"). Agents skip them unless the file's `agent` section says otherwise.
 Test data next to them (fixtures, resources) is ignored.

@@ -11,7 +11,7 @@ import { parseArgs } from 'node:util';
 import { context, trace } from '@opentelemetry/api';
 import { Analysis } from './analysis.ts';
 import { Coverage } from './coverage.ts';
-import { buildDossier, DOSSIER_DEFAULTS, dossierText, loadSignals } from './dossier.ts';
+import { buildDossier, dossierText, loadSignals } from './dossier.ts';
 import { checkGolden, evaluate, loadGoldens } from './goldens.ts';
 import { checkRule, defaultRegistryPath, loadRegistry, REPO_ROOT, toYaml } from './registry.ts';
 import { costSummary, fixFirst, fixFirstKey, ownerModules, ruleFindings, writeReport } from './report.ts';
@@ -21,6 +21,8 @@ import { setRun, type RunState } from './run-state.ts';
 import { APP, modelRuntime, newSession } from './session.ts';
 import { RULES_TOOLS } from './extension.ts';
 import { initTracing } from './tracing.ts';
+import { AGENT_DEFAULTS, repoRootOf, resolveTnil, type AgentOption, type TnilResolved } from './tnil.ts';
+import { ConfigError } from '../../depgraph/src/config.ts';
 import type { LintFinding } from './tools.ts';
 
 const [command, ...argv] = process.argv.slice(2);
@@ -28,13 +30,14 @@ const { values: args } = parseArgs({
     args: argv,
     options: {
         graph: { type: 'string' }, repo: { type: 'string' }, ignore: { type: 'string' }, registry: { type: 'string' },
-        lint: { type: 'string' }, scope: { type: 'string', default: 'server' }, modules: { type: 'string' },
+        lint: { type: 'string' }, scope: { type: 'string' }, modules: { type: 'string' },
+        config: { type: 'string' }, 'no-config': { type: 'boolean', default: false },
         out: { type: 'string' }, 'run-id': { type: 'string' },
-        'budget-usd': { type: 'string', default: '2' }, 'budget-tokens': { type: 'string', default: '40000000' },
+        'budget-usd': { type: 'string' }, 'budget-tokens': { type: 'string', default: '40000000' },
         model: { type: 'string', default: 'hackatum/gpt-6-luna' }, thinking: { type: 'string' },
         coverage: { type: 'string', default: '0.4' }, concurrency: { type: 'string', default: '6' }, 'unit-lines': { type: 'string', default: '12000' },
         'no-review': { type: 'boolean', default: false }, write: { type: 'boolean', default: false },
-        interface: { type: 'string', default: 'dossier' }, candidates: { type: 'string', default: String(DOSSIER_DEFAULTS.files) }, pairs: { type: 'string', default: String(DOSSIER_DEFAULTS.pairs) }, 'free-reads': { type: 'string', default: String(DOSSIER_DEFAULTS.freeReads) },
+        interface: { type: 'string', default: 'dossier' }, candidates: { type: 'string' }, pairs: { type: 'string' }, 'free-reads': { type: 'string' },
         'compact-at': { type: 'string', default: '0' }, 'keep-recent': { type: 'string', default: '12000' },
         run: { type: 'string', multiple: true }, goldens: { type: 'string' },
         phoenix: { type: 'string', default: process.env.PHOENIX_COLLECTOR_ENDPOINT ?? 'http://localhost:6006' },
@@ -54,8 +57,12 @@ eval      score analyze runs against analysis/goldens/<repo>/ (recall, serious-i
 
   --graph DIR          depgraph output (graph.json, architecture.json)          rules, analyze
   --repo DIR           checkout depgraph analysed (default: graph.json repo.root)
-  --ignore FILE        ignore file with the agent section (default analysis/ignore/<repo>.yml)
-  --registry FILE      rule registry (default analysis/rules/<repo>.yml)          analyze
+  --config DIR         .tnil config directory (default <repo>/.tnil when it exists): ignore.yml, registry.yml,
+                       modules.yml and the agent: section of config.yml, which sets the defaults of --scope,
+                       --candidates, --pairs, --free-reads and --budget-usd; explicit flags win
+  --no-config          read no config directory
+  --ignore FILE        ignore file with the agent section (default <config>/ignore.yml, else analysis/ignore/<repo>.yml)
+  --registry FILE      rule registry (default <config>/registry.yml, else analysis/rules/<repo>.yml)  rules --write, analyze
   --lint FILE          lint aggregator findings.json, for the lint_findings tool  analyze
   --scope PART         part to analyse: an entry name of the modules file, e.g. server or client (default server)
   --modules a,b        analyze only these modules (default all of the part)
@@ -83,6 +90,19 @@ eval      score analyze runs against analysis/goldens/<repo>/ (recall, serious-i
 
 if (args.help || !['rules', 'analyze', 'eval'].includes(command)) { console.log(USAGE); process.exit(args.help ? 0 : 2); }
 
+// .tnil: files and the defaults of the agent: options (flag > config.yml > built-in); see src/tnil.ts.
+let tnil: TnilResolved;
+try {
+    const options = Object.fromEntries(Object.keys(AGENT_DEFAULTS).map((k) => [k, args[k as AgentOption]])) as Partial<Record<AgentOption, string>>;
+    tnil = resolveTnil(command !== 'eval' && args.graph ? repoRootOf(args.graph, args.repo) : null,
+        { config: args.config, noConfig: args['no-config'], ignore: args.ignore, registry: args.registry, options });
+} catch (e) {
+    if (!(e instanceof ConfigError)) throw e;
+    console.error(`config error: ${e.message}`);
+    process.exit(2);
+}
+Object.assign(args, tnil.options);
+
 // Numeric options: a typo must not silently turn the budget cap off or start zero reviewers.
 const num = (name: string, min: number, max = Infinity) => {
     const v = Number(args[name as keyof typeof args]);
@@ -96,7 +116,7 @@ const dossierOpts = { files: Math.floor(num('candidates', 0)), pairs: Math.floor
 if (command === 'eval') { runEval(); process.exit(0); }
 if (!args.graph) { console.log(USAGE); process.exit(2); }
 
-const analysis = new Analysis({ graphDir: args.graph, repoDir: args.repo, ignoreFile: args.ignore });
+const analysis = new Analysis({ graphDir: args.graph, repoDir: args.repo, ignoreFile: tnil.ignoreFile, modulesFile: tnil.modulesFile });
 const runId = args['run-id'] ?? `${command}-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}`;
 const outDir = path.resolve(args.out ?? path.join(APP, 'out', analysis.repoName, runId));
 mkdirSync(outDir, { recursive: true });
@@ -123,7 +143,8 @@ console.log(`run ${runId}: ${command} ${analysis.repoName}@${analysis.commit.sli
 console.log(`trace: ${tracing.endpoint} project ${tracing.project}, trace id ${rootSpan.spanContext().traceId}`);
 
 let status = 'finished';
-const extra: Record<string, unknown> = {};
+const extra: Record<string, unknown> = tnil.echo ? { config: tnil.echo } : {};
+if (tnil.echo) console.log(`config: ${tnil.echo.dir}${Object.keys(tnil.echo.files).length ? ` (${Object.entries(tnil.echo.files).map(([k, p]) => `${k} ${p}`).join(', ')})` : ''}${Object.keys(tnil.echo.options).length ? `; options ${Object.entries(tnil.echo.options).map(([k, v]) => `--${k} from ${v}`).join(', ')}` : ''}`);
 try {
     await context.with(trace.setSpan(context.active(), rootSpan), () => (command === 'rules' ? deriveRules() : analyze()));
 } catch (e) {
@@ -158,7 +179,7 @@ async function deriveRules() {
     const header = `# Architecture rule registry of ${analysis.repoName} (${scopeText}), derived by arch-agent rules (${model.provider}/${model.id}) at ${analysis.commit.slice(0, 10)}.\n# Review every rule, then set reviewed: true. Format: apps/arch-agent/README.md ("Rule registry").\n`;
     writeFileSync(path.join(outDir, 'registry.yml'), toYaml(run.registry, header));
     if (args.write) {
-        const target = args.registry ?? defaultRegistryPath(analysis.repoName);
+        const target = tnil.registryFile ?? defaultRegistryPath(analysis.repoName);
         mkdirSync(path.dirname(target), { recursive: true });
         writeFileSync(target, toYaml(run.registry, header));
         console.log(`registry stored as ${path.relative(REPO_ROOT, target)}`);
@@ -166,7 +187,7 @@ async function deriveRules() {
 }
 
 async function analyze() {
-    const regFile = args.registry ?? defaultRegistryPath(analysis.repoName);
+    const regFile = tnil.registryFile ?? defaultRegistryPath(analysis.repoName);
     if (!existsSync(regFile)) throw new Error(`no rule registry at ${regFile}; derive one with: npm run arch-agent -- rules --graph ... --write`);
     run.registry = loadRegistry(regFile);
     if (!run.registry.reviewed) console.log(`note: ${path.relative(REPO_ROOT, regFile)} is not marked reviewed`);

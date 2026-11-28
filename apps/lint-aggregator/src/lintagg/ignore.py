@@ -106,14 +106,14 @@ def _strip_comment(line: str) -> str:
         if quote:
             if c == quote:
                 quote = None
-        elif c in "'\"" and (i == 0 or line[i - 1] in " -:[,"):
+        elif c in "'\"" and (i == 0 or line[i - 1] in " -:[{,"):
             quote = c
         elif c == "#" and (i == 0 or line[i - 1] in " \t"):
             return line[:i]
     return line
 
 
-def _scalar(text: str, lineno: int):
+def _scalar(text: str, lineno: int, extended: bool = False):
     text = text.strip()
     if text.startswith("'"):
         if len(text) < 2 or not text.endswith("'"):
@@ -128,7 +128,11 @@ def _scalar(text: str, lineno: int):
         if not text.endswith("]"):
             raise IgnoreError("line %d: unterminated flow list" % lineno)
         inner = text[1:-1].strip()
-        return [_scalar(p, lineno) for p in _split_flow(inner, lineno)] if inner else []
+        return [_scalar(p, lineno, extended) for p in _split_flow(inner, lineno, extended)] if inner else []
+    if extended and text.startswith("{"):
+        if not text.endswith("}"):
+            raise IgnoreError("line %d: unterminated flow mapping" % lineno)
+        return _flow_mapping(text[1:-1].strip(), lineno)
     if text and text[0] in _PLAIN_FORBIDDEN_START:
         raise IgnoreError("line %d: quote the value %r (YAML reads a leading %r specially)" % (lineno, text, text[0]))
     if re.search(r":(\s|$)", text):
@@ -139,11 +143,14 @@ def _scalar(text: str, lineno: int):
         return text == "true"
     if re.fullmatch(r"-?[0-9]+", text):
         return int(text)
+    if extended and re.fullmatch(r"-?[0-9]+\.[0-9]+", text):
+        return float(text)
     return text
 
 
-def _split_flow(inner: str, lineno: int) -> List[str]:
-    parts, buf, quote = [], "", None
+def _split_flow(inner: str, lineno: int, extended: bool = False) -> List[str]:
+    """Split a flow collection's body at its top-level commas. Nesting only in extended mode."""
+    parts, buf, quote, depth = [], "", None, 0
     for c in inner:
         if quote:
             buf += c
@@ -152,22 +159,56 @@ def _split_flow(inner: str, lineno: int) -> List[str]:
         elif c in "'\"":
             quote = c
             buf += c
-        elif c == ",":
+        elif c == "," and depth == 0:
             parts.append(buf)
             buf = ""
         elif c in "[]{}":
-            raise IgnoreError("line %d: nested flow collections are not supported" % lineno)
+            if not extended:
+                raise IgnoreError("line %d: nested flow collections are not supported" % lineno)
+            depth += 1 if c in "[{" else -1
+            if depth < 0:
+                raise IgnoreError("line %d: unbalanced %r in flow collection" % (lineno, c))
+            buf += c
         else:
             buf += c
+    if quote or depth:
+        raise IgnoreError("line %d: unterminated flow collection" % lineno)
     parts.append(buf)
     return parts
 
 
+def _flow_mapping(inner: str, lineno: int) -> Dict[str, object]:
+    """``{a: 1, "b/c": [x, y], d: {e: f}}`` (extended mode only)."""
+    out: Dict[str, object] = {}
+    if not inner:
+        return out
+    for part in _split_flow(inner, lineno, True):
+        part = part.strip()
+        m = _QUOTED_KEY.match(part) or _KEY.match(part)
+        if not m:
+            raise IgnoreError("line %d: expected 'key: value' in flow mapping, got %r" % (lineno, part))
+        key = _key_text(m.group(1), lineno)
+        if key in out:
+            raise IgnoreError("line %d: duplicate key %r" % (lineno, key))
+        rest = m.group(2)
+        out[key] = _scalar(rest, lineno, True) if rest is not None and rest.strip() else None
+    return out
+
+
 _KEY = re.compile(r"^([A-Za-z_][\w.-]*)\s*:(?:\s+(.*))?$")
+_QUOTED_KEY = re.compile(r"""^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*')\s*:(?:\s+(.*))?$""")
 
 
-def parse_yaml(text: str):
-    """Block mappings, block sequences, flow lists of scalars and scalars; the subset analysis/ignore files use."""
+def _key_text(raw: str, lineno: int) -> str:
+    return _scalar(raw, lineno) if raw[:1] in "'\"" else raw
+
+
+def parse_yaml(text: str, extended: bool = False):
+    """Block mappings, block sequences, flow lists of scalars and scalars; the subset analysis/ignore files use.
+
+    ``extended=True`` (used for ``.tnil/config.yml``) also accepts flow mappings ``{a: 1}``, nested flow
+    collections, quoted keys (``"pmd/GodClass": ...``) and decimal numbers. Ignore files keep the strict subset.
+    """
     lines: List[Tuple[int, int, str]] = []
     for n, raw in enumerate(text.splitlines(), 1):
         lead = raw[: len(raw) - len(raw.lstrip())]
@@ -179,7 +220,7 @@ def parse_yaml(text: str):
         lines.append((n, len(content) - len(content.lstrip()), content.strip()))
     if not lines:
         return None
-    value, i = _block(lines, 0, lines[0][1])
+    value, i = _block(lines, 0, lines[0][1], extended)
     if i != len(lines):
         raise IgnoreError("line %d: unexpected indentation" % lines[i][0])
     return value
@@ -189,49 +230,57 @@ def _is_item(content: str) -> bool:
     return content == "-" or content.startswith("- ")
 
 
-def _block(lines, i: int, indent: int):
+def _block(lines, i: int, indent: int, extended: bool = False):
     if _is_item(lines[i][2]):
-        return _sequence(lines, i, indent)
-    return _mapping(lines, i, indent)
+        return _sequence(lines, i, indent, extended)
+    return _mapping(lines, i, indent, extended)
 
 
-def _sequence(lines, i: int, indent: int):
+def _key_match(content: str, extended: bool):
+    if extended:
+        m = _QUOTED_KEY.match(content)
+        if m:
+            return m
+    return _KEY.match(content)
+
+
+def _sequence(lines, i: int, indent: int, extended: bool = False):
     out = []
     while i < len(lines) and lines[i][1] == indent and _is_item(lines[i][2]):
         n, _, content = lines[i]
         rest = content[1:].lstrip()
         if not rest:
             if i + 1 < len(lines) and lines[i + 1][1] > indent:
-                value, i = _block(lines, i + 1, lines[i + 1][1])
+                value, i = _block(lines, i + 1, lines[i + 1][1], extended)
             else:
                 value, i = None, i + 1
-        elif _KEY.match(rest) and not rest.startswith(("'", '"')):
+        elif (_KEY.match(rest) and not rest.startswith(("'", '"'))) or (extended and _QUOTED_KEY.match(rest)):
             col = indent + (len(content) - len(rest))
             lines = lines[:i] + [(n, col, rest)] + lines[i + 1:]
-            value, i = _mapping(lines, i, col)
+            value, i = _mapping(lines, i, col, extended)
         else:
-            value, i = _scalar(rest, n), i + 1
+            value, i = _scalar(rest, n, extended), i + 1
         out.append(value)
     if i < len(lines) and lines[i][1] > indent:
         raise IgnoreError("line %d: unexpected indentation" % lines[i][0])
     return out, i
 
 
-def _mapping(lines, i: int, indent: int):
+def _mapping(lines, i: int, indent: int, extended: bool = False):
     out: Dict[str, object] = {}
     while i < len(lines) and lines[i][1] == indent and not _is_item(lines[i][2]):
         n, _, content = lines[i]
-        m = _KEY.match(content)
+        m = _key_match(content, extended)
         if not m:
             raise IgnoreError("line %d: expected 'key: value', got %r" % (n, content))
-        key, rest = m.group(1), m.group(2)
+        key, rest = _key_text(m.group(1), n), m.group(2)
         if key in out:
             raise IgnoreError("line %d: duplicate key %r" % (n, key))
         i += 1
         if rest is not None and rest.strip():
-            out[key] = _scalar(rest, n)
+            out[key] = _scalar(rest, n, extended)
         elif i < len(lines) and (lines[i][1] > indent or (lines[i][1] == indent and _is_item(lines[i][2]))):
-            out[key], i = _block(lines, i, lines[i][1])
+            out[key], i = _block(lines, i, lines[i][1], extended)
         else:
             out[key] = None
     if i < len(lines) and lines[i][1] > indent:

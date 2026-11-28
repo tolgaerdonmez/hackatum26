@@ -1,0 +1,78 @@
+# The full example of the README's ".tnil configuration" section.
+version: 1
+history:
+  months: 6
+  maxCommitFiles: 50
+  minShared: 3
+  minDegree: 0.3
+clustering:
+  seeds: 4
+groups:
+  genericNames:
+    add: [platform]
+    remove: [app]
+  structuralNames:
+    add: []
+    remove: []
+  minShare: 0.6
+  minAffinity: 2
+drift:
+  minDegree: 4
+  minStable: 0.6
+  splitShare: 0.6
+  mixShare: 0.15
+  minGroupFiles: 10
+  minClusterFiles: 20
+signals:
+  entryLayers: [web, rest, controller]
+  dataLayers: [repository, dao]
+fixFirst:
+  limit: 50
+  kinds:
+    hotspot:
+      max: 30
+    coupling:
+      enabled: false
+  suppress:
+    - kind: boundary
+      rule: module-access
+      paths: ["src/main/java/**/legacy/**"]
+      reason: "Legacy package is being deleted in Q1"
+    - paths: ["generated/**"]
+      reason: Generated code
+rules:
+  module-access:
+    enabled: false
+lint:
+  backends: [eslint, pmd, lizard]
+  rulesets: [baseline]
+  tests: true
+  exclude: ["**/migrations/**"]
+  rules:
+    "pmd/GodClass":
+      severity: error
+    "eslint/no-console":
+      enabled: false
+  toolsByLanguage:
+    java: [pmd, lizard]
+    typescript: [eslint]
+    python: []
+  tools:
+    eslint:
+      enabled: true
+      rulesets: [repo]
+      timeout: 600
+      include: ["apps/web/**"]
+      exclude: ["**/*.gen.ts"]
+    semgrep:
+      command: [semgrep, scan, --sarif, --quiet, --config, p/default, "."]
+      output: sarif
+      languages: [python, typescript]
+      rootMarkers: [".semgrep.yml"]
+      timeout: 600
+agent:
+  scope: server
+  candidates: 6
+  pairs: 3
+  freeReads: 6
+  budgetUsd: 2

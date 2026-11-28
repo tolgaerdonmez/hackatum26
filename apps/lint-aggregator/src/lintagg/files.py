@@ -41,8 +41,9 @@ LANGUAGE_BY_EXT = {
     ".dart": "dart",
 }
 
-# Directory names that never hold first-party source, tracked or not.
-EXCLUDED_DIRS = frozenset({".git", "node_modules", "bower_components", "vendor", "generated", "gen"})
+# Directory names that never hold first-party source, tracked or not. `.tnil` is the tnil config directory
+# (its group-loader.js configures the analysis and is not part of it).
+EXCLUDED_DIRS = frozenset({".git", "node_modules", "bower_components", "vendor", "generated", "gen", ".tnil"})
 # Other names of a directory of vendored third-party code. Inside a JVM source root such a name is a package of the
 # product (src/main/java/com/shop/thirdparty/), so it does not count there.
 THIRD_PARTY_DIRS = frozenset({"third_party", "third-party", "thirdparty", "3rdparty"})
