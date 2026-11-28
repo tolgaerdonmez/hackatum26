@@ -14,6 +14,9 @@ import type { Graph } from '../types.js';
 import type { CouplingPair, HistoryMeta } from './types.js';
 
 export interface Commit {
+    /** Present when the log was read with subjects (readHistory with detail). */
+    hash?: string;
+    subject?: string;
     author: string;
     /** Committer date, unix seconds (what `--since`/`--until` filter on). */
     time: number;
@@ -29,13 +32,15 @@ export function renamedPath(path: string): string {
     return i < 0 ? path : path.slice(i + 4);
 }
 
-/** Parses `git log -M --numstat --summary --format=%x01%ct%x09%aE`. */
+/** Parses `git log -M --numstat --summary --format=%x01%ct%x09%aE`, or `--format=%x01%H%x09%ct%x09%aE%x09%s` (with hash and subject). */
 export function parseLog(text: string): Commit[] {
     const commits: Commit[] = [];
     for (const chunk of text.split('\x01')) {
         if (!chunk.trim()) continue;
         const lines = chunk.split('\n');
-        const [time, author] = lines[0].split('\t');
+        const head = lines[0].split('\t');
+        const detail = /^[0-9a-f]{40}$/.test(head[0]);
+        const [hash, time, author, ...subject] = detail ? head : [undefined, ...head];
         const files: Commit['files'] = [];
         for (const l of lines.slice(1)) {
             if (!l) continue;
@@ -48,7 +53,7 @@ export function parseLog(text: string): Commit[] {
             }
             files.push({ path: renamedPath(p.join('\t')), added: a === '-' ? 0 : +a, deleted: d === '-' ? 0 : +d });
         }
-        commits.push({ author: (author ?? '').toLowerCase(), time: +time, files });
+        commits.push({ ...(detail ? { hash, subject: subject.join('\t') } : {}), author: (author ?? '').toLowerCase(), time: +(time ?? 0), files });
     }
     return commits;
 }
@@ -98,7 +103,7 @@ export interface HistoryMetrics {
 export const NEW_FILE_WEIGHT = 0.25;
 
 /** Files left out of change coupling: translations, generated code. Tests and non-code files are left out by `eligible`. */
-const COUPLING_SKIP = /(^|\/)(i18n|l10n|locales?|generated|gen)\//i;
+export const COUPLING_SKIP = /(^|\/)(i18n|l10n|locales?|generated|gen)\//i;
 
 export function historyMetrics(
     graph: Graph,
@@ -174,7 +179,7 @@ export function historyMetrics(
 }
 
 /** Reads the history window from git. Returns null when the checkout is not a git repository. */
-export function readHistory(repoRoot: string, months: number): { commits: Commit[]; meta: WindowMeta; starts: number[] } | null {
+export function readHistory(repoRoot: string, months: number, detail = false): { commits: Commit[]; meta: WindowMeta; starts: number[] } | null {
     const git = (args: string[]): string => execFileSync('git', ['-C', repoRoot, ...args], { maxBuffer: 1 << 30 }).toString();
     let headTime: number;
     try { headTime = +git(['log', '-1', '--format=%ct', 'HEAD']).trim(); } catch { return null; }
@@ -182,7 +187,7 @@ export function readHistory(repoRoot: string, months: number): { commits: Commit
     const starts = bucketStarts(headTime, months);
     const since = starts[0];
     const sinceDate = new Date(since * 1000);
-    const text = git(['log', 'HEAD', `--since=@${since}`, `--until=@${headTime}`, '--no-merges', '-M50%', '-l20000', '--numstat', '--summary', '--format=%x01%ct%x09%aE']);
+    const text = git(['log', 'HEAD', `--since=@${since}`, `--until=@${headTime}`, '--no-merges', '-M50%', '-l20000', '--numstat', '--summary', detail ? '--format=%x01%H%x09%ct%x09%aE%x09%s' : '--format=%x01%ct%x09%aE']);
     let truncated = false;
     try {
         if (git(['rev-parse', '--is-shallow-repository']).trim() === 'true') {

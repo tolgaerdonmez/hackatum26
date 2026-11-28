@@ -8,7 +8,7 @@ Both analysis tools read it, so they leave out the same files:
 
 `<repo>` is the lower-cased name the tools use for the checkout: the last part of its origin remote for the lint aggregator, the checkout's directory name for depgraph (both `artemis` for `ls1intum/Artemis`). Both pick the file up by default; `--ignore FILE` uses another file and `--no-ignore` none.
 
-Tests stay in: they are first-party code, and both tools already mark them (`is_test`, the viewer's "Hide tests").
+Tests stay in: they are first-party code, and both tools already mark them (`is_test`, the viewer's "Hide tests"). Agents skip them unless the file's `agent` section says otherwise.
 Test data next to them (fixtures, resources) is ignored.
 
 | File | Repository |
@@ -31,7 +31,16 @@ keep:                              # optional: never ignore these, whatever an e
   - reason: Hand-written helper inside the generated folder.
     globs:
       - src/main/webapp/app/openapi/custom.ts
+agent:                             # optional: what LLM agents (arch-agent) read, on top of the ignore list
+  reason: Agents review production code only.   # required
+  tests: exclude                   # exclude (default) or include
+  exclude:                         # optional: more files agents skip; the analysis tools still use them
+    - src/main/resources/problem-statement-js/**
+  rule_sources:                    # optional: test files agents may read, only as sources of the repository's own rules
+    - src/test/java/**/architecture/**
 ```
+
+The `agent` section narrows what [arch-agent](../../apps/arch-agent/README.md) reads and counts in its coverage; the lint aggregator and depgraph validate it and otherwise ignore it.
 
 - A file is ignored by the first entry with a matching glob, and that entry's category is the one counted; a matching `keep` glob wins over every entry.
 - Globs are matched against the whole repository-relative path with `/` separators, case-sensitively:

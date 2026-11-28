@@ -1,103 +1,169 @@
 # Architecture analysis agent (`arch-agent`)
 
-An LLM agent that infers a repository's architecture style, derives the rules that style implies and checks them over the whole code base with our own static analysis as its tools.
-It runs [pi](https://github.com/earendil-works/pi) programmatically through its SDK (`@earendil-works/pi-coding-agent`), not the pi TUI, delegates rule checks to subagents ([pi-subagents](https://github.com/nicobailon/pi-subagents), installed for this app only) and traces every model call, tool call and subagent run to a local [Arize Phoenix](https://github.com/Arize-ai/phoenix).
+Architecture analysis of a repository on top of our own static analysis, in three steps:
 
-First working version (basic end-to-end test); the plan for the detailed version is still open.
+1. **`rules`, once per repository:** an LLM session chooses the architecture style(s) from a fixed [rubric](rubric/styles.md) and writes the repository's rule registry: every rule the repository states itself (its architecture tests, with their exemptions), the rubric rules of its style and observed conventions, each precise enough to check mechanically. A person reviews it; it is stored as `analysis/rules/<repo>.yml`.
+2. **`analyze`, every run:** every stored rule is checked deterministically over the whole scope (no LLM), then reviewer sessions, one per module or slice of a large module, read the code each module is built around until a weighted coverage target and record the architecture problems they confirm. Findings are collected, not ranked; ranking and impact are a later step.
+3. **`eval`:** scores runs against the [golden sets](../../analysis/goldens/README.md) (recall, recall of the serious items, look-alikes reported, overlap between runs).
+
+It runs [pi](https://github.com/earendil-works/pi) programmatically through its SDK (`@earendil-works/pi-coding-agent`), not the pi TUI, and traces every model call and tool call to a local [Arize Phoenix](https://github.com/Arize-ai/phoenix).
 
 ## How it works
 
 ```text
 depgraph out dir (graph.json, architecture.json) ─┐
-checkout (read-only) + analysis/ignore/<repo>.yml ┴─> Analysis (src/analysis.ts)
-                                                        │ queries (src/tools.ts), each result = evidence E<n>
-orchestrator session (pi SDK, prompts/orchestrator.md) ─┤
-  1 orient    repo_overview, list_modules, layer_matrix, rule_violations, search_code
-  2 styles    record_styles  ─> styles.json
-  3 rules     record_rules   ─> rules.json
-  4 check     check_dependency_rule ... or subagent("rule-checker", one rule each, in parallel)
-  5 findings  record_finding (validated) ─> findings.json
-  6 report    finalize_report ─> findings.md, cost.json, evidence.json, run.json
-every event ─> src/tracing-extension.ts ─> OpenInference spans ─> Phoenix (http://localhost:6006)
+checkout (read-only) + analysis/ignore/<repo>.yml ┴─> Analysis (src/analysis.ts): agent scope = production code,
+lint aggregator findings.json (optional) ─────────────> lint_findings tool          tests hidden except rule sources
+
+rules    rule-deriver session (prompts/rules.md + rubric/styles.md)
+           orient, list_rule_sources + read_file on the architecture tests, check_rule on every draft rule
+           record_registry (validated, every rule run once) ─> registry.yml (--write: analysis/rules/<repo>.yml)
+
+analyze  analysis/rules/<repo>.yml ─> checkRule for every dependency / content / cycle rule (src/registry.ts, no LLM)
+           ─> one finding per rule and violating file (origin rule-check)
+         planUnits: modules, large ones split by layer (≤ --unit-lines) ─> reviewer sessions, --concurrency at a time
+           (prompts/reviewer.md): structure, read_file the weighted core, grep / ast-grep, record_finding (origin review)
+           coverage below target ─> asked again with the next files (twice at most)
+         ─> findings.json, findings.md, rules.json, coverage.json, cost.json, evidence.json, run.json
+
+eval     findings.json of one or more runs + analysis/goldens/<repo>/ ─> eval-<runs>.json
+every LLM and tool call ─> src/tracing-extension.ts ─> OpenInference spans ─> Phoenix (http://localhost:6006)
 ```
 
-- **Tools** (`src/extension.ts`, a pi extension): `repo_overview`, `list_dir`, `list_modules`, `module_summary`, `module_dependencies`, `layer_matrix`, `file_info`, `rule_violations`, `clusters`, `grouping_compare`, `hotspots`, `read_source`, `search_code` and `check_dependency_rule`.
-  They are deterministic queries over a prebuilt [depgraph](../depgraph/README.md) run and the checkout; the model decides which rule to check, the tool does the checking over every dependency in the graph.
+- **Scope**: every tool hides what `analysis/ignore/<repo>.yml` ignores (generated code, docs, exercise templates, migrations, translations, ...) and what its `agent` section hides from agents: by default test code, plus content the file lists (for Artemis the problem-statement assets). The `rule_sources` globs (for Artemis the ArchUnit architecture tests) stay readable so the `rules` step can read the rules they state. depgraph's graph is used without the hidden files and every edge touching them.
+- **Tools** (`src/extension.ts`): `repo_overview`, `list_dir`, `list_modules`, `module_summary`, `module_dependencies`, `layer_matrix`, `file_info` (Layer 1 metrics, god-class data), `rule_violations` (depgraph's declared rules), `clusters`, `hotspots` (depgraph's Fix-first list), `read_file`, `search_code` (ripgrep), `ast_search` ([ast-grep](https://ast-grep.github.io), pinned in `package.json`) and `lint_findings` (PMD, Checkstyle, ESLint, lizard via the [lint aggregator](../lint-aggregator/README.md)). The `rules` step adds `list_rule_sources`, `check_rule` and `record_registry`; reviewers add `rule_hits`, `coverage_status` and `record_finding`.
   A layer is the package or folder directly below a module root (`api`, `service`, `web`, `repository`, ...), taken from depgraph's declared modules file (`apps/depgraph/modules/<repo>.yml`).
-- **Read-only**: pi's built-in `read`, `bash`, `edit` and `write` tools are not enabled. The only writes are four validating tools that write fixed files in the run's output directory: `record_styles`, `record_rules`, `record_finding` and `finalize_report`.
-- **Ignore file**: every tool hides the paths that `analysis/ignore/<repo>.yml` leaves out (generated code, docs, templates, migrations, translations, ...), loaded with depgraph's own loader (`apps/depgraph/src/ignore.ts`). depgraph already drops them from the graph; `read_source` and `search_code` filter them as well.
-- **Evidence and validation**: each analysis tool result gets an id (`E<n>`) and remembers the paths and `file:line` locations it showed. `record_finding` rejects a finding (and tells the model what to fix) when its rule is not recorded, an evidence id does not exist, a cited path is missing, ignored or not shown by the cited evidence, a line range is outside the file, or an `import_line` is not a real dependency to `target_path` in the graph.
-  Accepted findings are enriched with each location's module, layer, feature group, Louvain cluster and Layer 1 metrics (fan-in/out, cycle size, revisions, complexity, hotspot, Fix-first rank).
-- **Subagents**: `.pi/agents/rule-checker.md` defines a `rule-checker` that checks one rule with the same tools (loaded through its `extensions:` list) and records its own findings. The orchestrator fans out with one call to pi-subagents' `parallel` workflow (pi-subagents allows one `subagent` call at a time). Children are forced to run in the foreground, inside the same process, so they share the run state (evidence, rules, findings, cost); a background child would run in a separate process without it. Subagents resolve credentials through the app's private agent directory, which holds none, so the CLI puts the user's existing key for the model's provider into its own process environment (from `pi auth print-api-key`); it is never written to disk.
-- **Cost and budget**: every assistant message's token usage and pi's catalog cost go into the LLM span, `cost.json` (per call and per session/subagent) and the run summary. When `--budget-usd` or `--budget-tokens` is reached, the running session is aborted, further tool calls are blocked and the report is written with what was recorded.
-  Phoenix computes a trace's cost itself from the LLM spans' token counts and its own price table, so each LLM span reports prompt tokens as input + cache reads + cache writes, with the cache details; Phoenix's trace total then equals `cost.json`. Agent and run spans carry their roll-ups as `arch.cost_total` and `arch.tokens_total`, which Phoenix does not add up again.
+- **Read-only**: pi's built-in `read`, `bash`, `edit` and `write` tools are not enabled. The only writes are `record_registry` and `record_finding`, which validate their input and write fixed files in the run's output directory.
+- **Evidence and validation**: each analysis tool result gets an id (`E<n>`) and remembers the paths and `file:line` locations it showed. `record_finding` rejects a finding (and tells the model what to fix) when an evidence id does not exist, a cited path is missing or outside the scope or not shown by the cited evidence, a line range is outside the file, an `import_line` is not a real dependency to `target_path`, or `rule_id` is not a registry rule. `record_registry` rejects an invalid registry, a declared rule without a `path:line` source, and a dependency, content or cycle rule that checks nothing.
+- **Cost and budget**: every assistant message's token usage and pi's catalog cost go into the LLM span, `cost.json` (per call, per agent, reviewers together) and the run summary. When `--budget-usd` or `--budget-tokens` is reached, running sessions are aborted, further tool calls are blocked, waiting units are skipped and the report is written with what was recorded. Phoenix's trace total equals `cost.json` (LLM spans report prompt tokens as input + cache reads + cache writes; roll-ups on agent and run spans use `arch.*` names).
+- **Jev compaction** (`--compact-at N`): every session the agent starts (the rule deriver and each reviewer) compacts its context once it passes N tokens, keeping the newest `--keep-recent` tokens untouched.
+  The compaction runs through [fast-jev-compaction-pi](https://github.com/zaycruz/fast-jev-compaction-pi), pinned in `package.json` and reviewed before it was added. TypeSafe's Jev decides which old tool calls and results to drop or truncate, and everything kept stays verbatim. Settings are in `.pi/fast-jev-compaction.json`.
+  It needs `TYPESAFE_API_KEY` in the environment. When the key is missing, or Jev declines or fails, pi's built-in summary runs on the session's own model, so every model call stays on the CHECK24 endpoint.
+  Each compaction goes into `cost.json` (`compactions`: engine, tokens before and after, Jev's keep/drop counts) and `run.json`. Jev's tokens are priced at its catalogue price ($0.042 per 1M input).
+  Evidence ids stay valid after a compaction, because the evidence registry lives in the run state, not in the model's context.
+  Measured on the three golden modules (2026-11-28), compacting at 40,000 tokens:
+
+  | Setting | Tokens | Cost | Time | Review findings | Review-only recall |
+  | --- | ---: | ---: | ---: | ---: | ---: |
+  | Off (4 runs) | 3.7M | $0.113 | 107 s | 12.8 | 46% |
+  | On, 11 compactions per run (2 runs) | 1.1M | $0.086 | 76 s | 8 | 26% |
+
+  Jev truncates nearly every file the reviewer read, so it records fewer problems. A looser keep threshold (0.25) gave no saving ($0.114) and no better recall (16%, 1 run). Compaction is therefore off by default.
+
+## Rule registry
+
+`analysis/rules/<repo>.yml`, written by `rules --write` and reviewed by a person (set `reviewed: true`). Every later run checks exactly these rules, so the same commit gives the same rule violations.
+
+```yaml
+version: 1
+repo: artemis
+commit: d8fc451956
+reviewed: false
+styles:
+  - { id: server-modular-layered, part: server, name: Modular monolith, description: ..., sources: [...] }
+rules:
+  - id: repository-no-service
+    style: server-modular-layered
+    origin: declared                  # declared (the repository states it) | rubric | inferred
+    source: src/test/java/.../ArchitectureTest.java:120
+    statement: Repositories must not depend on services
+    kind: dependency                  # dependency | content | cycle | manual
+    from: { annotations: [Repository] }
+    to: { annotations: [Service] }
+    except_from: ["**/DistributedSomething.java"]   # the repository's own exemptions
+  - id: module-access
+    kind: dependency
+    from: { parts: [server] }
+    to: { parts: [server] }
+    relation: cross_module            # any | cross_module | same_module
+    allow: [{ layers: [api, domain, dto] }, { modules: [core] }]
+  - id: no-transactional-in-resources
+    kind: content
+    files: { annotations: [RestController] }
+    forbid: '^\s*@Transactional'      # or require: <regex>
+  - id: no-module-cycles
+    kind: cycle
+    level: module                     # module | package: no two depend on each other
+    files: { parts: [server] }
+  - id: thin-controllers
+    kind: manual
+    review: business rules belong in services; controllers validate, delegate and map
+```
+
+A selector's fields (`paths` globs, `parts`, `modules`, `layers`, `annotations` on the main type or Angular decorators, `name` regex on the class name) must all match; the values inside one field are alternatives.
+
+## Review coverage
+
+Reviewers do not read every file. A unit's coverage is weighted by structural importance:
+
+```text
+weight(file)      = sqrt(LOC) x (1 + log2(1 + fan-in)) x (1 + hotspot)
+weighted coverage = sum(weight x share of the file's lines read) / sum(weight)
+```
+
+so reading the files a module is built around (its central services, APIs, entities) reaches the target first; the default target is 40% per unit (`--coverage`). `coverage.json` reports per unit and module the weighted and the plain line coverage and the files read. Which target is enough is measured with `eval`: recall against the golden sets at different targets.
 
 ## Setup
 
-Needs Node.js with npm, [uv](https://docs.astral.sh/uv/) for Phoenix (nothing is installed globally) and pi credentials for the model's provider in `~/.pi/agent/auth.json` (for the default model, `pi auth login` for `opencode-go`). Credentials are read in place and never copied.
+Needs Node.js with npm, [uv](https://docs.astral.sh/uv/) for Phoenix (nothing is installed globally) and the CHECK24 key through cylinder (below). Other pi providers work with the user's pi credentials in `~/.pi/agent/auth.json`, read in place and never copied.
 
 ```sh
 cd apps/arch-agent
 npm ci
-pi install npm:pi-subagents@0.90.0 -l   # project-local: writes .pi/settings.json (committed) and .pi/npm/ (ignored)
 scripts/phoenix.sh start                # http://localhost:6006, keeps running in the background
 ```
 
-### CHECK24 hackaTUM LLM endpoint
+### CHECK24 hackaTUM LLM endpoint (default)
 
-`src/providers.ts` adds the [CHECK24 hackaTUM endpoint](https://hackatum.check24.de/llm) (OpenAI and Anthropic pass-through, one key per team, a daily spending cap per team) as two pi providers: `hackatum` (OpenAI Responses API: `gpt-6-luna`, `gpt-6-sol`, `gpt-6.1-sol`, `gpt-5.6-luna`) and `hackatum-anthropic` (`claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5`), priced from the endpoint's catalogue.
+`src/providers.ts` adds the [CHECK24 hackaTUM endpoint](https://hackatum.check24.de/llm) (OpenAI and Anthropic pass-through, one key per team, a daily spending cap per team) as two pi providers: `hackatum` (OpenAI Responses API: `gpt-6-luna`, `gpt-6-sol`, `gpt-6.1-sol`, `gpt-5.6-luna`) and `hackatum-anthropic` (`claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5`), priced from the endpoint's catalogue. The default model is `hackatum/gpt-6-luna`.
 The key is read from `CHECK24_LLM_API_KEY` at request time and never written anywhere. It comes from the repository's [cylinder store](../../.cylinder/README.md): with the `hackatum26-llm` profile set up as described there, start a grant and run the agent under it, which hands the key to the agent's process only:
 
 ```sh
 G=$(cy grant arch-agent-run --profile hackatum26-llm --max-ttl 8h --json | python3 -c 'import json,sys;print(json.load(sys.stdin)["grant"])')
-cy run --grant "$G" --end-on-exit -- npm run arch-agent -- --graph ../depgraph/out/artemis --model hackatum/gpt-6-luna
+cy run --grant "$G" --end-on-exit -- npm run arch-agent -- analyze --graph ../depgraph/out/artemis --lint /tmp/lintagg-artemis/findings.json
 ```
 
-Subagents inherit the orchestrator's model. Other catalogue models are one line each in `src/providers.ts`.
-
-The app keeps pi's agent directory in `.pi-agent/` (git-ignored, set through `PI_CODING_AGENT_DIR`), so the user's global pi packages, agents and settings do not load into the agent; only the project-local packages in `.pi/settings.json` do.
+The app keeps pi's agent directory in `.pi-agent/` (git-ignored, set through `PI_CODING_AGENT_DIR`), so the user's global pi packages, extensions and settings do not load into the agent.
 
 `scripts/phoenix.sh start|stop|status|logs` runs Phoenix with `uvx` as a background process that survives the shell; `PHOENIX_DIR` sets its data directory (default `~/.local/share/arch-agent-phoenix`), `PHOENIX_PORT` the port (default 6006).
 
 ## Usage
 
-Build the analysis first, then run the agent on it:
+Build the analysis first, then derive the registry once, review it, and analyse:
 
 ```sh
-cd apps/depgraph
 ARTEMIS=/path/to/artemis   # the Artemis checkout listed in .references, see REFERENCE.md
-npm run depgraph -- "$ARTEMIS" --findings /tmp/lintagg-artemis/findings.json --out out/artemis
+cd apps/lint-aggregator && PYTHONPATH=src python3 -m lintagg scan "$ARTEMIS" --rulesets baseline,repo --out /tmp/lintagg-artemis
+cd ../depgraph && npm run depgraph -- "$ARTEMIS" --findings /tmp/lintagg-artemis/findings.json --out out/artemis
 cd ../arch-agent
-npm run arch-agent -- --graph ../depgraph/out/artemis --scope server --budget-usd 1
+npm run arch-agent -- rules --graph ../depgraph/out/artemis --scope server --write          # under cy run, see above
+npm run arch-agent -- analyze --graph ../depgraph/out/artemis --lint /tmp/lintagg-artemis/findings.json
+npm run arch-agent -- analyze --graph ../depgraph/out/artemis --no-review                    # rule checks only, no LLM
+npm run arch-agent -- eval --run out/artemis/<run 1> --run out/artemis/<run 2>
 ```
 
 | Option | Meaning |
 | --- | --- |
-| `--graph <dir>` | depgraph output directory (required) |
-| `--repo <dir>` | Checkout depgraph analysed (default: `repo.root` in `graph.json`) |
-| `--ignore <file>` | Ignore file (default `analysis/ignore/<repo>.yml`) |
-| `--scope <text>` | What to analyse, in words, e.g. `server` or `server, only the modules exam and lecture` (default `server`) |
-| `--out <dir>` | Output directory (default `out/<repo>/<run id>/`, git-ignored) |
-| `--budget-usd <n>`, `--budget-tokens <n>` | Stop when the run's LLM cost or tokens reach the cap (defaults 1 and 4,000,000) |
-| `--model <provider/id>`, `--thinking <level>` | Model and thinking level of the orchestrator and its subagents (default `opencode-go/gpt-6-luna`, `max`; `hackatum/...` for the CHECK24 endpoint) |
+| `--graph <dir>` | depgraph output directory (`rules`, `analyze`) |
+| `--repo <dir>`, `--ignore <file>`, `--registry <file>` | Checkout (default `repo.root` in `graph.json`), ignore file (default `analysis/ignore/<repo>.yml`), registry (default `analysis/rules/<repo>.yml`) |
+| `--lint <file>` | Lint aggregator `findings.json` for the `lint_findings` tool |
+| `--scope <part>`, `--modules <a,b>` | Part to analyse (`server` or `client`, default `server`) and optionally only some modules |
+| `--coverage <x>`, `--unit-lines <n>`, `--concurrency <n>` | Weighted coverage target per unit (default 0.4), largest unit before a module is split (default 12,000 lines), reviewers at a time (default 6) |
+| `--no-review` | `analyze` without reviewers: deterministic rule checks only |
+| `--compact-at <n>`, `--keep-recent <n>` | Compact a session's context with Jev once it passes n tokens (default 0, off), keeping the newest n tokens (default 12,000) |
+| `--write` | `rules`: also store the registry as `analysis/rules/<repo>.yml` |
+| `--model <provider/id>`, `--thinking <level>` | Model (default `hackatum/gpt-6-luna`) and thinking level (default `high` for `rules`, `medium` for reviewers) |
+| `--budget-usd <n>`, `--budget-tokens <n>` | Stop when the run's LLM cost or tokens reach the cap (defaults 2 and 40,000,000) |
+| `--out <dir>`, `--run-id <id>` | Output directory (default `out/<repo>/<run id>/`, git-ignored) |
+| `--run <dir>` (repeatable), `--goldens <dir>` | `eval`: runs to score and the golden directory (default `analysis/goldens/<repo>`) |
 | `--phoenix <url>` | Phoenix collector (default `http://localhost:6006`) |
-| `--no-subagents` | Check every rule in the orchestrator session |
 
-The output directory gets `styles.json`, `rules.json`, `findings.json`, `findings.md`, `cost.json`, `evidence.json` (which tool produced each evidence id), `rejected.json` (findings the validation refused, with the reasons) and `run.json`.
-The console prints the Phoenix trace id; open Phoenix, project `arch-agent`, to see the run as one trace: the run span, the orchestrator's agent span with every LLM call and tool call, and each rule-checker under the `subagent` tool call that started it.
-
-## Prompts
-
-| File | Used as |
-| --- | --- |
-| [prompts/orchestrator.md](prompts/orchestrator.md) | System prompt of the orchestrator (method, evidence rules, budget) |
-| [prompts/task.md](prompts/task.md) | The run's user prompt (repository, commit, scope) |
-| [prompts/delegation.md](prompts/delegation.md) | How to delegate rule checks (left out with `--no-subagents`) |
-| [.pi/agents/rule-checker.md](.pi/agents/rule-checker.md) | The rule-checker subagent: tools, model, prompt |
+The console prints the Phoenix trace id; open Phoenix, project `arch-agent`, to see a run as one trace: the run span, the rule-deriver or the review phase with one agent span per reviewer, and every LLM and tool call under it.
 
 ## Known limits
 
-- Layers and modules come from depgraph's declared modules file; a repository without one has no layers, and `check_dependency_rule` then works on path regexes only.
-- Dependencies are depgraph's: static imports, Angular templates and matched HTTP calls; dependency injection by type and reflection are not seen.
+- Layers and modules come from depgraph's declared modules file; a repository without one has no layers, and rules then select by path globs and annotations only.
+- Dependencies are depgraph's: static imports, Angular templates and matched HTTP calls; dependency injection by type and reflection are not seen. An import used only in Javadoc counts as a dependency, which ArchUnit (bytecode) does not count.
+- Annotations are read from the lines above a Java file's first type declaration (and Angular decorators anywhere in the file); meta-annotations are not resolved.
+- Golden sets are made and checked by models, not by the repository's maintainers.
 - Cost is pi's catalog price for the model (for the CHECK24 endpoint: its listed input and output prices, with estimated cache prices), not the provider's bill.
-- Children are matched to the `subagent` call that started them by their task text; with several identical tasks in flight a child span can hang under the wrong call.

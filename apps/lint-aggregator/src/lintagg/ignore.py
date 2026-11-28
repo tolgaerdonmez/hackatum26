@@ -261,6 +261,8 @@ class IgnoreSpec:
     repo: str
     entries: List[Entry]
     keep: List[Entry]
+    # What LLM agents (apps/arch-agent) read, on top of the ignore list; validated here, not used by the aggregator.
+    agent: Optional[dict] = None
 
     def match(self, path: str) -> Optional[Entry]:
         """The first entry that ignores ``path``, or None when it is kept (no entry matches, or a keep glob does)."""
@@ -310,10 +312,40 @@ def _entry(raw, where: str, keep: bool) -> Entry:
     return Entry(category=category, reason=reason.strip(), globs=list(globs), evidence=evidence or "", keep=keep, regex=regex)
 
 
+def _glob_list(value, where: str) -> List[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(g, str) and g for g in value):
+        raise IgnoreError("%s must be a list of globs" % where)
+    for g in value:
+        try:
+            compile_glob(g)
+        except IgnoreError as exc:
+            raise IgnoreError("%s: %s" % (where, exc))
+    return list(value)
+
+
+def _agent(raw) -> dict:
+    """The optional ``agent`` section (ignore.ts ``agentScope``)."""
+    if not isinstance(raw, dict):
+        raise IgnoreError("agent must be a mapping")
+    unknown = sorted(set(raw) - {"reason", "tests", "exclude", "rule_sources"})
+    if unknown:
+        raise IgnoreError("agent: unknown key(s) %s" % ", ".join(unknown))
+    reason = raw.get("reason")
+    if not isinstance(reason, str) or not reason.strip():
+        raise IgnoreError("agent: reason is required")
+    tests = raw.get("tests") or "exclude"
+    if tests not in ("exclude", "include"):
+        raise IgnoreError("agent: tests must be exclude or include, got %r" % tests)
+    return {"reason": reason.strip(), "tests": tests, "exclude": _glob_list(raw.get("exclude"), "agent.exclude"),
+            "rule_sources": _glob_list(raw.get("rule_sources"), "agent.rule_sources")}
+
+
 def validate(raw, source: str) -> IgnoreSpec:
     if not isinstance(raw, dict):
         raise IgnoreError("%s: not a mapping" % source)
-    unknown = sorted(set(raw) - {"version", "repo", "ignore", "keep"})
+    unknown = sorted(set(raw) - {"version", "repo", "ignore", "keep", "agent"})
     if unknown:
         raise IgnoreError("%s: unknown key(s) %s" % (source, ", ".join(unknown)))
     if raw.get("version") != FORMAT_VERSION:
@@ -328,9 +360,10 @@ def validate(raw, source: str) -> IgnoreSpec:
     try:
         entries = [_entry(e, "ignore[%d]" % i, False) for i, e in enumerate(ignore)]
         keeps = [_entry(e, "keep[%d]" % i, True) for i, e in enumerate(keep)]
+        agent = _agent(raw["agent"]) if "agent" in raw else None
     except IgnoreError as exc:
         raise IgnoreError("%s: %s" % (source, exc))
-    return IgnoreSpec(source=source, repo=repo, entries=entries, keep=keeps)
+    return IgnoreSpec(source=source, repo=repo, entries=entries, keep=keeps, agent=agent)
 
 
 def load(path: Path) -> IgnoreSpec:

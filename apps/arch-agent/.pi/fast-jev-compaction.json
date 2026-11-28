@@ -1,0 +1,6 @@
+{
+  "preserveCallInputs": true,
+  "keepThreshold": 0.5,
+  "minReductionRatio": 0.25,
+  "requestTimeoutMs": 60000
+}

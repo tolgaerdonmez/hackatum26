@@ -54,7 +54,7 @@ export default function tracingExtension(pi: ExtensionAPI) {
         const lastUser = [...msgs].reverse().find((m) => m.role === 'user');
         const prompt = textOf(lastUser?.content);
         const agent = label(run, id, prompt);
-        const parentSpan = id === run.rootSessionId ? run.rootSpan : parentCall(run, prompt)?.span ?? run.rootSpan;
+        const parentSpan = run.parentSpans.get(id) ?? (id === run.rootSessionId ? run.rootSpan : parentCall(run, prompt)?.span ?? run.rootSpan);
         const parentCtx = parentSpan ? trace.setSpan(context.active(), parentSpan) : context.active();
         s.agent = tracer.startSpan(`agent:${agent}`, {
             attributes: {
@@ -131,7 +131,7 @@ export default function tracingExtension(pi: ExtensionAPI) {
 
     pi.on('tool_call', async (e: any) => {
         const run = getRun();
-        if (run.budgetExceeded && e.toolName !== 'finalize_report') return { block: true, reason: `budget exhausted: ${run.budgetExceeded}` };
+        if (run.budgetExceeded && e.toolName !== 'record_registry') return { block: true, reason: `budget exhausted: ${run.budgetExceeded}` };
         return undefined;
     });
 

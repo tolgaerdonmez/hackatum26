@@ -1,0 +1,220 @@
+# Golden set for Artemis plagiarism: made by a Claude Sonnet agent from the code and Artemis's architecture tests, then
+# checked item by item by a second Sonnet agent (review.verdict) and against the checkout (locations). Format: ../README.md
+module: plagiarism
+repo: artemis
+commit: d8fc4519
+author: golden-maker (Claude Sonnet)
+items:
+  - id: plagiarism-G01
+    kind: forbidden_dependency
+    summary: The plagiarism post services extend communication's PostingService and call communication's repositories directly instead of going
+      through a communication api.
+    rule: Cross-module repository access must go through the owning module's api package, because a direct repository dependency breaks startup
+      when the optional module is disabled.
+    rule_source: general:module-boundaries (do not subclass another module's service or use its repositories)
+    locations:
+      - path: src/main/java/de/tum/cit/aet/artemis/plagiarism/service/PlagiarismPostService.java
+        lines:
+          - 41
+          - 56
+        snippet: public class PlagiarismPostService extends PostingService {
+      - path: src/main/java/de/tum/cit/aet/artemis/plagiarism/service/PlagiarismPostService.java
+        lines:
+          - 85
+          - 85
+        snippet: Post savedPost = postRepository.save(post);
+      - path: src/main/java/de/tum/cit/aet/artemis/plagiarism/service/PlagiarismAnswerPostService.java
+        lines:
+          - 34
+          - 34
+        snippet: public class PlagiarismAnswerPostService extends PostingService {
+      - path: src/main/java/de/tum/cit/aet/artemis/plagiarism/service/PlagiarismAnswerPostService.java
+        lines:
+          - 15
+          - 20
+        snippet: import de.tum.cit.aet.artemis.communication.repository.AnswerPostRepository;
+    rationale: Plagiarism subclasses communication's abstract PostingService (reaching its protected repositories) and itself injects
+      PostRepository, AnswerPostRepository, SavedPostRepository, ConversationParticipantRepository and WebsocketMessagingService. The module
+      therefore owns persistence and broadcast of communication entities, and every change to PostingService's constructor or internals
+      ripples into plagiarism. No communication api is used for this, so the exact situation the ArchUnit Javadoc warns about exists in the
+      opposite direction.
+    fix: Move post/answer-post persistence into communication behind a communication api and let plagiarism call that api (or publish an event)
+      instead of subclassing PostingService.
+    confidence: medium
+    review:
+      verdict: fix
+      reason: "Real: PlagiarismPostService.java:41 and PlagiarismAnswerPostService.java:34 extend communication.service.PostingService, import
+        PostRepository/AnswerPostRepository/SavedPostRepository (lines 15-20), save at :85. But rule_source
+        AbstractModuleAccessArchitectureTest.java:63 is a Javadoc about ignore lists of modules that have an access test; communication has
+        none, so no Artemis rule is broken and the 'exact situation the Javadoc warns about' sentence is a stretch."
+  - id: plagiarism-G02
+    kind: cycle
+    summary: "PlagiarismPostApi is a pass-through: communication calls into plagiarism only to come back into communication's PostingService;
+      the domain and api cross references themselves are allowed by Artemis."
+    rule: Modules must form an acyclic dependency graph; a module should not both depend on and be depended on by the same module through domain
+      and service layers.
+    rule_source: general:acyclic-dependencies-principle
+    locations:
+      - path: src/main/java/de/tum/cit/aet/artemis/communication/domain/Post.java
+        lines:
+          - 30
+          - 30
+        snippet: import de.tum.cit.aet.artemis.plagiarism.domain.PlagiarismCase;
+      - path: src/main/java/de/tum/cit/aet/artemis/communication/service/ReactionService.java
+        lines:
+          - 29
+          - 30
+        snippet: import de.tum.cit.aet.artemis.plagiarism.api.PlagiarismPostApi;
+      - path: src/main/java/de/tum/cit/aet/artemis/plagiarism/api/PlagiarismPostApi.java
+        lines:
+          - 49
+          - 55
+        snippet: plagiarismPostService.broadcastForPost(post, action, courseId, recipients);
+      - path: src/main/java/de/tum/cit/aet/artemis/communication/web/CommunicationWebsocketTopics.java
+        lines:
+          - 16
+          - 16
+        snippet: import de.tum.cit.aet.artemis.plagiarism.api.PlagiarismCaseApi;
+    rationale: communication.domain.Post references plagiarism.domain.PlagiarismCase, while plagiarism services depend on communication domain,
+      services and repositories. PlagiarismPostApi is merely a pass-through to inherited PostingService methods (broadcastForPost,
+      preparePostForBroadcast), so communication calls plagiarism only to be routed back into communication code. The two modules cannot be
+      understood, tested or disabled independently.
+    fix: Break the loop by keeping the plagiarism case link on the plagiarism side only (id reference or event) and moving the posting behaviour
+      fully into communication.
+    confidence: medium
+    review:
+      verdict: fix
+      reason: Both directions exist (communication/domain/Post.java:30 imports PlagiarismCase and has a TODO at :63 acknowledging it;
+        ReactionService.java:29 imports PlagiarismPostApi; PlagiarismPostApi.java:40-60 only forwards to inherited PostingService methods).
+        But the domain and api links are the packages Artemis explicitly allows (AbstractModuleAccessArchitectureTest.java:44), so the cycle
+        alone is sanctioned; the real smell is the pass-through api.
+  - id: plagiarism-G04
+    kind: forbidden_dependency
+    summary: ProgrammingPlagiarismDetectionService reaches into programming and localvc internals (repositories, GitService,
+      ProgrammingExerciseExportService, UriService) instead of using their apis.
+    rule: Cross-module access to another module's repositories and services must go through that module's api package.
+    rule_source: general:module-boundaries
+    locations:
+      - path: src/main/java/de/tum/cit/aet/artemis/plagiarism/service/ProgrammingPlagiarismDetectionService.java
+        lines:
+          - 60
+          - 60
+        snippet: import de.tum.cit.aet.artemis.localvc.service.GitService;
+      - path: src/main/java/de/tum/cit/aet/artemis/plagiarism/service/ProgrammingPlagiarismDetectionService.java
+        lines:
+          - 72
+          - 74
+        snippet: import de.tum.cit.aet.artemis.programming.repository.ProgrammingExerciseRepository;
+      - path: src/main/java/de/tum/cit/aet/artemis/plagiarism/service/ProgrammingPlagiarismDetectionService.java
+        lines:
+          - 301
+          - 301
+        snippet: programmingExerciseExportService.deleteReposDownloadProjectRootDirectory(programmingExercise, targetPath);
+      - path: src/main/java/de/tum/cit/aet/artemis/plagiarism/service/ProgrammingPlagiarismDetectionService.java
+        lines:
+          - 373
+          - 373
+        snippet: var studentParticipations = studentParticipationRepository.findAllForPlagiarism(programmingExercise.getId());
+    rationale: "The service injects ProgrammingExerciseRepository, StudentParticipationRepository, GitService, ProgrammingExerciseExportService
+      and UriService from three other modules. Programming, exercise and localvc modules have no access test with an ignore list, so nothing
+      fails, but plagiarism is hard-wired to their internals and cannot be loaded with programming/localvc disabled. A reverse leak also
+      exists: GitService carries a JPlag-specific method getOrCheckoutRepositoryForJPlag (GitService.java:146)."
+    fix: Expose the needed operations (find participations for plagiarism, check out repo, cleanup temp dir) via programming/localvc api classes
+      and consume them as Optional apis.
+    confidence: medium
+    review:
+      verdict: fix
+      reason: "Confirmed: ProgrammingPlagiarismDetectionService.java:60,72-74 import localvc.GitService, programming
+        ProgrammingExerciseRepository/ProgrammingExerciseExportService/UriService, line 59 exercise StudentParticipationRepository; usages
+        at :301, :373, :434 (gitService.getOrCheckoutRepositoryForJPlag, defined GitService.java:146). But the cited rule
+        (AbstractModuleAccessArchitectureTest.java:31) does not apply to programming/localvc/exercise (no access test), and snippet line 420
+        is a method signature, the checkout call is at :434."
+  - id: plagiarism-G06
+    kind: misplaced_responsibility
+    summary: "REST resources contain business logic: case aggregation and cross-course validation in PlagiarismCaseResource, anonymization and
+      access rules in PlagiarismResource."
+    rule: Resources should only translate HTTP to service calls; authorization-dependent business rules and data aggregation belong in the
+      service layer.
+    rule_source: general:thin-controller-layering
+    locations:
+      - path: src/main/java/de/tum/cit/aet/artemis/plagiarism/web/PlagiarismCaseResource.java
+        lines:
+          - 226
+          - 239
+        snippet: List<PlagiarismCase> plagiarismCasePerExerciseList = plagiarismCaseRepository.findByStudentIdAndExerciseIdsWithPost(user.getId(),
+          exerciseIds);
+      - path: src/main/java/de/tum/cit/aet/artemis/plagiarism/web/PlagiarismResource.java
+        lines:
+          - 147
+          - 154
+        snippet: if (authCheckService.isOnlyStudentInCourse(course, user)) {
+      - path: src/main/java/de/tum/cit/aet/artemis/plagiarism/web/PlagiarismResource.java
+        lines:
+          - 168
+          - 180
+        snippet: private void checkStudentAccess(PlagiarismSubmission submissionA, PlagiarismSubmission submissionB, String userLogin) {
+    rationale: getPlagiarismCasesForExercisesForStudent loads entities, validates every case's course, filters and builds a Map of DTOs inside
+      the controller, duplicating the logic that PlagiarismCaseService.getPlagiarismCaseInfoForExerciseAndUser already holds.
+      PlagiarismResource mutates entity data (setStudentLogin to anonymize) and decides student visibility in the web layer, so the same
+      rules cannot be reused by PlagiarismCaseApi or other callers and are untestable without MVC.
+    fix: Move aggregation, anonymization and access checks into PlagiarismCaseService / PlagiarismService and have the resources only delegate
+      and wrap the result.
+    confidence: medium
+    review:
+      verdict: keep
+      reason: PlagiarismCaseResource.java:226-239 loads cases, checks course and builds the DTO map in the controller, while
+        PlagiarismCaseService.getPlagiarismCaseInfoForExerciseAndUser (service:128) already exists for the single-exercise path;
+        PlagiarismResource.java:147-154 and :168-180 (checkStudentAccess mutating setStudentLogin) are access and anonymization logic in the
+        web layer. Medium confidence is appropriate.
+non_problems:
+  - summary: communication, programming and text web/service classes import plagiarism.exception.PlagiarismApiNotPresentException and
+      ProgrammingLanguageNotSupportedForPlagiarismDetectionException, which are not in api/domain/dto.
+    path: src/main/java/de/tum/cit/aet/artemis/communication/service/ReactionService.java
+    allowed_by: PlagiarismApiArchitectureTest.java:19 (getIgnoredClasses contains both exception classes and PlagiarismResultResponseBuilder)
+  - summary: programming and text resources use the web-package helper PlagiarismResultResponseBuilder from outside the plagiarism module.
+    path: src/main/java/de/tum/cit/aet/artemis/plagiarism/web/PlagiarismResultResponseBuilder.java
+    allowed_by: PlagiarismApiArchitectureTest.java:19 (explicitly in getIgnoredClasses)
+  - summary: Other modules (exercise, programming, fileupload) depend directly on plagiarism domain entities and DTOs such as PlagiarismCase and
+      PlagiarismDetectionConfigDTO.
+    path: src/main/java/de/tum/cit/aet/artemis/exercise/domain/Exercise.java
+    allowed_by: AbstractModuleAccessArchitectureTest.java:44 (api, domain and dto packages are default-allowed for other modules)
+  - summary: Plagiarism REST resources inject repositories directly (PlagiarismCaseRepository, CourseRepository, UserRepository).
+    path: src/main/java/de/tum/cit/aet/artemis/plagiarism/web/PlagiarismResource.java
+    allowed_by: No Artemis rule forbids resources using repositories (AbstractModuleResourceArchitectureTest only covers naming, mapping and
+      ResponseEntity rules); only the api/ignore-list rule applies across modules
+  - summary: Plagiarism api classes are @Controller beans that delegate to repositories and services and return domain entities such as
+      PlagiarismCase.
+    path: src/main/java/de/tum/cit/aet/artemis/plagiarism/api/PlagiarismCaseApi.java
+    allowed_by: AbstractModuleAccessArchitectureTest.java:81-91 (api classes must extend AbstractApi and be @Controller); returning domain types
+      is allowed by line 44
+coverage_note: "Read all service/ files (PlagiarismPostService, PlagiarismAnswerPostService fully skimmed, PlagiarismCaseService,
+  PlagiarismService, PlagiarismDetectionService, TextPlagiarismDetectionService, PlagiarismAccessService, PlagiarismWebsocketService,
+  ContinuousPlagiarismControlService, ProgrammingPlagiarismDetectionService key parts), web/PlagiarismResource, PlagiarismCaseResource,
+  PlagiarismResultResponseBuilder, PlagiarismWebsocketTopics, api/PlagiarismResultApi, PlagiarismCaseApi, PlagiarismPostApi,
+  domain/PlagiarismDetectionConfigHelper; import graph of all module files via grep. Not read in detail: other domain entities, dto/
+  records, repository/ query bodies, PlagiarismAnswerPostResource, PlagiarismPostResource, PlagiarismCacheService. Architecture tests read:
+  all plagiarism/architecture tests, AbstractModuleAccessArchitectureTest, service/repository/resource module tests (rule lists).
+  Cross-module evidence also read in communication (Post, ReactionService, PostingService, CommunicationWebsocketTopics), exercise
+  (PlagiarismDetectionConfigRepository, Exercise) and localvc GitService."
+dropped:
+  - id: plagiarism-G03
+    reason: PlagiarismDetectionConfigHelper.java:8 imports ContinuousPlagiarismControlService only for a Javadoc @see (line 13); there is no
+      runtime or compile-graph coupling worth the claim. 17 other domain classes in Artemis import services, so this is a lint-level nit,
+      not a problem Artemis treats as one.
+  - id: plagiarism-G05
+    reason: The class is 533 lines with 10 fields, orchestrating one feature (programming plagiarism check); download, token counting and JPlag
+      run are steps of that one workflow. Size and cohesion do not show a god class, and the item is a pure SRP argument with no Artemis
+      rule or cross-module mixing behind it.
+  - id: plagiarism-G07
+    reason: PlagiarismDetectionConfig is annotated @Parent on Exercise with a non-null unique exercise_id (PlagiarismDetectionConfig.java:36-39)
+      and the repository Javadoc says every exercise owns exactly one row created with the exercise, so placing the repository in exercise
+      is a deliberate aggregate decision. About 22 files across modules use it; no Artemis rule requires entity and repository in one
+      module.
+  - id: plagiarism-G08
+    reason: PlagiarismService.java:86-109 N+1 lookups are real, but that is a performance issue and the static filter helpers at :118-139 are a
+      grab-bag nit; neither is a boundary, layering or cycle problem.
+  - id: plagiarism-G09
+    reason: ContinuousPlagiarismControlService is 259 lines; the switch at :187-192 covers two types with the others returning null, and
+      buildCpcPost (:242-252) sets a handful of fields on a Post. Weak coupling argument, medium at best, and overlaps with plagiarism-G01
+      (post creation in plagiarism).
+reviewed_by: golden-checker (Claude Sonnet)
