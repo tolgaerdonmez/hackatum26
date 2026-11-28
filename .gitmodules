@@ -2,11 +2,11 @@
 	path = references/artemis
 	url = https://github.com/ls1intum/Artemis.git
 	shallow = true
-[submodule "references/keycloak"]
-	path = references/keycloak
-	url = https://github.com/keycloak/keycloak.git
+[submodule "references/webpack"]
+	path = references/webpack
+	url = https://github.com/webpack/webpack.git
 	shallow = true
-[submodule "references/zulip"]
-	path = references/zulip
-	url = https://github.com/zulip/zulip.git
+[submodule "references/godot"]
+	path = references/godot
+	url = https://github.com/godotengine/godot.git
 	shallow = true
