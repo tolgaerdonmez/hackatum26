@@ -95,6 +95,39 @@ rules:
     kind: manual
     review: Review API classes outside api.dtos. Verify they inherit AbstractApi and are abstract or @Controller; honor only the module-specific
       getIgnoredClasses() exemptions.
+  - id: server-module-public-surface-not-yet-enforced
+    style: server-modular-monolith
+    origin: rubric
+    source: "rubric: Modular monolith / Other modules access only a module's public packages; extends AbstractModuleAccessArchitectureTest.java:31 to the modules Artemis has not migrated yet"
+    statement: Other modules should depend on the modules Artemis does not yet check (all except the twelve in server-module-public-surface, and core as the shared kernel) only through their api, domain or dto packages.
+    rationale: "Artemis states the rule for every module but enforces it module by module; this rule shows the remaining work for the modules not yet migrated (for example exercise, programming, quiz, communication, assessment). Target rule: violations are known debt, not regressions."
+    kind: dependency
+    from:
+      parts:
+        - server
+    to:
+      parts:
+        - server
+    allow:
+      - layers:
+          - api
+          - domain
+          - dto
+      - modules:
+          - core
+          - athena
+          - atlas
+          - exam
+          - fileupload
+          - hyperion
+          - iris
+          - lecture
+          - lti
+          - modeling
+          - plagiarism
+          - text
+          - tutorialgroup
+    relation: cross_module
   - id: server-module-cycle-free
     style: server-modular-monolith
     origin: rubric
