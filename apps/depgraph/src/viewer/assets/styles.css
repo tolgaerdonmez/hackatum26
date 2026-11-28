@@ -591,3 +591,16 @@ details.rulegrp[open] .rn { color: var(--text); }
 .fn small.cnt { color: var(--faint); font-weight: 400; font-size: 11px; margin-left: 4px; }
 .impo { margin: 4px 0 2px; }
 .panel [role="button"]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 5px; }
+
+/* ---------- clustering cross-check (clusters.js) ---------- */
+table.cltab td .rng { color: var(--faint); font-size: 11px; margin-left: 4px; }
+table.cltab td.l { text-align: left; color: var(--muted); }
+table.t tr.on td { background: var(--accent-soft); }
+.seg.clseg { margin: 14px 0 2px; }
+.seg.clseg button { padding: 4px 12px; color: var(--muted); }
+.chips.inl { display: inline-flex; gap: 4px; margin-left: 6px; vertical-align: 1px; }
+.mini { font-size: 11px; color: var(--muted); background: var(--raise-2); border-radius: 8px; padding: 0 6px; }
+.mini.more { color: var(--faint); }
+.chip.cl { font-family: var(--mono); font-size: 11.5px; }
+.clrow { color: var(--muted); margin: 6px 0; line-height: 1.9; }
+.clrow b { color: var(--text); font-weight: 600; }

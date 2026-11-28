@@ -229,6 +229,8 @@
   // findings layer (viewer data built with --findings): analytics in quality.js, lens UI in lenses.js
   const Q = D.findings && window.DepgraphQuality && window.DepgraphLenses ? window.DepgraphQuality.create(D) : null;
   let L = null;
+  // clustering cross-check (viewer data with a clustering block): panel UI in clusters.js
+  let CL = null;
   // labels the declutter pass hides (too small, dimmed or overlapping a more important label); kept last so it wins
   const LABEL_STYLE = [{ selector: 'node.nolbl', style: { 'text-opacity': 0 } }];
   const cy = cytoscape({
@@ -923,6 +925,7 @@
       </tbody><tfoot><tr><td>Total</td><td>${fmt(T.files)}</td><td>${fmt(T.loc.code)}</td><td>${fmt(T.loc.comment)}</td><td>${fmt(T.loc.blank)}</td></tr></tfoot></table>
       <h2>Feature groups <span>by lines of code</span></h2>
       <div class="list">${groupsByLoc.map((g) => `<div class="it" data-act="group" data-g="${g.idx}"><span class="n"><span class="sw ${g.source}" style="width:9px;height:9px;margin-right:7px;vertical-align:-1px"></span>${esc(g.name)}</span><span class="c">${fmt(AG.cnt[g.idx])} files · ${short(AG.loc[g.idx])} LOC · ${pct(g.metrics.cohesion)} cohesive</span><span class="bar"><i style="width:${(100 * AG.loc[g.idx]) / maxLoc}%"></i></span></div>`).join('')}</div>
+      ${CL ? CL.summaryHTML() : ''}
       ${AG.sccs.length ? `<h2>Group cycles <span>${AG.sccs.length}</span></h2>${AG.sccs.map((c) => `<div class="cyc"><span class="note">${c.length} groups depend on each other</span><div class="chips">${c.map((g) => `<span class="chip" data-act="group" data-g="${g}">${esc(G[g].name)}</span>`).join('')}</div></div>`).join('')}` : ''}
       ${filterNote()}
       <div class="foot">Loaded in ${fmt(LOAD_MS)} ms · ${fmt(NF)} files · ${fmt(NE)} edges indexed</div>`);
@@ -972,6 +975,7 @@
       <h2>Languages</h2>${langsHTML(m.languages)}
       <h2>Depends on <span>file edges</span></h2>${depList(AG.out[gi], 'out', gi)}
       <h2>Depended on by <span>file edges</span></h2>${depList(AG.inc[gi], 'in', gi)}
+      ${CL ? CL.groupHTML(gi) : ''}
       <h2>Why this group exists</h2><ul class="ev">${g.evidence.map((e) => `<li>${esc(e)}</li>`).join('') || '<li>No evidence recorded.</li>'}</ul>
       <h2>Largest files <span>LOC</span></h2><div class="list">${topLoc.map((f) => fileRow(f, fmt(fCode[f]))).join('')}</div>
       <h2>Most used from other groups <span>incoming edges</span></h2><div class="list">${topIn.map(([f, n]) => fileRow(f, fmt(n))).join('') || '<div class="note">None.</div>'}</div>
@@ -1020,6 +1024,7 @@
         <div><div class="v">${fmt(fComment[f])}</div><div class="k">comment</div></div>
         <div><div class="v">${fmt(fBlank[f])}</div><div class="k">blank</div></div>
       </div>
+      ${CL ? CL.fileHTML(f) : ''}
       ${L ? L.findingsHTML({ file: f }) : ''}
       <h2>Depends on <span>${fmt(outs.length)}</span></h2><div class="deps">${outHTML || '<div class="note">None.</div>'}${outs.length > LIM ? `<div class="more note">+${fmt(outs.length - LIM)} more</div>` : ''}</div>
       <h2>Used by <span>${fmt(ins.length)}</span></h2><div class="deps">${inHTML || '<div class="note">None.</div>'}${ins.length > LIM ? `<div class="more note">+${fmt(ins.length - LIM)} more</div>` : ''}</div>
@@ -1118,6 +1123,7 @@
     else if (act === 'open') openUnit(GV.units[+el.dataset.u]);
     else if (act === 'tab') { S.edgePanel.tab = el.dataset.tab; S.edgePanel.limit = ROWS; drawEdgePanel(); }
     else if (act === 'more') { const y = panel.scrollTop; S.edgePanel.limit += ROWS * 4; drawEdgePanel(); panel.scrollTop = y; }
+    else if (CL && CL.act(act, el)) { /* clustering panel */ }
     else if (L) L.act(act, el);
   });
 
@@ -1221,6 +1227,7 @@
     if (ev.target === q || ev.target.tagName === 'SELECT') return;
     if (ev.key === '/') { ev.preventDefault(); q.focus(); q.select(); }
     else if (ev.key === 'f' || ev.key === 'F') fitView();
+    else if ((ev.key === 'c' || ev.key === 'C') && CL && !ev.metaKey && !ev.ctrlKey) { select(null); CL.show(); }
     else if (ev.key === 'Escape') {
       if (L && L.escape()) return;
       if (cy.$(':selected').nonempty()) { select(null); showDefaultPanel(); }
@@ -1242,11 +1249,16 @@
     // the lens state may come from the URL hash, including the test and edge-kind filters
     $('kinds').querySelectorAll('button').forEach((b) => b.classList.toggle('on', S.kinds[+b.dataset.k]));
   }
+  if (D.clustering && window.DepgraphClusters) {
+    CL = window.DepgraphClusters.create({ D, G, UN, esc, fmt, short, fBase, fDir, fCode, fGroup, S, setPanel, shortDir });
+    $('clustersBtn').hidden = false;
+    $('clustersBtn').addEventListener('click', () => { select(null); CL.show(); });
+  }
   aggregate();
   renderOverview();
   LOAD_MS = performance.now() - T0;
   showDefaultPanel();
   if (L) L.restore();
-  window.__DEPGRAPH_VIEWER__ = { ready: true, loadMs: LOAD_MS, cy, fitView, expandGroup, jumpToFile, jumpToGroup, selectGroupEdge, goOverview, lenses: L };
+  window.__DEPGRAPH_VIEWER__ = { ready: true, loadMs: LOAD_MS, cy, fitView, expandGroup, jumpToFile, jumpToGroup, selectGroupEdge, goOverview, lenses: L, clusters: CL };
   console.info(`depgraph viewer ready in ${Math.round(LOAD_MS)} ms (${NF} files, ${NE} edges)`);
 })();

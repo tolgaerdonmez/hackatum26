@@ -22,8 +22,10 @@ npm run depgraph -- --help
 | `--out <dir>` | Output directory (default `out/<repo name>/`, git-ignored) |
 | `--features <file>` | Declared feature groups as YAML (default `features/<repo name>.yml` when it exists) |
 | `--findings <file>` | `findings.json` of the [lint aggregator](../lint-aggregator/README.md); adds the findings layer |
+| `--seeds <n>` | Runs per algorithm for the [clustering cross-check](#clustering-cross-check) (default 5) |
+| `--no-clustering` | Skip the clustering cross-check |
 
-The output directory gets `graph.json`, `features.suggested.yml` and the viewer (`index.html`, `app.js`, `quality.js`, `lenses.js`, `styles.css`, `cytoscape.min.js`, `graph-data.js`).
+The output directory gets `graph.json`, `features.suggested.yml` and the viewer (`index.html`, `app.js`, `quality.js`, `lenses.js`, `clusters.js`, `styles.css`, `cytoscape.min.js`, `graph-data.js`).
 Open `index.html` directly from disk; it needs no server or network.
 The output is deterministic: the same checkout and findings file give byte-identical files.
 
@@ -38,9 +40,10 @@ checkout ──depgraph: scan, imports, groups ┴─> graph.json + graph-data.j
 1. `src/scan.ts` lists tracked source files with line counts, `src/imports/` resolves Java, TypeScript, Angular template and HTTP dependencies, `src/groups/` builds feature groups.
 2. `src/findings.ts` reads `findings.json` (`schema_version` 1), attaches each finding to the graph file with the same repository-relative path and records per file which lint aggregator runs analysed it.
    The build prints attached and unmatched counts and warns when `findings.target.commit` differs from the checkout's `HEAD`; the viewer data carries that flag.
-3. `src/viewer/emit.ts` writes the viewer data (`v: 2`): column-oriented files and edges, plus the optional `findings` block (interned rule, backend, category and message tables, one column per finding field, a coverage bitmask per file, the runs and unmatched counts).
+3. `src/clustering/` compares the feature groups with Louvain and Leiden groupings of the file graph and stores the result as `graph.clustering` (see below).
+4. `src/viewer/emit.ts` writes the viewer data (`v: 3`): column-oriented files and edges, plus the optional `clustering` block (as in `graph.json`) and the optional `findings` block (interned rule, backend, category and message tables, one column per finding field, a coverage bitmask per file, the runs and unmatched counts).
    `graph.json` does not contain findings.
-4. `src/viewer/assets/quality.js` computes every number the lenses show from the viewer data and the active filters (pure functions, no DOM; its header comment documents the API). `app.js` draws the graph and `lenses.js` the lens switch, filters, legends and lens panels.
+5. `src/viewer/assets/quality.js` computes every number the lenses show from the viewer data and the active filters (pure functions, no DOM; its header comment documents the API). `app.js` draws the graph and `lenses.js` the lens switch, filters, legends and lens panels.
 
 ### Feature groups
 
@@ -57,6 +60,37 @@ For Artemis there is no declared file yet, so all 47 groups are inferred.
 - A run that analysed fewer files than were discovered in its languages is marked partial (for example a repository ruleset with its own scope); the viewer cannot tell which files it skipped.
 
 A file no selected run analysed is shown as "not analysed", never as clean, and is left out of densities and rankings.
+
+### Clustering cross-check
+
+Are the feature groups what the dependency graph itself would group together?
+`src/clustering/` groups the files with community detection, which never sees directory names or groups, and compares the result with the feature groups.
+It answers the question behind issue #8; the architecture research found such groupings unstable between seeds, so they are a cross-check that shows which groups do not stand alone, never a score.
+
+- **Graph**: production files (tests are left out), all edge kinds, undirected. A file pair's weight is the number of directions in which one depends on the other (1 or 2), however many import lines are behind it. Files without any dependency are left out and counted.
+- **Algorithms**: Louvain (`graphology-communities-louvain`, seeded mulberry32 rng) and Leiden (`ngraph.leiden`, refinement on, `randomSeed`), both maximising modularity at resolution 1, each run with seeds 1 to `--seeds`.
+- **Comparison**: per seed, NMI and ARI against the feature groups over the files that have a group, and modularity on the same graph; for the feature groups, modularity with each unassigned file as a group of its own; stability as pairwise ARI and NMI between seeds. NMI and ARI are 1 for the same grouping and about 0 for unrelated ones.
+- **Reference grouping**: the run with the highest modularity (lowest seed on ties). Its clusters are numbered 1, 2, ... by size and described both ways: which groups each cluster mixes, and how each group is split over clusters. `membership` gives each file's cluster (0 = not clustered), aligned with `graph.files`.
+
+The result is deterministic: the same graph gives the same `graph.clustering`.
+In the viewer, the **Clusters** button (key `C`) opens the comparison table, the clusters with the groups they mix, how each group is split and the per-seed runs; a cluster opens its groups and files.
+Group and file panels name their clusters, and the repository summary has the headline numbers.
+The test and edge-kind filters do not change these numbers.
+
+Artemis `d8fc451` (5 seeds):
+
+| Graph | Grouping | Groups | Modularity | NMI vs groups | ARI vs groups | Seed-to-seed ARI |
+| --- | --- | ---: | ---: | --- | --- | --- |
+| All languages, 8,681 files | Feature groups | 46 | 0.44 | - | - | - |
+| | Louvain | 62 | 0.63 | 0.40 (0.40 to 0.41) | 0.07 | 0.86 (0.83 to 0.91) |
+| | Leiden | 47 | 0.52 | 0.39 (0.38 to 0.40) | 0.12 | 0.25 (0.22 to 0.32) |
+| Java only, 4,304 files | Feature groups | 32 | 0.47 | - | - | - |
+| | Louvain | 20 | 0.58 | 0.55 (0.53 to 0.57) | 0.29 | 0.55 (0.43 to 0.82) |
+| | Leiden | 24 | 0.56 | 0.54 (0.52 to 0.55) | 0.30 | 0.43 (0.37 to 0.52) |
+
+On the Java server the numbers match the research (about 20 Louvain communities, NMI about 0.5, seed-to-seed ARI well below 1); groups such as `exercise` and `assessment`, or `atlas` and `lecture`, land in one cluster.
+On the whole repository the clusters separate server and client code of a feature, which the feature groups join on purpose, so NMI is lower there.
+The Java-only rows come from the same functions on the Java subgraph; the CLI always clusters all languages.
 
 ## Formulas and thresholds
 
@@ -115,6 +149,8 @@ When `findings.target.commit` differs from the checkout, a warning stays in the 
 - Large import cycles flatten transitive dependents: on Artemis 1,051 Java files form one cycle, so every file in it has the same transitive count (about 6,400). Reach therefore also counts direct dependents, which still separate heavily used files inside the cycle, and the viewer marks files in a cycle ("in a cycle of N files").
 - Files the lint aggregator excludes (for example directories named `build`, `generated` or `dist`, and `*.generated.*` files) are not analysed even when they are first-party code; on Artemis that hides 6 Java files in a `build` package.
 - Dependencies come from static imports, Angular templates and matched HTTP calls only; reflection, dependency injection by type and dynamic imports are not seen.
+- `ngraph.leiden` 0.3.0 is the only maintained JavaScript Leiden library found; with its refinement on it reaches lower modularity than Louvain on Artemis (0.52 against 0.63), and it ignores the resolution parameter for modularity. The reference Leiden implementation (Python igraph 1.0.0) reaches 0.64 on the same graph, so read the Leiden row as this library's result, not as Leiden being worse.
+- Inferred feature groups partly come from Louvain clusters of leftover files (`src/groups/attach.ts`), so for those files the comparison is not fully independent.
 
 ## Tests
 
@@ -123,4 +159,4 @@ npm run typecheck
 npm test
 ```
 
-`tests/findings.test.ts` covers the join, coverage, commit check and validation; `tests/quality.test.ts` covers the analytics on small hand-built fixtures in `tests/fixtures/`.
+`tests/findings.test.ts` covers the join, coverage, commit check and validation; `tests/quality.test.ts` covers the analytics on small hand-built fixtures in `tests/fixtures/`; `tests/clustering.test.ts` covers NMI, ARI, modularity, stability and composition on synthetic partitions and graphs, and both algorithms on two joined cliques.
