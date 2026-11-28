@@ -8,9 +8,11 @@
  * | 2  | templates | template path: a `${...}` / `{{...}}` placeholder in a name, or a `template(s)/` dir below `resources/` |
  * | 3  | ci        | home directory in CI_DIRS (`.github/`, `deployment/`, `docker/`, `helm/`, ...), or a CI file name   |
  * |    |           | anywhere (`Dockerfile*`, `Jenkinsfile*`, `docker-compose*.yml`, `.gitlab-ci*.yml`, ...)             |
- * | 4  | scripts   | home directory in SCRIPT_DIRS (`scripts/`, `supporting_scripts/`, `tools/`, `gradle/`, ...)          |
+ * | 4  | scripts   | home directory in SCRIPT_DIRS (`scripts/`, `supporting_scripts/`, `tools/`, `gradle/`, ...), and     |
+ * |    |           | coding-agent folders (`.agents/`, `.claude/`, `.cursor/`, ...: skills and their example code)       |
  * | 5  | docs      | home directory in DOC_DIRS (`docs/`, `doc/`, `documentation/`)                                      |
- * | 6  | config    | home directory in CONFIG_DIRS (`config/`, `conf/`, `.idea/`, `.vscode/`, ...)                        |
+ * | 6  | config    | home directory in CONFIG_DIRS (`config/`, `conf/`, `.idea/`, `.vscode/`, ...), or any other hidden   |
+ * |    |           | top-level directory (`.storybook/`, `.changeset/`): tool settings, never a product feature           |
  * | 7  | tests     | a test file (`FileNode.test`: a test directory or test file name)                                 |
  * | 8  | templates | a `template(s)/` directory anywhere                                                               |
  * | 9  | config    | a `resources/` or `liquibase/` directory anywhere                                                  |
@@ -46,7 +48,11 @@ export const CI_DIRS = new Set([
     '.github', '.gitlab', '.circleci', '.buildkite', '.azure-pipelines', '.ci', 'ci', '.devcontainer',
     'deployment', 'deployments', 'deploy', 'docker', 'helm', 'charts', 'k8s', 'kubernetes', 'terraform', 'ansible',
 ]);
-export const SCRIPT_DIRS = new Set(['scripts', 'script', 'supporting_scripts', 'tools', 'tooling', 'bin', 'hack', 'gradle', 'buildsrc', '.husky']);
+/** Developer scripts and tooling, including the folders of AI coding agents (skills, commands and their examples). */
+export const SCRIPT_DIRS = new Set([
+    'scripts', 'script', 'supporting_scripts', 'tools', 'tooling', 'bin', 'hack', 'gradle', 'buildsrc', '.husky',
+    '.agents', '.claude', '.cursor', '.opencode', '.codex', '.gemini', '.windsurf',
+]);
 export const DOC_DIRS = new Set(['docs', 'doc', 'documentation']);
 export const CONFIG_DIRS = new Set(['config', 'configs', 'conf', '.config', '.idea', '.vscode', '.settings']);
 
@@ -108,7 +114,7 @@ export function nonFeature(f: FileNode, pkgRoots: ReadonlySet<string> = NO_ROOTS
     if (CI_DIRS.has(top) || CI_FILE.test(f.id)) return 'ci';
     if (SCRIPT_DIRS.has(top)) return 'scripts';
     if (DOC_DIRS.has(top)) return 'docs';
-    if (CONFIG_DIRS.has(top)) return 'config';
+    if (CONFIG_DIRS.has(top) || top.startsWith('.')) return 'config';
     const below = packageChildDirs(f.id, pkgRoots);
     if (below.some((d) => CI_DIRS.has(d))) return 'ci';
     if (below.some((d) => SCRIPT_DIRS.has(d))) return 'scripts';
