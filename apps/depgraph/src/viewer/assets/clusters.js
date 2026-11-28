@@ -232,8 +232,7 @@
       const focusNote = focus ? `<span class="li">${sw(focus.colour)}${esc(focus.title)}</span><span class="li">${sw(MUTED)}the rest</span>` : '';
       // what a box and its pie are is said once, in the panel note (hintHTML); the legend only names the colours
       return `<span class="li"><b>${esc(g.name)}</b> (files)</span>${focus ? focusNote : named + (rest ? `<span class="li">${sw(OTHER)}${rest} smaller</span>` : '')}
-        <span class="li"><span class="clsw none"></span>not in the comparison${g.kind === 'calculated' ? ' (no dependencies)' : ''}</span>
-        <span class="li esc">Esc closes</span>`;
+        <span class="li"><span class="clsw none"></span>not in the comparison${g.kind === 'calculated' ? ' (no dependencies)' : ''}</span>`;
     }
     function questionHTML() {
       // the panel note says what the boxes and colours are; this line only names what is lit
@@ -243,7 +242,7 @@
     /** Breadcrumbs while the graph is regrouped (the panes have their own); null otherwise. */
     function crumbsHTML() {
       if (!boxed()) return null;
-      return `<div class="path"><b>Groupings</b><span class="sep">/</span><span>${paneG.length > 1 ? `${paneG.length} groupings side by side` : 'the graph regrouped'}</span></div>${questionHTML()}`;
+      return `<div class="path"><b>Compare groupings</b>${paneG.length > 1 ? `<span class="sep">/</span><span>${paneG.length} groupings side by side</span>` : ''}</div>${questionHTML()}`;
     }
 
     // ------------------------------------------------------------ panels
@@ -286,7 +285,7 @@
       const rows = C.groupings.map((g) => `<tr class="click${g.id === (boxed() ? paneG[0] : colourBy) ? ' on' : ''}" data-act="cl-colour" data-g="${g.id}"><td class="l">${esc(g.name)}</td><td>${fmt(g.groups)}</td><td>${f2(g.modularity)}</td><td>${fmt(g.labelled)}</td></tr>`).join('');
       return `<table class="t cltab"><thead><tr><th>Grouping</th><th>Groups</th><th>Modularity</th><th>Files</th></tr></thead><tbody>${rows}</tbody></table>`;
     }
-    const seg = (act, current, title) => `<div class="clpick"><span>${title}</span><div class="seg clseg">${GR.map((g) => `<button type="button" data-act="${act}" data-g="${g.id}" class="${g.id === current ? 'on' : ''}">${esc(g.name.replace(/ (clusters|modules|groups)$/, ''))}</button>`).join('')}</div></div>`;
+    const seg = (act, current, title) => `<div class="clpick"><span>${title}:</span><div class="seg clseg">${GR.map((g) => `<button type="button" data-act="${act}" data-g="${g.id}" class="${g.id === current ? 'on' : ''}">${esc(g.name.replace(/ (clusters|modules|groups)$/, ''))}</button>`).join('')}</div></div>`;
 
     function matrixHTML() {
       const R = gr(rowsBy), Cg = gr(colsBy);
@@ -314,7 +313,7 @@
         return `<div class="it" data-act="cl-label" data-g="${a.algorithm}" data-l="${l}">
           <span class="n">${sw(g.colour(l))}${l}</span><span class="c">${fmt(c.size)} files · ${pct(c.purity)} one feature group</span>
           <span class="cname">${esc(nameCluster(a.algorithm, filesOfLabel(g, l)))}</span>
-          <span class="minis">${c.groups.slice(0, 4).map(([id, n]) => `<span class="mini">${esc(byId.has(id) ? G[byId.get(id)].name : id)} ${fmt(n)}</span>`).join('')}${c.groups.length > 4 ? `<span class="mini more">+${c.groups.length - 4} more</span>` : ''}</span>
+          <span class="minis">${c.groups.slice(0, 4).map(([id, n]) => `${esc(byId.has(id) ? G[byId.get(id)].name : id)} ${fmt(n)}`).concat(c.groups.length > 4 ? [`+${c.groups.length - 4} more`] : []).join(', ')}</span>
           <span class="bar"><i style="width:${100 * c.purity}%;background:${g.colour(l)}"></i></span></div>`;
       }).join('') + (a.composition.length > SHOWN ? `<div class="more">+${fmt(a.composition.length - SHOWN)} smaller clusters</div>` : '');
     }
@@ -332,7 +331,7 @@
     /** The view modes (one graph, side by side, pies), inside "Method and agreement". */
     function modesHTML() {
       if (!BX) return '';
-      const panesSeg = `<div class="clpick"><span>View</span><div class="seg clseg">${[1, 2, 3, 4].filter((n) => n <= Math.min(BX.MAX_PANES, GR.length)).map((n) => `<button type="button" data-act="cl-panes" data-n="${n}" class="${boxed() && paneG.length === n ? 'on' : ''}">${n === 1 ? 'One graph' : n + ' panes'}</button>`).join('')}</div></div>`;
+      const panesSeg = `<div class="clpick"><span>View:</span><div class="seg clseg">${[1, 2, 3, 4].filter((n) => n <= Math.min(BX.MAX_PANES, GR.length)).map((n) => `<button type="button" data-act="cl-panes" data-n="${n}" class="${boxed() && paneG.length === n ? 'on' : ''}">${n === 1 ? 'One graph' : n + ' panes'}</button>`).join('')}</div></div>`;
       const pies = `<label class="switch clswitch" title="Keep the feature-group boxes and colour each as a pie of the chosen grouping (the earlier view)"><input type="checkbox" data-act="cl-pies"${mode === 'pies' ? ' checked' : ''}><span class="track"></span>Pies on feature groups instead</label>`;
       return panesSeg + pies;
     }
@@ -386,8 +385,9 @@
         return `<div class="clrow"><b>${esc(g.name)}</b>: ${ranked.length === 1 ? 'all in' : `${ranked.length} groups;`} ${ranked.slice(0, 4).map((x) => labelChip(g, x.label, `${pct(x.files / n)}`)).join(' ')}${ranked.length > 4 ? ` +${ranked.length - 4} more` : ''}</div>`;
       }).join('');
       setPanel(`
+        <div class="backnav"><button type="button" class="linkbtn" data-act="cl-open">← Compare groupings</button></div>
         <div class="head"><span class="clsw big" style="background:${colour}"></span><div><h1>${esc(title)}</h1><div class="sub">highlighted on the graph</div></div></div>
-        <div class="actions"><button class="btn" data-act="cl-open">← Compare groupings</button><button class="btn" data-act="cl-close">Close</button></div>
+        <div class="actions"><button class="btn" data-act="cl-close">Close</button></div>
         <div class="stats">
           <div><div class="v">${fmt(files.length)}</div><div class="k">files</div></div>
           <div><div class="v">${short(loc)}</div><div class="k">lines of code</div></div>

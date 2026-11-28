@@ -651,7 +651,7 @@
       cy.on('mouseover', 'edge', (ev) => {
         const l = pane.lists.get(ev.target.id());
         if (!l) return;
-        tip.innerHTML = `<b>${esc(l.a)} → ${esc(l.b)}</b><br>${plural(l.edges.length, 'file-level dependency', 'file-level dependencies')}<br><span class="m">Click to list files and lines</span>`;
+        tip.innerHTML = `<b>${esc(l.a)} → ${esc(l.b)}</b><br>${plural(l.edges.length, 'import')}<br><span class="m">Click to list files and lines</span>`;
         tip.hidden = false;
         const st = stage.getBoundingClientRect(), r = pane.cyEl.getBoundingClientRect(), q = ev.renderedPosition || { x: 0, y: 0 };
         tip.style.left = Math.min(r.left - st.left + q.x + 14, st.width - 370) + 'px';

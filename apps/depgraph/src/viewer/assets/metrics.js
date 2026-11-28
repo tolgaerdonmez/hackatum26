@@ -206,7 +206,7 @@
         </li>`;
       }).join('');
       return `<div class="mintro"><p>${plural(A.fixFirst.length, 'item')} ranked by priority (activity × badness × reach); kinds alternate.</p></div>
-        <div class="mbar"><span class="mlabel">Kinds</span>${chips}</div>
+        <div class="mbar"><span class="mlabel">Kinds:</span>${chips}</div>
         <ol class="mprobs">${rows || '<li class="empty">No item of the selected kinds.</li>'}</ol>
         ${items.length > st.limit.problems ? `<button type="button" class="btn showmore" data-mact="more" data-k="problems">Show more (${fmt(items.length - st.limit.problems)} left)</button>` : ''}`;
     }
@@ -373,7 +373,7 @@
       const cols = shownCols('groups', allCols);
       const all = groupRows();
       const rows = sortRows(all.filter((r) => matches('groups', r.name)), cols, 'groups');
-      const pick = pickGrouping ? `<span class="mlabel">Grouping</span>${seg('grouping', st.grouping, groupings.map((g) => [g.id, g.name]))}` : '';
+      const pick = pickGrouping ? `<span class="mlabel">Grouping:</span>${seg('grouping', st.grouping, groupings.map((g) => [g.id, g.name]))}` : '';
       return `<div class="mbar">${pick}${moreSwitch('groups')}${filterBox('groups', 'Filter by name', rows.length, all.length, oneName(st.grouping) + (all.length === 1 ? '' : 's'))}</div>${tableHTML('groups', cols, rows)}${explain(cols)}`;
     }
 
@@ -432,7 +432,7 @@
       const cols = shownCols('files', allCols);
       const all = fileRows();
       const rows = sortRows(all.filter((r) => matches('files', r.key + ' ' + (r.g || ''))), cols, 'files');
-      const pick = pickGrouping ? `<span class="mlabel">Grouping</span>${seg('grouping', st.grouping, groupings.map((g) => [g.id, g.name]))}` : '';
+      const pick = pickGrouping ? `<span class="mlabel">Grouping:</span>${seg('grouping', st.grouping, groupings.map((g) => [g.id, g.name]))}` : '';
       // the header counts production code files (A.codeFiles); the table adds the other production files of the graph
       let nCode = 0;
       for (const r of all) if (F.prod[r.f]) nCode++;
@@ -465,8 +465,8 @@
       ];
       const all = table.clusters.map((c) => ({ key: c.top.filter(([x]) => x >= 0).map(([x]) => gd.names[x]).join(' '), c }));
       const rows = sortRows(all.filter((r) => matches('clusters', '#' + r.c.cluster + ' ' + r.key)), cols, 'clusters');
-      const pickG = pickGrouping ? `<span class="mlabel">Composition by</span>${seg('grouping', st.grouping, groupings.map((g) => [g.id, g.name]))}` : '';
-      const pickA = `<span class="mlabel">Clusters</span>${seg('alg', st.alg, gd.clusters.map((t) => [t.algorithm, (t.algorithm === 'louvain' ? 'Louvain' : 'Leiden') + ' (seed ' + t.referenceSeed + ')']))}`;
+      const pickG = pickGrouping ? `<span class="mlabel">Composition by:</span>${seg('grouping', st.grouping, groupings.map((g) => [g.id, g.name]))}` : '';
+      const pickA = `<span class="mlabel">Clusters:</span>${seg('alg', st.alg, gd.clusters.map((t) => [t.algorithm, (t.algorithm === 'louvain' ? 'Louvain' : 'Leiden') + ' (seed ' + t.referenceSeed + ')']))}`;
       return `${intro}${agreementHTML()}<h2>Clusters</h2><div class="mintro"><p>The clusters of the reference run (highest modularity) of ${st.alg === 'louvain' ? 'Louvain' : 'Leiden'}; its runs match each other at ${pct(table.stability)} on average (best Jaccard match per cluster, size-weighted). A cluster that mixes ${one}s is a hidden-coupling candidate when it reappears across seeds.</p></div>
         <div class="mbar">${pickA}${pickG}${filterBox('clusters', 'Filter by ' + oneName(st.grouping), rows.length, all.length)}</div>${tableHTML('clusters', cols, rows)}${explain(cols)}`;
     }

@@ -860,9 +860,9 @@
     const rows = GV.rest.map((o) => { const po = pairOf(gi, o), pi = pairOf(o, gi); return { o, out: po ? po.edges.length : 0, inc: pi ? pi.edges.length : 0 }; });
     setPanel(`
       <div class="head"><div><h1>${rows.length} more modules</h1><div class="sub">Modules with fewer links to ${esc(G[gi].name)} share this node so the view stays readable.</div></div></div>
-      <h2>Modules <span>edges out / in</span></h2>
-      <div class="list">${rows.map((r) => `<div class="it" data-act="gedge" data-a="${r.out >= r.inc ? gi : r.o}" data-b="${r.out >= r.inc ? r.o : gi}"><span class="n">${esc(G[r.o].name)}</span><span class="c">${fmt(r.out)} → · ← ${fmt(r.inc)}</span></div>`).join('')}</div>
-      <div class="note">Click a module to list the file-level edges in its heavier direction.</div>`);
+      <h2>Modules <span>imports out / in</span></h2>
+      <div class="list">${rows.map((r) => `<div class="it" data-act="gedge" data-a="${r.out >= r.inc ? gi : r.o}" data-b="${r.out >= r.inc ? r.o : gi}"><span class="n">${esc(G[r.o].name)}</span><span class="c">${fmt(r.out)} out · ${fmt(r.inc)} in</span></div>`).join('')}</div>
+      <div class="note">Click a module to list the imports in its heavier direction.</div>`);
   }
 
   // ------------------------------------------------------------------ focus / selection
@@ -954,7 +954,7 @@
         html = u.kind === 'file' ? `<b>${esc(fPath[u.f])}</b>${fileTags(u.f)}<br>${fmt(fCode[u.f])} LOC · ${esc(D.langs[fLang[u.f]])}` : `<b>${esc(u.bucket != null ? 'Not a feature: ' + bucketLabel(u.bucket) : u.kind === 'dir' ? u.node.path + '/' : (u.own ? 'Files directly in ' : 'More files in ') + u.dir + '/')}</b><br>${plural(u.count, 'file')} · ${fmt(u.loc)} LOC<br><span class="m">Double-click to open</span>`;
       } else return;
     } else {
-      html = `<b>${plural(t.data('weight'), 'file-level dependency')}</b>${t.hasClass('cycle') ? ' <span style="color:var(--cycle)">· in a cycle</span>' : ''}<br><span class="m">Click to list files and lines</span>`;
+      html = `<b>${plural(t.data('weight'), 'import')}</b>${t.hasClass('cycle') ? ' <span style="color:var(--cycle)">· in a cycle</span>' : ''}<br><span class="m">Click to list files and lines</span>`;
     }
     if (L) { const x = L.tooltipHTML(t); if (x) html += '<div class="tl">' + x + '</div>'; }
     tip.innerHTML = html; tip.hidden = false;
@@ -977,7 +977,7 @@
       const shown = G.filter((g) => AG.cnt[g.idx] > 0 && g.idx !== UN).length, hidden = NG - shown;
       const sd = sideShares();
       return `<p><b>${fmt(NG)} modules</b>${hidden ? ` (${fmt(hidden)} ${hidden === 1 ? 'holds' : 'hold'} only test files and ${hidden === 1 ? 'is' : 'are'} hidden with the tests)` : ''}. Circles are modules sized by lines of code${sd ? `, filled by their share of <span class="sidek" style="--c:${SIDE_COL.server}">server</span> and <span class="sidek" style="--c:${SIDE_COL.client}">client</span> code` : ''}. An arrow points from a module to the module it uses; thicker arrows carry more imports.</p>
-        <p>Only the heaviest dependencies are drawn (edges ≥ N, bottom right); a selected module shows all of its own. Click a module or arrow for details, double-click a module to open it. Keys: <b>/</b> search, <b>F</b> fit, <b>Esc</b> back.</p>`;
+        <p>Only the heaviest dependencies are drawn (imports ≥ N, bottom right); a selected module shows all of its own. Click a module or arrow for details, double-click a module to open it. Keys: <b>/</b> search, <b>F</b> fit, <b>Esc</b> back.</p>`;
     }
     const total = GV.root.count, n = GV.units.length;
     const clustered = GV.units.some((u) => u.kind !== 'file');
@@ -1096,7 +1096,7 @@
     const langBody = `<table class="t"><thead><tr><th>Language</th><th>Files</th><th>Code</th><th>Comment</th><th>Blank</th></tr></thead><tbody>
         ${langs.map(([l, v]) => `<tr><td><span class="lang"><i style="background:${langColor(l)}"></i>${esc(l)}</span></td><td>${fmt(v.files)}</td><td>${fmt(v.code)}</td><td>${fmt(v.comment)}</td><td>${fmt(v.blank)}</td></tr>`).join('')}
       </tbody><tfoot><tr><td>Total</td><td>${fmt(T.files)}</td><td>${fmt(T.loc.code)}</td><td>${fmt(T.loc.comment)}</td><td>${fmt(T.loc.blank)}</td></tr></tfoot></table>
-      <div class="note">${fmt(D.unresolved.internal)} imports did not resolve to a file of the repository (${fmt(D.unresolved.external)} more point outside it).</div>`;
+      <div class="note">${plural(D.unresolved.internal, 'import')} did not resolve to a file of the repository (${fmt(D.unresolved.external)} more point outside it).</div>`;
     const cycleBody = cycles.map((c) => `<div class="cyc"><span class="note">${c.length} of ${NG} modules depend on each other</span><div class="chips">${c.map((g) => `<span class="chip" data-act="group" data-g="${g}">${esc(G[g].name)}</span>`).join('')}</div></div>`).join('');
     setPanel(`
       <div class="head"><div><h1>Overview</h1></div></div>
@@ -1104,7 +1104,7 @@
         <div><div class="v">${fmt(NG)}</div><div class="k">modules</div></div>
         <div><div class="v">${fmt(T.files)}</div><div class="k">files</div></div>
         <div><div class="v">${short(T.loc.code)}</div><div class="k">lines of code</div></div>
-        <div><div class="v">${short(NE)}</div><div class="k">file dependencies</div></div>
+        <div><div class="v">${short(NE)}</div><div class="k">imports</div></div>
       </div>
       <div class="lead">${cycleLine}</div>
       <h2>Modules <span>by lines of code</span></h2>
@@ -1186,13 +1186,13 @@
       <div class="head"><span class="sw ${g.source}"></span><div><h1>${esc(g.name)}</h1><div class="sub">${gi === UN ? 'files outside every module' : 'module'} · ${plural(m.files, 'file')} · ${short(m.loc)} lines of code${tests}</div></div></div>
       <div class="actions">${expanded ? '<button class="btn" data-act="overview">← All modules</button>' : `<button class="btn" data-act="expand" data-g="${gi}">Open module</button>`}</div>
       ${gi === UN ? `<h2>Buckets <span>files outside every module</span></h2>${bucketListHTML()}` : ''}
-      <h2>Depends on <span>${out.length > 5 ? `top 5 of ${fmt(out.length)} · ` : ''}file edges</span></h2>${depList(out, 'out', 5)}
-      <h2 class="withsw">Used by <span>${inc.length > 5 ? `top 5 of ${fmt(inc.length)} · ` : ''}file edges</span>${blastSw({ group: gi })}</h2>${depList(inc, 'in', 5)}
+      <h2>Depends on <span>${out.length > 5 ? `top 5 of ${fmt(out.length)} · ` : ''}imports</span></h2>${depList(out, 'out', 5)}
+      <h2 class="withsw">Used by <span>${inc.length > 5 ? `top 5 of ${fmt(inc.length)} · ` : ''}imports</span>${blastSw({ group: gi })}</h2>${depList(inc, 'in', 5)}
       ${sections({ group: gi, fold: true })}
       ${CL && CL.on() ? CL.groupHTML(gi) : ''}
       <div class="folds">
       ${fold('gfiles', 'Largest files', 'lines of code', `<div class="list">${topLoc.map((f) => fileRow(f, fmt(fCode[f]))).join('')}</div>`)}
-      ${fold('gfanin', 'Most used from other modules', 'incoming edges', `<div class="list">${topIn.map(([f, n]) => fileRow(f, fmt(n))).join('') || '<div class="note">None.</div>'}</div>`)}
+      ${fold('gfanin', 'Most used from other modules', 'incoming imports', `<div class="list">${topIn.map(([f, n]) => fileRow(f, fmt(n))).join('') || '<div class="note">None.</div>'}</div>`)}
       ${fold('glangs', 'Languages', '', langsHTML(m.languages))}
       ${fold('gwhy', 'Why this module exists', '', `<ul class="ev">${g.evidence.map((e) => `<li>${esc(e)}</li>`).join('') || '<li>No evidence recorded.</li>'}</ul>`)}
       ${CL && !CL.on() ? fold('ggroupings', 'Groupings compared', '', dropHead(CL.groupHTML(gi))) : ''}
@@ -1216,11 +1216,11 @@
       <div class="stats">
         <div><div class="v">${fmt(u.count)}</div><div class="k">files</div></div>
         <div><div class="v">${short(u.loc)}</div><div class="k">lines of code</div></div>
-        <div><div class="v">${fmt(GV.unitInternal[u.i] || 0)}</div><div class="k">edges inside</div></div>
+        <div><div class="v">${fmt(GV.unitInternal[u.i] || 0)}</div><div class="k">imports inside</div></div>
       </div>
       ${sections({ files, fold: true })}
       <h2>Links to other modules <span>out / in</span></h2>
-      <div class="list">${extRows.slice(0, 20).map((r) => `<div class="it" data-act="group" data-g="${r.o}"><span class="n">${esc(G[r.o].name)}</span><span class="c">${fmt(r.out)} → · ← ${fmt(r.inc)}</span></div>`).join('') || '<div class="note">None.</div>'}</div>
+      <div class="list">${extRows.slice(0, 20).map((r) => `<div class="it" data-act="group" data-g="${r.o}"><span class="n">${esc(G[r.o].name)}</span><span class="c">${fmt(r.out)} out · ${fmt(r.inc)} in</span></div>`).join('') || '<div class="note">None.</div>'}</div>
       <h2>Files <span>${fmt(files.length)}, largest first</span></h2>
       <div class="list">${files.slice(0, 40).map((f) => `<div class="it" data-act="file" data-f="${f}"><span class="n mono">${esc(fBase[f])}</span><span class="c">${fmt(fCode[f])}</span></div>`).join('')}${files.length > 40 ? `<div class="more">+${fmt(files.length - 40)} more</div>` : ''}</div>
       <div class="folds">${fold('ulangs', 'Languages', '', langsHTML(langs))}</div>`);
@@ -1246,8 +1246,8 @@
       ${fGen[f] ? '<div class="note">Generated code (a generated-code marker in its header): not a feature, left out of the lint rankings.</div>' : ''}
       ${AC ? AC.sectionHTML({ file: f }) : ''}
       ${L ? L.findingsHTML({ file: f }) : ''}
-      <h2>Depends on <span>${fmt(outs.length)} imports</span></h2><div class="deps">${outRows.length ? capped(outRows, CAP) : '<div class="note">None.</div>'}${more(outs)}</div>
-      <h2 class="withsw">Used by <span>${fmt(ins.length)} imports</span>${blastSw({ file: f })}</h2><div class="deps">${inRows.length ? capped(inRows, CAP) : '<div class="note">None.</div>'}${more(ins)}</div>
+      <h2>Depends on <span>${plural(outs.length, 'import')}</span></h2><div class="deps">${outRows.length ? capped(outRows, CAP) : '<div class="note">None.</div>'}${more(outs)}</div>
+      <h2 class="withsw">Used by <span>${plural(ins.length, 'import')}</span>${blastSw({ file: f })}</h2><div class="deps">${inRows.length ? capped(inRows, CAP) : '<div class="note">None.</div>'}${more(ins)}</div>
       ${CL ? `<div class="folds">${fold('fgroupings', 'Groupings compared', '', CL.fileHTML(f))}</div>` : ''}
       ${filterNote()}`);
   }
@@ -1307,14 +1307,14 @@
     };
     setPanel(`
       ${info.pair ? banner({ edge: info.pair }) : ''}
-      <div class="head"><div><h1>${info.title}</h1><div class="sub">${plural(info.edges.length, 'file-level dependency')} in ${plural(rows.length, P.tab === 'pairs' ? 'file pair' : P.tab === 'sources' ? 'source file' : 'target file')}</div></div></div>
-      ${info.cycle || info.reverse ? `<div class="actions">${info.cycle ? '<span class="badge cycle">part of a module cycle</span>' : ''}${info.reverse ? `<button class="btn" data-act="gedge" data-a="${info.rev[0]}" data-b="${info.rev[1]}">Reverse direction: ${fmt(info.reverse)} edges</button>` : ''}</div>` : ''}
+      <div class="head"><div><h1>${info.title}</h1><div class="sub">${plural(info.edges.length, 'import')} in ${plural(rows.length, P.tab === 'pairs' ? 'file pair' : P.tab === 'sources' ? 'source file' : 'target file')}</div></div></div>
+      ${info.cycle || info.reverse ? `<div class="actions">${info.cycle ? '<span class="badge cycle">part of a module cycle</span>' : ''}${info.reverse ? `<button class="btn" data-act="gedge" data-a="${info.rev[0]}" data-b="${info.rev[1]}">Reverse direction: ${plural(info.reverse, 'import')}</button>` : ''}</div>` : ''}
       <div class="kinds">${kc.map((c, k) => (c ? `${kindHTML(k)}<span class="note" style="margin:0 8px 0 -2px">${fmt(c)}</span>` : '')).join('')}</div>
       <div class="tabs">
         <button data-act="tab" data-tab="pairs" class="${P.tab === 'pairs' ? 'on' : ''}">File pairs</button>
         <button data-act="tab" data-tab="sources" class="${P.tab === 'sources' ? 'on' : ''}">Source files</button>
         <button data-act="tab" data-tab="targets" class="${P.tab === 'targets' ? 'on' : ''}">Target files</button>
-        <select id="esort" aria-label="Sort"><option value="count"${P.sort === 'count' ? ' selected' : ''}>Most edges</option><option value="from"${P.sort === 'from' ? ' selected' : ''}>Source path</option><option value="to"${P.sort === 'to' ? ' selected' : ''}>Target path</option></select>
+        <select id="esort" aria-label="Sort"><option value="count"${P.sort === 'count' ? ' selected' : ''}>Most imports</option><option value="from"${P.sort === 'from' ? ' selected' : ''}>Source path</option><option value="to"${P.sort === 'to' ? ' selected' : ''}>Target path</option></select>
       </div>
       <div class="note" style="margin:-4px 0 6px">Expand a row for every import and its line.</div>
       <div>${shown.map(rowHTML).join('')}</div>
@@ -1507,7 +1507,7 @@
     nav.innerHTML = views.map((v) => `<button type="button" data-view-lens="${v.lens}" title="${esc(v.title)} (key ${keyOf(v.lens)})">${esc(v.name)}</button>`).join('');
     // number keys follow the lens order (lensIds): list the More entries in that order, so the hints read 3, 4, 5
     $('moreLenses').innerHTML = MORE_LENSES.filter((m) => ids.indexOf(m.lens) >= 0).sort((a, b) => keyOf(a.lens) - keyOf(b.lens))
-      .map((m) => `<button type="button" class="mm-item" data-view-lens="${m.lens}"><span>${esc(m.name)}<small>${esc(m.sub)}</small></span><kbd>${keyOf(m.lens)}</kbd></button>`).join('');
+      .map((m) => `<button type="button" class="mm-item" data-view-lens="${m.lens}" title="${esc(m.sub)}"><span>${esc(m.name)}</span><kbd>${keyOf(m.lens)}</kbd></button>`).join('');
     nav.addEventListener('click', (ev) => { const b = ev.target.closest('[data-view-lens]'); if (b) goView(b.dataset.viewLens, true); });
     $('moreLenses').addEventListener('click', (ev) => { const b = ev.target.closest('[data-view-lens]'); if (b) { closeMore(); goView(b.dataset.viewLens, false); } });
     $('moreBtn').addEventListener('click', () => ($('moreMenu').hidden ? openMore() : closeMore()));

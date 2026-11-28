@@ -948,7 +948,7 @@
       if (ci != null) facts.push(`${plural(A.mutual[ci].cut.length, 'import')} to cut`);
       if (vs.length) facts.push(`${fmt(vs.length)} ${vs.length === 1 ? 'breaks' : 'break'} a repo rule`);
       h += head('dependency', `${esc(gname(a))} → ${esc(gname(b))}`, facts.join(' · '));
-      h += `<div class="actions"><button class="btn" data-act="ledges" data-a="${a}" data-b="${b}">All file edges</button></div>`;
+      h += `<div class="actions"><button class="btn" data-act="ledges" data-a="${a}" data-b="${b}">All imports</button></div>`;
       if (vs.length) h += `<h2>Imports that break a repo rule</h2>${cappedRows(vs, (v) => vrow(v.from, v.line, v.to, ruleTag(v.rule), true))}`;
       if (ci != null) {
         const m = A.mutual[ci];
