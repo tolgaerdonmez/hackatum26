@@ -33,6 +33,7 @@ npm run depgraph -- --help
 | `--history-months <n>` | Git history window for churn, hotspots, ownership and change coupling (default 12; `0` turns history off) |
 | `--seeds <n>` | Runs per algorithm for the [clustering cross-check](#clustering-cross-check) (default 10) |
 | `--no-clustering` | Skip the clustering cross-check (and the grouping drift) |
+| `--no-viewer` | Write only the JSON files and `features.suggested.yml`, no viewer (no `index.html`, JavaScript or CSS) |
 | `--drift-baseline <file>` | `drift.json` of an earlier build, for example of an older commit, to compare the [grouping drift](#grouping-drift) with |
 
 The output directory gets `graph.json`, `architecture.json`, `signals.json` (the [combined signals](#combined-signals-signalsjson)), `drift.json` (with clustering), `features.suggested.yml` and the viewer (`index.html`, `app.js`, `quality.js`, `lenses.js`, `arch.js`, `groupings.js`, `clusters.js`, `boxes.js`, `metrics.js`, `styles.css`, `cytoscape.min.js`, `graph-data.js`).
