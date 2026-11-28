@@ -8,7 +8,7 @@ import { normalise } from '../../arch-agent/src/analysis.ts';
 import * as T from '../../arch-agent/src/tools.ts';
 import { moduleOf, scopeFiles } from './graph.ts';
 import { CATEGORIES, INTENDED, validateItem, validateProposal, writeNotes, type NoteItem, type Proposal } from './notes.ts';
-import { ACTIONS, GAP_KINDS, MODULE_KINDS, SEVERITY, validateReference } from './reference.ts';
+import { ACTIONS, EXTERNAL_KINDS, GAP_KINDS, MODULE_KINDS, SEVERITY, validateReference } from './reference.ts';
 import { validateRanking } from './compare.ts';
 import { getRef, ROLE_TOOLS, type RefRun, type SessionState } from './state.ts';
 
@@ -229,6 +229,7 @@ export default function arcRefExtension(pi: any) {
             principles: Strs('the principles the design follows'),
             layers: Type.Array(Type.Object({ name: Str('layer'), responsibility: Str('what it holds'), may_depend_on: Strs('layers it may use') }), { description: 'layering inside a module' }),
             modules: Type.Array(MOD, { minItems: 1 }),
+            externals: Type.Array(Type.Object({ name: Str('external system, e.g. "PostgreSQL", "Kafka topics", "Google Cloud Datastore"'), kind: Lit(EXTERNAL_KINDS), purpose: Str('what the system is used for'), used_by: Strs('target modules that talk to it directly') }), { description: 'external systems the code runs against: datastores, message brokers, cloud and third-party services (not libraries)' }),
             rules: Type.Array(Type.Object({ id: Str('short id'), statement: Str('the rule'), kind: Str('dependency, layering, interface or placement'), rationale: Str('why') })),
             mapping: Type.Array(Type.Object({ current: Str('current module'), target: Strs('target module(s)'), action: Lit(ACTIONS), detail: Str('what moves where') })),
             gaps: Type.Array(Type.Object({

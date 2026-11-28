@@ -27,6 +27,7 @@ import { loadNotes, runFilter } from './filter.ts';
 import { forbiddenCurrentDeps, referenceMarkdown, type Reference } from './reference.ts';
 import { archLine, gapLine, loadArchRun, rankedMarkdown, rankItems, selectArch, toDepgraph } from './compare.ts';
 import { evalRun } from './eval.ts';
+import { score } from './score.ts';
 import { newSessionState, ROLE_TOOLS, type Ack, type Group, type RefRun, type Role } from './state.ts';
 
 const APP = path.resolve(import.meta.dirname, '..');
@@ -36,7 +37,7 @@ const { values: args } = parseArgs({
     args: argv,
     options: {
         graph: { type: 'string' }, repo: { type: 'string' }, ignore: { type: 'string' }, registry: { type: 'string' },
-        scope: { type: 'string', default: 'server' }, out: { type: 'string' }, 'arch-run': { type: 'string' }, goldens: { type: 'string' },
+        scope: { type: 'string', default: 'server' }, out: { type: 'string' }, 'arch-run': { type: 'string' }, goldens: { type: 'string' }, truth: { type: 'string' }, matches: { type: 'string' },
         'max-groups': { type: 'string', default: '15' }, reads: { type: 'string', default: '20' }, searches: { type: 'string', default: '12' },
         concurrency: { type: 'string', default: '15' }, 'keep-min': { type: 'string', default: '0.5' }, 'jev-concurrency': { type: 'string', default: '8' },
         model: { type: 'string', default: 'hackatum/gpt-6-luna' }, 'map-model': { type: 'string' }, 'reduce-model': { type: 'string' }, 'compare-model': { type: 'string' },
@@ -44,13 +45,14 @@ const { values: args } = parseArgs({
         'no-orchestrator': { type: 'boolean', default: false }, help: { type: 'boolean', default: false },
     },
 });
-const USAGE = 'usage: npm run arch-reference -- <run|map|filter|reduce|compare|eval> --graph <depgraph out dir> --out <run dir> [--arch-run <arch-agent run dir>]\n' +
+const USAGE = 'usage: npm run arch-reference -- <run|map|filter|reduce|compare|eval|score> --graph <depgraph out dir> --out <run dir> [--arch-run <arch-agent run dir>]\n' +
+    '  score --out <run dir> --truth <ground truth.json> --matches <judge matching.json>: dataset scores of reference.json\n' +
     '  --scope PART (server) --max-groups N (15) --reads N (20, scaled per group) --searches N (12) --concurrency N (15)\n' +
     '  --keep-min P (0.5) --jev-concurrency N (8) --model P/ID (hackatum/gpt-6-luna) --map-model/--reduce-model/--compare-model\n' +
     '  --budget-usd N (5, for all phases of the run directory together) --no-orchestrator (dispatch the deterministic partition)\n' +
     '  --registry FILE (analysis/rules/<repo>.yml) --goldens DIR (analysis/goldens/<repo>) --phoenix URL';
 const PHASES = ['map', 'filter', 'reduce', 'compare'];
-if (args.help || ![...PHASES, 'run', 'eval'].includes(command)) { console.log(USAGE); process.exit(args.help ? 0 : 2); }
+if (args.help || ![...PHASES, 'run', 'eval', 'score'].includes(command)) { console.log(USAGE); process.exit(args.help ? 0 : 2); }
 const num = (k: string, min: number) => { const v = Number((args as any)[k]); if (!Number.isFinite(v) || v < min) { console.error('--' + k + ' must be a number >= ' + min); process.exit(2); } return v; };
 
 const meta0 = args.out && existsSync(path.join(args.out, 'run.json')) ? JSON.parse(readFileSync(path.join(args.out, 'run.json'), 'utf8')) : null;
@@ -274,7 +276,14 @@ async function compare(run: RefRun, root: any) {
 
 const fns: Record<string, (run: RefRun, root: any) => Promise<Record<string, unknown>>> = { map, filter, reduce, compare };
 try {
-    if (command === 'eval') {
+    if (command === 'score') {
+        if (!args.truth || !args.matches) throw new Error('score needs --truth and --matches');
+        const truth = JSON.parse(readFileSync(args.truth, 'utf8')), matches = JSON.parse(readFileSync(args.matches, 'utf8'));
+        const ref = JSON.parse(readFileSync(path.join(outDir, 'reference.json'), 'utf8'));
+        const res = { truth: path.resolve(args.truth), matches: path.resolve(args.matches), inScope: score(truth, ref, matches), all: score(truth, ref, matches, false) };
+        writeFileSync(path.join(outDir, 'score.json'), JSON.stringify(res, null, 2) + '\n');
+        console.log(JSON.stringify(res.inScope, null, 2));
+    } else if (command === 'eval') {
         const res = evalRun(analysis, outDir, args['arch-run'] ?? runMeta().archRun, args.goldens ?? path.join(REPO_ROOT, 'analysis', 'goldens', analysis.repoName));
         writeFileSync(path.join(outDir, 'eval.json'), JSON.stringify(res, null, 2) + '\n');
         console.log(JSON.stringify(res.summary, null, 2));

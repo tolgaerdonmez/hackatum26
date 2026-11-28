@@ -6,7 +6,7 @@ import type { Analysis } from '../../arch-agent/src/analysis.ts';
 import { normalise } from '../../arch-agent/src/analysis.ts';
 import type { NoteItem } from './notes.ts';
 
-export const MODULE_KINDS = ['feature', 'shared-kernel', 'platform', 'integration', 'application'] as const;
+export const MODULE_KINDS = ['feature', 'shared-kernel', 'platform', 'integration', 'application', 'peripheral'] as const;
 export const ACTIONS = ['keep', 'split', 'merge', 'move-parts', 'rename', 'extract', 'dissolve'] as const;
 export const GAP_KINDS = ['boundary', 'dependency', 'placement', 'interface', 'duplication', 'layering', 'cycle'] as const;
 export const SEVERITY = ['high', 'medium', 'low'] as const;
@@ -19,8 +19,13 @@ export interface Gap {
     id: string; title: string; kind: (typeof GAP_KINDS)[number]; modules: string[]; current: string; target: string; fix: string;
     severity: (typeof SEVERITY)[number]; notes: string[]; locations: { path: string; start_line: number; end_line?: number }[];
 }
+export const EXTERNAL_KINDS = ['database', 'message-broker', 'cloud-service', 'external-service', 'identity-provider', 'file-storage', 'other'] as const;
+export interface External { name: string; kind: (typeof EXTERNAL_KINDS)[number]; purpose: string; used_by: string[] }
+
 export interface Reference {
     paradigm: string; summary: string; principles: string[];
+    /** External systems the code runs against (datastores, brokers, cloud and third-party services) and the target modules that use them. */
+    externals?: External[];
     layers: { name: string; responsibility: string; may_depend_on: string[] }[];
     modules: TargetModule[];
     rules: { id: string; statement: string; kind: string; rationale: string }[];
@@ -65,6 +70,11 @@ export function validateReference(a: Analysis, ref: any, current: string[], note
         if (bad.length) errors.push('module ' + m.name + ': may_depend_on names no other target module: ' + bad.join(', '));
         const badCur = (m.current ?? []).filter((c) => !current.includes(c));
         if (badCur.length) errors.push('module ' + m.name + ': current names unknown current modules: ' + badCur.join(', '));
+    }
+    for (const x of ref?.externals ?? []) {
+        if (names.has(x.name)) errors.push('external ' + x.name + ' has the name of a target module');
+        const bad = (x.used_by ?? []).filter((m: string) => !names.has(m));
+        if (bad.length || !(x.used_by ?? []).length) errors.push('external ' + x.name + ': used_by must name the target modules that use it' + (bad.length ? '; unknown: ' + bad.join(', ') : ''));
     }
     const cyc = findCycle(mods);
     if (cyc) errors.push('the target module dependencies have a cycle: ' + cyc.join(' -> ') + '; an optimal structure is acyclic (move the shared part into a module both depend on, or invert one direction through an interface)');
@@ -137,6 +147,10 @@ export function referenceMarkdown(ref: Reference, meta: { repo: string; commit: 
     }
     L.push('## Target modules', '', '| Module | Kind | Responsibility | Public interface | May depend on | From current |', '| --- | --- | --- | --- | --- | --- |');
     for (const m of ref.modules) L.push('| ' + [m.name, m.kind, m.responsibility, m.public_interface.join('; ') || '-', m.may_depend_on.join(', ') || '-', m.current.join(', ') || 'new'].map((x) => String(x).replace(/\|/g, '/')).join(' | ') + ' |');
+    if (ref.externals?.length) {
+        L.push('', '## External systems', '', '| System | Kind | Purpose | Used by |', '| --- | --- | --- | --- |');
+        for (const x of ref.externals) L.push('| ' + x.name + ' | ' + x.kind + ' | ' + x.purpose.replace(/\|/g, '/') + ' | ' + x.used_by.join(', ') + ' |');
+    }
     L.push('', '## Rules', '', ...ref.rules.map((r) => '- **' + r.id + '** (' + r.kind + '): ' + r.statement + ' ' + r.rationale), '');
     L.push('## Current to target', '', '| Current | Action | Target | Detail |', '| --- | --- | --- | --- |');
     for (const m of ref.mapping) L.push('| ' + m.current + ' | ' + m.action + ' | ' + m.target.join(', ') + ' | ' + m.detail.replace(/\|/g, '/') + ' |');

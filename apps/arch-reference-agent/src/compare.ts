@@ -9,7 +9,7 @@ import path from 'node:path';
 import type { Gap } from './reference.ts';
 
 export const IMPACT = { high: 3, medium: 2, low: 1 } as const;
-export const EFFORT = { small: 1, medium: 1.5, large: 2.5 } as const;
+export const EFFORT = { small: 1, medium: 1.25, large: 1.6 } as const;
 
 export interface ArchRun { dir: string; findings: any[]; verdicts: any | null; run: any | null }
 
@@ -22,10 +22,24 @@ export function loadArchRun(dir: string): ArchRun {
 
 const isReview = (f: any) => f.origin === 'review' || f.origin === 'agent-discovered';
 
-/** The arch-agent findings the compare agent sees: review findings and the best rule-check findings, by rank. */
+const moduleOfFinding = (f: any) => f.locations?.find((l: any) => l.module)?.module ?? '-';
+
+/** Takes up to n findings round-robin over modules (each module's best first, modules in order of their best finding), so
+ *  every module is represented, not only the large ones the global rank favours. Deterministic. */
+export function roundRobin(fs: any[], n: number): any[] {
+    const by = new Map<string, any[]>();
+    for (const f of fs) (by.get(moduleOfFinding(f)) ?? by.set(moduleOfFinding(f), []).get(moduleOfFinding(f))!).push(f);
+    const queues = [...by.values()];
+    const out: any[] = [];
+    for (let k = 0; out.length < n && queues.some((q) => q.length > k); k++) for (const q of queues) if (q[k] && out.length < n) out.push(q[k]);
+    return out;
+}
+
+/** The arch-agent findings the compare agent sees: review findings and the best rule-check findings, by rank, with a
+ *  per-module quota (round robin) so that every module's best findings are among them. */
 export function selectArch(findings: any[], maxReview = 60, maxRule = 40): any[] {
     const byRank = [...findings].filter((f) => !f.comment_only).sort((a, b) => (a.rank || 1e9) - (b.rank || 1e9) || a.id.localeCompare(b.id));
-    return [...byRank.filter(isReview).slice(0, maxReview), ...byRank.filter((f) => !isReview(f)).slice(0, maxRule)]
+    return [...roundRobin(byRank.filter(isReview), maxReview), ...roundRobin(byRank.filter((f) => !isReview(f)), maxRule)]
         .sort((a, b) => (a.rank || 1e9) - (b.rank || 1e9) || a.id.localeCompare(b.id));
 }
 
@@ -124,7 +138,7 @@ export function toDepgraph(cur: Curated[], arch: Map<string, any>): any[] {
 export function rankedMarkdown(cur: Curated[], dropped: { id: string; reason: string }[], meta: { repo: string; commit: string; model: string; archRun: string }): string {
     const L: string[] = [];
     const n = (s: string) => cur.filter((c) => c.source === s).length;
-    L.push('# Ranked findings of ' + meta.repo, '', 'Commit ' + meta.commit.slice(0, 10) + '. arch-agent findings (' + meta.archRun + ') compared with the reference architecture\'s gaps by the compare agent (' + meta.model + '). Impact, effort and confidence are the agent\'s; the rank is computed: score = impact (3/2/1) x (0.5 + 0.5 x confidence) x 1.25 when both sides found it / effort (1/1.5/2.5).', '');
+    L.push('# Ranked findings of ' + meta.repo, '', 'Commit ' + meta.commit.slice(0, 10) + '. arch-agent findings (' + meta.archRun + ') compared with the reference architecture\'s gaps by the compare agent (' + meta.model + '). Impact, effort and confidence are the agent\'s; the rank is computed: score = impact (3/2/1) x (0.5 + 0.5 x confidence) x 1.25 when both sides found it / effort (1/1.25/1.6).', '');
     L.push(cur.length + ' findings: ' + n('both') + ' from both sides, ' + n('arch-agent') + ' from arch-agent only, ' + n('reference') + ' from the reference architecture only.', '');
     L.push('| # | Finding | Source | Impact | Effort | Conf. | Where |', '| ---: | --- | --- | --- | --- | ---: | --- |');
     for (const c of cur) L.push('| ' + c.rank + ' | ' + c.title.replace(/\|/g, '/') + ' | ' + c.source + ' | ' + c.impact + ' | ' + c.effort + ' | ' + c.confidence.toFixed(2) + ' | ' + (c.locations[0] ? locText(c.locations[0]) : '-') + ' |');

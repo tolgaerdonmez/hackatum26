@@ -8,6 +8,7 @@ import type { Analysis } from '../../arch-agent/src/analysis.ts';
 import { evaluate, loadGoldens, type EvalFinding } from '../../arch-agent/src/goldens.ts';
 import { allItems } from './notes.ts';
 import { loadNotes } from './filter.ts';
+import { selectArch } from './compare.ts';
 
 const fromFindings = (fs: any[]): EvalFinding[] => fs.map((f) => ({ id: f.id, title: f.title, kind: f.kind, locations: (f.locations ?? []).map((l: any) => ({ path: l.path, start: l.start_line, end: l.end_line ?? l.start_line })) }));
 const fromNotes = (dir: string): EvalFinding[] => (existsSync(dir) ? loadNotes(dir).flatMap(allItems) : []).map((it) => ({ id: it.id, title: it.title, kind: it.category, locations: it.evidence.map((l) => ({ path: l.path, start: l.line, end: l.end_line ?? l.line })) }));
@@ -32,6 +33,8 @@ export function evalRun(a: Analysis, outDir: string, archRun: string | undefined
         const af = JSON.parse(readFileSync(path.join(archRun, 'findings.json'), 'utf8'));
         sets.archAgent = fromFindings(af);
         sets.archAgentReview = fromFindings(af.filter((f: any) => f.origin !== 'rule-check'));
+        // What the compare agent was shown (selectArch): the ceiling of the ranked list's arch-agent side.
+        sets.archAgentShown = fromFindings(selectArch(af));
     }
     const results: Record<string, any> = {};
     for (const [k, fs] of Object.entries(sets)) results[k] = evaluate(goldens, fs, moduleOf);

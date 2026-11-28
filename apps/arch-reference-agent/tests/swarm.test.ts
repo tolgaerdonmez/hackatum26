@@ -7,6 +7,7 @@ import { rankItems, toDepgraph, validateRanking } from '../src/compare.ts';
 import { parseJev, jevState } from '../src/filter.ts';
 import { newSessionState, ROLE_TOOLS } from '../src/state.ts';
 import { validateAgentFindings } from '../../depgraph/src/arch/agent.ts';
+import { score } from '../src/score.ts';
 
 const mod = (name: string, loc: number) => ({ name, files: Math.ceil(loc / 100), loc, layers: [['service', 1]] as [string, number][] });
 const graph = (n: number): ModuleGraph => ({
@@ -116,6 +117,7 @@ test('the curated ranking accounts for every gap and required finding, and its r
     assert.deepEqual(cur.map((c) => [c.rank, c.source]), [[1, 'both'], [2, 'arch-agent']]);
     assert.deepEqual(rankItems([...ok.items].reverse() as any, arch, gaps).map((c) => c.id), cur.map((c) => c.id));
     assert.equal(cur[0].score, +(3 * 0.9 * 1.25).toFixed(4));
+    assert.equal(cur[1].score, +(2 * 0.9 / 1.6).toFixed(4));
     assert.deepEqual(cur[0].locations.map((l) => l.path + ':' + l.start_line), ['src/quiz/QuizService.java:3', 'src/quiz/QuizService.java:12']);
     const refOnly = rankItems([item({ gap_ids: ['G1'] })] as any, arch, gaps);
     const out = toDepgraph([...cur, ...refOnly], arch);
@@ -130,4 +132,32 @@ test('Jev answers are parsed with cost and tokens; the state carries the note an
     const s = jevState({ id: 'x', group: 'g', category: 'dependency', module: 'quiz', title: 't', detail: 'd', from_module: 'quiz', to_module: 'exercise', intended: 'via_api', evidence: [{ path: 'a', line: 1, end_line: 3 }] }, ['quiz']);
     assert.deepEqual(s.evidence, ['a:1-3']);
     assert.equal(s.to, 'exercise');
+});
+
+test('dataset score: component recall, naming, edges and layer direction from a judge matching', () => {
+    const truth = { repo: 't', nodes: [{ id: 'UI', name: 'UI', description: '' }, { id: 'Logic', name: 'Logic', description: '' }, { id: 'Storage', name: 'Storage', description: '' }, { id: 'E2E', name: 'E2E', description: '', in_scope: false }],
+        edges: [{ from: 'UI', to: 'Logic' }, { from: 'Logic', to: 'Storage' }, { from: 'E2E', to: 'UI' }], layers: ['UI', 'Logic', 'Storage'] };
+    const ref = { modules: [{ name: 'web', may_depend_on: ['core'] }, { name: 'core', may_depend_on: ['persistence', 'web'] }, { name: 'persistence', may_depend_on: [] }, { name: 'util', may_depend_on: [] }] };
+    const m = { nodes: [{ gt: 'UI', matches: ['web'], naming: 'synonym' as const, reason: '' }, { gt: 'Logic', matches: ['core'], naming: 'different' as const, reason: '' }, { gt: 'Storage', matches: ['persistence'], naming: 'synonym' as const, reason: '' }] };
+    const s = score(truth, ref, m);
+    assert.equal(s.components, 3);
+    assert.equal(s.componentRecall, 1);
+    assert.equal(s.componentPrecision, 0.75);
+    assert.equal(s.naming, 0.333);
+    assert.deepEqual([s.edges.hit, s.edges.reference, s.edges.truth], [2, 3, 2]);
+    assert.deepEqual(s.edges.extra, ['Logic>UI']);
+    assert.deepEqual(s.layerDirection, { pairs: 3, correct: 2, score: 0.667, wrong: ['Logic>UI'] });
+    assert.equal(score(truth, ref, m, false).components, 4);
+});
+
+test('externals are matchable entities with edges from the modules that use them; selection covers every module', async () => {
+    const { entities } = await import('../src/score.ts');
+    const e = entities({ modules: [{ name: 'storage', may_depend_on: [] }], externals: [{ name: 'Datastore', used_by: ['storage'] }] });
+    assert.deepEqual(e.map((x) => x.name + ':' + x.may_depend_on.join(',')), ['storage:Datastore', 'Datastore:']);
+    const r: any = ref(); r.externals = [{ name: 'DB', kind: 'database', purpose: 'p', used_by: ['nobody'] }];
+    assert.match(validateReference(fakeAnalysis, r, ['core', 'exercise', 'quiz'], notes).join(), /unknown: nobody/);
+    const { selectArch } = await import('../src/compare.ts');
+    const f = (id: string, rank: number, module: string) => ({ id, rank, origin: 'review', locations: [{ module }] });
+    const sel = selectArch([f('a1', 1, 'a'), f('a2', 2, 'a'), f('a3', 3, 'a'), f('b1', 9, 'b')], 2, 0);
+    assert.deepEqual(sel.map((x) => x.id), ['a1', 'b1']);
 });
