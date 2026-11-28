@@ -31,7 +31,7 @@ python3 apps/pipeline/analyze.py /path/to/checkout
 | `--trace` | Write the [pipeline trace](../pipeline-replay/README.md) `trace.jsonl` (every stage and every step of the lint aggregator, depgraph, arch-agent and arch-reference-agent, under one run id), send its spans to Phoenix (`--phoenix URL`, default `http://localhost:6006`; `--no-phoenix`; `--project NAME`, default `hackatum26-pipeline`) and pack the replay page `replay/index.html`. Needs `npm ci` in `apps/pipeline-replay` for the export and the page |
 | `--verbose` | Also print every stage's output to stderr, as `[stage] line` |
 
-Clone with enough history for churn and hotspots (see [REFERENCE.md](../../REFERENCE.md)); `coverage.md` says when the clone is shallow.
+Clone with enough history for churn and hotspots (see [REFERENCE.md](../../REFERENCE.md)); `coverage.md` says when the clone's history is shorter than the analysed window.
 
 ## Stages
 

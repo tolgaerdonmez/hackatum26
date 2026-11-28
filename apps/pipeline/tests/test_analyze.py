@@ -49,6 +49,13 @@ class OutputTest(unittest.TestCase):
             self.assertTrue((Path(tmp) / "graph").is_dir())
 
 
+class HistoryTest(unittest.TestCase):
+    def test_only_a_history_shorter_than_the_window_counts(self):
+        self.assertFalse(analyze.history_truncated({"history": {"truncated": False}}))
+        self.assertTrue(analyze.history_truncated({"history": {"truncated": True}}))
+        self.assertTrue(analyze.history_truncated({"history": None}))
+
+
 class CoverageTest(unittest.TestCase):
     def test_unread_and_unlinted_files_leave_third_party_code_out(self):
         paths = ["a.gd", "b.gd", "thirdparty/c.gd", "s.glsl", "x.mm", "y.cpp"]
@@ -68,7 +75,7 @@ class CoverageTest(unittest.TestCase):
         config = {"ignore": "generated", "modules": None, "rules": None}
         text = "\n".join(analyze.gaps(rows, findings["runs"], config, {}, {}, True, None))
         for expected in ("ruff (baseline) skipped", "csharp: 1 files, but dependencies", "csharp: no linter",
-                         "nobody reviewed", "Shallow clone"):
+                         "nobody reviewed", "history is shorter"):
             self.assertIn(expected, text)
         self.assertNotIn("no PMD ruleset", text)
 

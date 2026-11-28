@@ -1,0 +1,21 @@
+# Modules of Godot (godotengine/godot), as its build splits it. Format: modules/README.md.
+source:
+  file: SConstruct
+  line: 1246
+  quote: "# Build subdirs, the build order is dependent on link order."
+note: >-
+  The build's top-level directories are modules; below modules/ and platform/ every engine module and every platform is
+  a module of its own. All of them are one part (engine), so their files are ranked against each other. Transcribed by
+  an agent on 2026-11-28; not yet reviewed by the team.
+# Shared kernel: everything builds on core/.
+shared: [core]
+modules:
+  - name: engine
+    scope: ["{core,servers,scene,editor,drivers,main}/**"]
+    module: '^(?<module>core|servers|scene|editor|drivers|main)/'
+  - name: engine
+    scope: ["modules/*/**"]
+    module: '^modules/(?<module>[^/]+)/'
+  - name: engine
+    scope: ["platform/*/**"]
+    module: '^platform/(?<module>[^/]+)/'

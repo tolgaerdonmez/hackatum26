@@ -1,0 +1,23 @@
+# Modules the webpack developers describe (webpack/webpack). Format: modules/README.md.
+source:
+  file: docs/architecture.md
+  line: 9
+  quote: "`lib/` — main source (CommonJS; JSDoc types). Its **root is the core**"
+note: >-
+  The modules are the directories directly below lib/, which the repository map lists one by one; files in the root of
+  lib/ are the module core. hot/, bin/, tooling/, setup/ and assembly/ are modules of their own. Test code belongs to
+  no module. Transcribed by an agent on 2026-11-28; not yet reviewed by the team.
+# Shared kernels: lib/util holds the helpers no subsystem owns, lib/errors every error class.
+shared: [util, errors]
+aliases:
+  lib: core
+modules:
+  - name: lib
+    scope: ["lib/*/**"]
+    module: '^lib/(?<module>[^/]+)/'
+  - name: lib
+    scope: ["lib/*"]
+    module: '^(?<module>lib)/'
+  - name: other
+    scope: ["{hot,bin,tooling,setup,assembly}/**"]
+    module: '^(?<module>hot|bin|tooling|setup|assembly)/'
