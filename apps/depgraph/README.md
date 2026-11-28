@@ -13,8 +13,9 @@ Needs Node.js with npm.
 ```sh
 cd apps/depgraph
 npm ci
-npm run depgraph -- ../../references/artemis --out out/artemis
-npm run depgraph -- ../../references/artemis --findings /tmp/lintagg-artemis/findings.json --out out/artemis
+ARTEMIS=/path/to/artemis   # the Artemis checkout listed in .references, see REFERENCE.md
+npm run depgraph -- "$ARTEMIS" --out out/artemis
+npm run depgraph -- "$ARTEMIS" --findings /tmp/lintagg-artemis/findings.json --out out/artemis
 npm run depgraph -- --help
 ```
 

@@ -1,3 +1,4 @@
+import subprocess
 import time
 import unittest
 from pathlib import Path
@@ -7,7 +8,34 @@ from lintagg.model import FileMetric, Finding, RunInfo, ScanResult, Target
 
 from .fixtures.presentation.synthetic import make_result
 
-ARTEMIS = Path(__file__).resolve().parents[3] / "references" / "artemis"
+
+def reference_checkout(url):
+    """Returns the local checkout of a reference repository listed in the main checkout's .references, or None.
+
+    Worktrees share the main checkout's clones (see REFERENCE.md), so relative lines resolve against the main checkout.
+    """
+    def git(*args, cwd=None):
+        result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+        return result.stdout.strip() if result.returncode == 0 else None
+
+    common = git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=Path(__file__).resolve().parent)
+    if not common:
+        return None
+    main = Path(common).parent
+    listing = main / ".references"
+    if not listing.is_file():
+        return None
+    for line in listing.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        path = main / line  # an absolute line replaces main
+        if path.is_dir() and git("remote", "get-url", "origin", cwd=path) == url:
+            return path
+    return None
+
+
+ARTEMIS = reference_checkout("https://github.com/ls1intum/Artemis.git")
 
 
 def finding(path, severity="warning", ruleset="baseline", backend="b", rule="r", is_test=False, line=1, category="style"):
@@ -42,7 +70,7 @@ class ModuleDetectionTest(unittest.TestCase):
         self.assertEqual(agg.module_mode, "depth 3")
         self.assertTrue(all(len(m.split("/")) <= 3 for m in agg.modules))
 
-    @unittest.skipUnless((ARTEMIS / "src").is_dir(), "references/artemis is not checked out")
+    @unittest.skipUnless(ARTEMIS and (ARTEMIS / "src").is_dir(), "no Artemis checkout in .references (see REFERENCE.md)")
     def test_artemis_modules(self):
         from lintagg.files import discover
 
