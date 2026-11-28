@@ -31,7 +31,8 @@ export interface FileNode {
 }
 
 /**
- * Non-feature buckets for files without a feature group, in rule order (the first matching rule wins).
+ * Non-feature buckets for files without a feature group, in display order; the rules that assign them, and the order
+ * they are tried in, are in src/groups/buckets.ts.
  * generated = carries a generated-code marker; templates = exercise / code templates; ci = CI and deployment;
  * config = configuration and resources (Liquibase, YAML, XML, properties); scripts = build and helper scripts;
  * docs = documentation; other = anything else.
