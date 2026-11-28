@@ -27,6 +27,7 @@ REFERENCE = ROOT / "apps" / "arch-reference-agent"
 REPLAY = ROOT / "apps" / "pipeline-replay"
 sys.path.insert(0, str(LINT / "src"))
 
+from lintagg import config as tnil_config  # noqa: E402
 from lintagg import ignore as ignore_file  # noqa: E402
 from lintagg import trace as pipeline_trace  # noqa: E402
 from lintagg.backends import REGISTRY, get_backends  # noqa: E402
@@ -129,16 +130,42 @@ def missing_programs(backends: List[str], which=shutil.which) -> Dict[str, str]:
     return out
 
 
-def configuration(slug: str, root: Path = ROOT) -> Dict[str, Optional[Path]]:
-    """The curated configuration files of a repository; None where nobody wrote one yet."""
-    candidates = {
+def config_dir(repo: Path, flag: Optional[str] = None, no_config: bool = False) -> Optional[Path]:
+    """The .tnil configuration directory of the run, found as the tools find it: ``--config`` if given, else
+    ``<repo>/.tnil`` when it exists; None with ``--no-config``."""
+    try:
+        found = tnil_config.find_config_dir(repo, flag, no_config)
+    except tnil_config.ConfigError as exc:
+        raise PipelineError(str(exc))
+    return found.resolve() if found else None
+
+
+def configuration(slug: str, root: Path = ROOT, directory: Optional[Path] = None) -> Dict[str, Optional[Path]]:
+    """The configuration files of a repository, per kind the file in the .tnil directory, else the curated file of
+    this repository chosen by name; None where neither exists."""
+    by_name = {
         "ignore": root / "analysis" / "ignore" / ("%s.yml" % slug),
         "modules": root / "apps" / "depgraph" / "modules" / ("%s.yml" % slug),
         "rules": root / "apps" / "depgraph" / "rules" / ("%s.yml" % slug),
         "features": root / "apps" / "depgraph" / "features" / ("%s.yml" % slug),
         "registry": root / "analysis" / "rules" / ("%s.yml" % slug),
     }
-    return {key: path if path.is_file() else None for key, path in candidates.items()}
+    out = {}  # type: Dict[str, Optional[Path]]
+    for key, path in by_name.items():
+        own = directory / ("%s.yml" % key) if directory else None
+        out[key] = own if own and own.is_file() else (path if path.is_file() else None)
+    return out
+
+
+def shown(path: Path, repo: Path) -> str:
+    """A configuration file as the coverage report and the manifest name it: relative to this repository or to the
+    analysed checkout, so that neither holds a path of this machine; absolute only for a directory outside both."""
+    for base in (ROOT, repo):
+        try:
+            return path.relative_to(base).as_posix()
+        except ValueError:
+            pass
+    return str(path)
 
 
 def count_sources(paths: List[str], extensions: Dict[str, str]) -> Dict[str, int]:
@@ -317,13 +344,21 @@ def analyse(args) -> int:
 
 
 def run_stages(args, root: Path, target, slug: str, out: Path, lint_mode: str, trace: Trace, phoenix: Optional[str]) -> int:
-    config = configuration(slug)
+    directory = config_dir(root, args.config, args.no_config)
+    config = configuration(slug, directory=directory)
+    # Files the tools find in the .tnil directory themselves; the others are passed as flags, as before.
+    in_dir = {key for key, path in config.items() if path and directory and path.parent == directory}
+    # The tools look up the directory as the pipeline did; only an explicit choice is passed on, so that their
+    # configuration echo keeps saying where the directory came from (config-dir or repo).
+    config_args = ["--config", str(directory)] if args.config else (["--no-config"] if args.no_config else [])
     echo = (lambda label: label) if args.verbose else (lambda label: None)
     stages = []  # type: List[dict]
     log("repository %s @ %s" % (slug, target.commit[:10]))
+    if directory:
+        log("config: %s%s" % (shown(directory, root), " (%s)" % ", ".join(sorted(in_dir)) if in_dir else ""))
     if args.review and not config["registry"]:
-        raise PipelineError("--review needs a rule registry at %s (derive one once with `npm run arch-agent -- rules`)"
-                            % (ROOT / "analysis" / "rules" / ("%s.yml" % slug)))
+        raise PipelineError("--review needs a rule registry at %s%s (derive one once with `npm run arch-agent -- rules`)"
+                            % (ROOT / "analysis" / "rules" / ("%s.yml" % slug), " or %s" % (directory / "registry.yml") if directory else ""))
     if args.review and not (AGENT / "node_modules").is_dir():
         raise PipelineError("--review needs arch-agent: run `npm ci` in %s" % AGENT)
     if args.reference and not (REFERENCE / "node_modules").is_dir():
@@ -340,6 +375,8 @@ def run_stages(args, root: Path, target, slug: str, out: Path, lint_mode: str, t
         proposal.proposals = [p for p in proposal.proposals if p.category not in UNSAFE_CATEGORIES]
         ignore.write_text(render(proposal, slug, target.commit), encoding="utf-8")
         log("ignore: no curated file, generated %s (review it)" % ignore)
+    # An ignore file of the .tnil directory reaches the tools through it; any other one is passed explicitly.
+    ignore_args = [] if "ignore" in in_dir else ["--ignore", str(ignore)]
     files, ignored = discover_with_ignored(root, (), ignore_file.load(ignore))
     left_out = dict(Counter(ignored.values()))
     languages = Counter(f.language for f in files)
@@ -370,8 +407,8 @@ def run_stages(args, root: Path, target, slug: str, out: Path, lint_mode: str, t
         with trace.stage("lint-aggregator", "lint-aggregator", {"backends": backends, "rulesets": "baseline,repo"}) as span:
             env = trace.child_env(span, dict(os.environ, PYTHONPATH=str(LINT / "src")))
             code = run([sys.executable, "-m", "lintagg", "scan", str(root), "--name", slug, "--backends", ",".join(backends),
-                        "--rulesets", "baseline,repo", "--ignore", str(ignore), "--out", str(out / "lint")], LINT, lint_log, env,
-                       echo("lint"))
+                        "--rulesets", "baseline,repo"] + ignore_args + config_args + ["--out", str(out / "lint")], LINT, lint_log,
+                       env, echo("lint"))
             span.result = {"exit_code": code}
         findings_file = out / "lint" / "findings.json"
         if not findings_file.is_file() or code not in (0, 1):
@@ -402,14 +439,14 @@ def run_stages(args, root: Path, target, slug: str, out: Path, lint_mode: str, t
 
     # 3. Dependency graph and viewer.
     log("[%d/%d] building the dependency graph" % (next(step), steps))
-    command = ["npm", "run", "depgraph", "--", str(root), "--name", slug, "--ignore", str(ignore), "--out", str(out / "graph"),
-               "--history-months", str(args.history_months)]
+    command = (["npm", "run", "depgraph", "--", str(root), "--name", slug] + ignore_args + config_args
+               + ["--out", str(out / "graph"), "--history-months", str(args.history_months)])
     if findings_file:
         command += ["--findings", str(findings_file)]
     if args.no_viewer:
         command += ["--no-viewer"]
     for key in ("modules", "rules", "features"):
-        if config[key]:
+        if config[key] and key not in in_dir:
             # Relative to depgraph, as in a manual run, so that graph.json holds no path of this machine.
             command += ["--" + key, config[key].relative_to(DEPGRAPH).as_posix()]
     graph_log = out / "logs" / "depgraph.log"
@@ -432,8 +469,9 @@ def run_stages(args, root: Path, target, slug: str, out: Path, lint_mode: str, t
         log("[%d/%d] %s" % (next(step), steps, "reviewing with arch-agent (%s, budget $%s)" % (args.model, args.budget_usd)
                             if args.review else "checking the architecture rules"))
         agent_log = out / "logs" / "arch-agent.log"
-        command_agent = ["npm", "run", "arch-agent", "--", "analyze", "--graph", str(out / "graph"), "--ignore", str(ignore),
-                         "--registry", str(config["registry"]), "--run-id", "pipeline", "--out", str(out / "agent")]
+        command_agent = (["npm", "run", "arch-agent", "--", "analyze", "--graph", str(out / "graph")] + ignore_args + config_args
+                         + ([] if "registry" in in_dir else ["--registry", str(config["registry"])])
+                         + ["--run-id", "pipeline", "--out", str(out / "agent")])
         if findings_file:
             command_agent += ["--lint", str(findings_file)]
         if args.review:
@@ -494,9 +532,10 @@ def run_stages(args, root: Path, target, slug: str, out: Path, lint_mode: str, t
         left_out["third-party, generated or minified by path"] = by_rule
     architecture = json.loads((out / "graph" / "architecture.json").read_text(encoding="utf-8"))
     truncated = history_truncated(architecture)
-    used = {k: (v.relative_to(ROOT).as_posix() if v else None) for k, v in config.items()}
+    used = {k: (shown(v, root) if v else None) for k, v in config.items()}
     if generated:
         used["ignore"] = "generated"
+    used["config_dir"] = shown(directory, root) if directory else None
     rows = coverage_rows(findings, graph, {b.name: b.languages for b in get_backends(list(REGISTRY))})
     missing = gaps(rows, findings["runs"], used, count_sources(kept, UNREAD_EXTENSIONS),
                    count_sources(kept, UNLINTED_EXTENSIONS), truncated, agent_gap)
@@ -532,6 +571,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("repo", help="path of a git checkout")
     parser.add_argument("--out", help="output directory (default apps/pipeline/out/<name>)")
     parser.add_argument("--name", help="repository name that picks the configuration (default: from the origin remote)")
+    config = parser.add_mutually_exclusive_group()
+    config.add_argument("--config", metavar="DIR", help=".tnil configuration directory for every tool "
+                        "(default <repo>/.tnil when it exists); its files win over the ones chosen by name")
+    config.add_argument("--no-config", action="store_true", help="use no .tnil directory, only the files chosen by name")
     parser.add_argument("--strict", action="store_true", help="stop when a linter of a detected language cannot run")
     parser.add_argument("--allow-partial", action="store_true", help="continue when a linter fails")
     lint = parser.add_mutually_exclusive_group()

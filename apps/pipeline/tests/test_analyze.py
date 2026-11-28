@@ -30,6 +30,36 @@ class SelectionTest(unittest.TestCase):
             self.assertIsNone(config["rules"])
 
 
+    def test_the_config_directory_wins_per_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "analysis" / "ignore").mkdir(parents=True)
+            (root / "analysis" / "ignore" / "shop.yml").write_text("version: 1\n")
+            (root / "analysis" / "rules").mkdir(parents=True)
+            (root / "analysis" / "rules" / "shop.yml").write_text("rules: []\n")
+            directory = root / "repo" / ".tnil"
+            directory.mkdir(parents=True)
+            (directory / "rules.yml").write_text("rules: []\n")
+            (directory / "registry.yml").write_text("rules: []\n")
+            config = analyze.configuration("shop", root, directory)
+            self.assertEqual(config["ignore"], root / "analysis" / "ignore" / "shop.yml")
+            self.assertEqual(config["rules"], directory / "rules.yml")
+            self.assertEqual(config["registry"], directory / "registry.yml")
+            self.assertEqual(analyze.shown(directory / "rules.yml", root / "repo"), ".tnil/rules.yml")
+
+    def test_the_config_directory_is_found_as_the_tools_find_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve()
+            self.assertIsNone(analyze.config_dir(repo))
+            (repo / ".tnil").mkdir()
+            self.assertEqual(analyze.config_dir(repo), repo / ".tnil")
+            self.assertIsNone(analyze.config_dir(repo, no_config=True))
+            (repo / "other").mkdir()
+            self.assertEqual(analyze.config_dir(repo, str(repo / "other")), repo / "other")
+            with self.assertRaises(analyze.PipelineError):
+                analyze.config_dir(repo, str(repo / "missing"))
+
+
 class OutputTest(unittest.TestCase):
     def test_a_run_replaces_its_own_results_only(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -91,6 +121,7 @@ class OptionsTest(unittest.TestCase):
         self.assertEqual(self.usage_error(["repo", "--no-lint", "--lint-findings", "f.json"]), 2)
         self.assertEqual(self.usage_error(["repo", "--budget-usd", "0"]), 2)
         self.assertEqual(self.usage_error(["repo", "--history-months", "-1"]), 2)
+        self.assertEqual(self.usage_error(["repo", "--config", "c", "--no-config"]), 2)
 
     def test_a_review_that_stopped_early_is_partial_only_with_its_findings(self):
         with tempfile.TemporaryDirectory() as tmp:

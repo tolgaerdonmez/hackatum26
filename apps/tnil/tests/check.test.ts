@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
@@ -175,6 +175,18 @@ describe('options', () => {
         assert.equal(r.stdout, 'TEXT 1,2,3 -\n');
     });
 
+    test('--config is resolved against the working directory and passed on, --no-config too', async () => {
+        mkdirSync(path.join(tmp, 'cfg'), { recursive: true });
+        const r = await run(['--config', 'cfg']);
+        assert.equal(r.code, 0);
+        assert.equal(r.analysis!.config, path.join(tmp, 'cfg'));
+        assert.equal(r.analysis!.noConfig, false);
+        const none = await run(['--no-config']);
+        assert.equal(none.analysis!.config, undefined);
+        assert.equal(none.analysis!.noConfig, true);
+        assert.equal((await run([])).analysis!.noConfig, false);
+    });
+
     test('--reference with --llm is passed on and reported', async () => {
         const r = await run(['--llm', '--reference']);
         assert.equal(r.code, 0);
@@ -210,6 +222,10 @@ describe('options', () => {
         ['--lint with --lint-findings', ['--lint', '--lint-findings', 'x.json']],
         ['--reference without --llm', ['--reference']],
         ['missing lint findings file', ['--lint-findings', 'nope.json']],
+        ['--config with --no-config', ['--config', '.', '--no-config']],
+        ['missing config directory', ['--config', 'no-such-dir']],
+        ['config is a file', ['--config', 'findings.json']],
+        ['empty config', ['--config', '']],
         ['missing directory', ['does-not-exist']],
         ['value for a boolean', ['--json=yes']],
     ];

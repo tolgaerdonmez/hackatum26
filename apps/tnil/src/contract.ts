@@ -48,6 +48,10 @@ export interface Analysis {
 export interface AnalysisOptions {
     directory: string;
     name?: string;
+    /** .tnil configuration directory for every tool (absolute); default `<root>/.tnil` when it exists. */
+    config?: string;
+    /** Use no .tnil directory, only the configuration files chosen by name. */
+    noConfig?: boolean;
     workDir?: string;
     viewer: boolean;
     lint: boolean;

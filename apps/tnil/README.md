@@ -19,7 +19,7 @@ cd ../tnil && npm ci && npm link    # puts tnil on PATH
 
 `npm link` creates `<npm prefix>/bin/tnil`, a symlink to [bin/tnil.mjs](bin/tnil.mjs), which loads the TypeScript sources through tsx; there is no build step.
 Without linking, run it as `npm run tnil -- <command>` in `apps/tnil`.
-`--lint` additionally needs Python with SSL and the programs of the linters (see the [pipeline's language table](../pipeline/README.md)), `--llm` needs `npm ci` in `apps/arch-agent`, a rule registry `analysis/rules/<name>.yml` and a model key (`CHECK24_LLM_API_KEY` for the default model).
+`--lint` additionally needs Python with SSL and the programs of the linters (see the [pipeline's language table](../pipeline/README.md)), `--llm` needs `npm ci` in `apps/arch-agent`, a rule registry (`analysis/rules/<name>.yml` or `registry.yml` in the `.tnil` directory) and a model key (`CHECK24_LLM_API_KEY` for the default model).
 `--reference` also needs `npm ci` in `apps/arch-reference-agent` and the Jev access of its filter phase (`TYPESAFE_API_KEY`).
 
 ## Usage
@@ -29,6 +29,7 @@ tnil check                         # the current checkout: the top finding, then
 tnil check path/to/repo --top 5    # the top five
 tnil check --json --no-preview     # machine-readable, returns at once
 tnil check src/server              # the whole checkout, findings inside src/server only
+tnil check --config ~/cfg/shop     # use that .tnil directory instead of <checkout>/.tnil
 tnil agent-skill --install         # writes .agents/skills/tnil/SKILL.md
 tnil help check                    # every option
 ```
@@ -60,6 +61,8 @@ Options of `check`:
 | `--budget-usd <n>` | `2` | Cost cap of each LLM stage (the review and the swarm each get it) |
 | `--history-months <n>` | `12` | Git history window; `0` turns history off |
 | `--name <name>` | from the `origin` remote | Name used to find the repository's configuration files |
+| `--config <dir>` | `<checkout>/.tnil` when it exists | [`.tnil` configuration directory](../depgraph/README.md) for every tool; its files win over the ones chosen by `--name` (see below) |
+| `--no-config` | off | Use no `.tnil` directory, only the files chosen by `--name` |
 | `--out <dir>` | `${XDG_CACHE_HOME:-~/.cache}/tnil/<name>-<hash>` | Working directory for the analysis files; tnil never writes into the analysed checkout |
 | `-v, --verbose` | off | Forward the output of the tools to stderr |
 | `-q, --quiet` | off | No progress lines on stderr |
@@ -68,6 +71,10 @@ Options of `check`:
 **Preview.** `--preview` forces it on; `--no-preview` and `--json` turn it off; it is off when `CI` is set to anything other than an empty string, `0` or `false`; otherwise it runs exactly when stdout is a terminal.
 So a pipe, a redirect, a git hook or a coding agent's shell gets a report that returns, never a blocking server; `check` says on stderr why the preview is off.
 The preview serves only the viewer's HTML, JavaScript and CSS (on `127.0.0.1` unless `--host` says otherwise), without the "Full report" page, and stops on Ctrl-C (exit code 0).
+
+**Configuration.** One `.tnil` directory applies to every tool of the run: `--config <dir>`, else `<checkout>/.tnil` when it exists, none with `--no-config`.
+Its `config.yml` sets the knobs of the lint aggregator, depgraph and arch-agent, and per kind its `ignore.yml`, `modules.yml`, `rules.yml`, `features.yml` and `registry.yml` win over this repository's file chosen by name (`analysis/ignore/<name>.yml`, `apps/depgraph/{modules,rules,features}/<name>.yml`, `analysis/rules/<name>.yml`); so `--llm` also works with a `registry.yml` in the directory.
+The group loader does not run. The [pipeline README](../pipeline/README.md) has the table; `coverage.md` in the working directory lists the files a run used.
 
 **Score.** A finding's score is depgraph's `activity x badness`, two percentiles within the repository, unchanged; the rank is its position in depgraph's Fix-first list, the same number the viewer's `#lens=arch&fix=<rank>` link opens.
 0.5 needs both percentiles at about 0.71, roughly the top 30% of the repository on both axes.

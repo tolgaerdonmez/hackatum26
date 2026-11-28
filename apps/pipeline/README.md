@@ -19,6 +19,8 @@ python3 apps/pipeline/analyze.py /path/to/checkout
 | `<repo>` | Git checkout to analyse |
 | `--out <dir>` | Output directory (default `apps/pipeline/out/<name>/`, git-ignored). It must be new, empty or from an earlier run, whose results are replaced |
 | `--name <name>` | Repository name that picks the configuration (default: from the `origin` remote, else the directory name) |
+| `--config <dir>` | [`.tnil` configuration directory](../depgraph/README.md) for every tool, instead of `<repo>/.tnil` (see [Configuration](#configuration)) |
+| `--no-config` | Use no `.tnil` directory, only the files chosen by name |
 | `--strict` | Stop when a linter of a detected language cannot run (for example `uvx` is missing for Python) |
 | `--allow-partial` | Continue when a linter fails (by default the run stops, so an incomplete result is never taken for a full one) |
 | `--no-lint` | Leave the linters out (no Java, `uvx` or network needed) |
@@ -32,6 +34,23 @@ python3 apps/pipeline/analyze.py /path/to/checkout
 | `--verbose` | Also print every stage's output to stderr, as `[stage] line` |
 
 Clone with enough history for churn and hotspots (see [REFERENCE.md](../../REFERENCE.md)); `coverage.md` says when the clone's history is shorter than the analysed window.
+
+## Configuration
+
+The run uses one `.tnil` configuration directory for all tools, found as they find it: `--config <dir>`, else `<repo>/.tnil` when it exists, none with `--no-config`.
+Its `config.yml` reaches the lint aggregator, depgraph and arch-agent, and per file kind (`ignore`, `modules`, `rules`, `features`, `registry`) the directory's `<kind>.yml` wins over this repository's file chosen by name:
+
+| Kind | File in the `.tnil` directory | Otherwise, by name |
+| --- | --- | --- |
+| ignore | `ignore.yml` | `analysis/ignore/<name>.yml`, else a generated `profile/ignore.yml` |
+| modules | `modules.yml` | `apps/depgraph/modules/<name>.yml` |
+| rules | `rules.yml` | `apps/depgraph/rules/<name>.yml` |
+| features | `features.yml` | `apps/depgraph/features/<name>.yml` |
+| registry | `registry.yml` | `analysis/rules/<name>.yml` |
+
+A file from the directory reaches the tools through `--config` (or their own lookup of `<repo>/.tnil`), so their configuration echo names its origin; a file by name is passed as an explicit flag.
+The group loader `group-loader.js` does not run, since the pipeline does not pass `--trust-config`.
+`coverage.md` and `manifest.json` list the directory (`config_dir`) and each file used, relative to this repository or to the checkout.
 
 ## Stages
 

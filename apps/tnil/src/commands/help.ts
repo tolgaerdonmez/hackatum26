@@ -33,7 +33,8 @@ The default run uses no LLM, no key and no network.
       --json               print the report as JSON; implies --no-preview unless --preview is given
       --lint               run the linters of the detected languages and feed their findings into the ranking
       --lint-findings <f>  use an existing lint findings.json instead of running the aggregator
-      --llm                run arch-agent's reviewers (needs analysis/rules/<name>.yml and a model key)
+      --llm                run arch-agent's reviewers (needs a model key and a rule registry:
+                           analysis/rules/<name>.yml or registry.yml in the .tnil directory)
       --reference          with --llm: also run the arch-reference-agent swarm, which designs the reference
                            architecture; its ranked fixes (with the reviewers' findings) feed Fix first
       --model <p/id>       model for --llm and --reference (default hackatum/gpt-6-luna, needs CHECK24_LLM_API_KEY)
@@ -41,6 +42,9 @@ The default run uses no LLM, no key and no network.
       --budget-usd <n>     cost cap of each LLM stage in US dollars (default 2)
       --history-months <n> git history window; 0 turns history off (default 12)
       --name <name>        name used to find the configuration files (default: from the origin remote)
+      --config <dir>       .tnil configuration directory for every tool (default <checkout>/.tnil when it
+                           exists); its files win over the ones chosen by --name
+      --no-config          use no .tnil directory, only the files chosen by --name
       --out <dir>          working directory for the analysis files
                            (default \${XDG_CACHE_HOME:-~/.cache}/tnil/<name>-<hash>)
   -v, --verbose            forward the output of the tools to stderr
