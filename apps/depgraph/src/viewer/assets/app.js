@@ -1099,7 +1099,7 @@
       <div class="note">${fmt(D.unresolved.internal)} imports did not resolve to a file of the repository (${fmt(D.unresolved.external)} more point outside it).</div>`;
     const cycleBody = cycles.map((c) => `<div class="cyc"><span class="note">${c.length} of ${NG} modules depend on each other</span><div class="chips">${c.map((g) => `<span class="chip" data-act="group" data-g="${g}">${esc(G[g].name)}</span>`).join('')}</div></div>`).join('');
     setPanel(`
-      <div class="head"><div><h1>Overview</h1>${D.repo.commit ? '<div class="sub">commit <code title="' + esc(D.repo.commit) + '">' + esc(D.repo.commit.slice(0, 8)) + '</code></div>' : ''}</div></div>
+      <div class="head"><div><h1>Overview</h1></div></div>
       <div class="stats s4">
         <div><div class="v">${fmt(NG)}</div><div class="k">modules</div></div>
         <div><div class="v">${fmt(T.files)}</div><div class="k">files</div></div>

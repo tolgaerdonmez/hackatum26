@@ -282,6 +282,8 @@
     // its tooltip gives the exact bounds of the five steps, so the legend stays one short line
     const fv = (x) => (st.metric === 'viol' ? fmt(x) : st.metric === 'churn' ? (S.view !== 'group' ? rate(x) : short(x)) : r2(x));
     const windowText = () => (H ? `last ${H.months} months` : 'no history');
+    // the sub line of the Fix first and Churn panels
+    const historyText = () => (H ? `Git history ${esc(H.since)} to ${esc(H.until)}` : 'No git history');
     function legendHTML() {
       const sc = scales(), groupScale = S.view !== 'group', churn = st.metric === 'churn';
       const s = groupScale ? sc.groups : unitSteps() || sc.files;
@@ -337,15 +339,27 @@
       const sub = [noDir ? '' : esc(ctx.shortDir(fDir[from], 60)), meta || ''].filter(Boolean).join(' · ');
       return `<div class="avrow"><div>${navFile(from)}${evLink(from, line, ':' + line)}${to != null ? ` <span class="tgt"><span class="arr">→</span> ${navFile(to)}</span>` : ''}</div>${sub ? `<div class="fp">${sub}</div>` : ''}</div>`;
     };
+    // the full path of a file as a link to its code; CSS cuts it at the start when it does not fit
+    const pathLink = (f) => {
+      const u = href(f, 0);
+      return `<a class="evl evp" data-act="aln"${u ? ` href="${esc(u)}" target="_blank" rel="noopener"` : ''} title="${esc(fPath[f])}"><bdi>${esc(fPath[f])}</bdi></a>`;
+    };
+    // where a landing row points: the item's own file (hotspot, coupling, misplaced file), else its first evidence line
+    function whereLink(it) {
+      if (it.file != null) return pathLink(it.file);
+      const v = it.at[0];
+      if (!v) return '';
+      return v.line > 1 ? evLink(v.from, v.line) : pathLink(v.from);
+    }
     const ruleTag = (ri) => (A.rules.length > 1 ? `<span style="color:${VIOL}">${esc(A.rules[ri].id)}</span>` : '');
     function fixCard(it, i) {
-      const v = it.at[0];
+      const where = whereLink(it);
       return `<div class="afcard" data-act="afix" data-i="${i}">
         <span class="rk">${i + 1}</span>
         <span class="aft"><span class="akind k-${it.kind}">${esc(KIND[it.kind] || it.kind)}</span>${esc(it.title)}</span>
         <span class="apri" title="Priority from 0 to 1 (activity × badness × reach)">${r2(it.score)}</span>
         <span class="afw">${esc(it.why)}</span>
-        ${v ? `<span class="afe">${evLink(v.from, v.line, v.line > 1 ? '' : ctx.shortDir(fDir[v.from], 60) + fBase[v.from])}</span>` : ''}
+        ${where ? `<span class="afe">${where}</span>` : ''}
       </div>`;
     }
     const fixCards = (pairs) => `<div class="afcards">${pairs.map((x) => fixCard(x.it, x.i)).join('')}</div>`;
@@ -374,14 +388,12 @@
       const counts = {};
       for (const it of A.fixFirst) counts[it.kind] = (counts[it.kind] || 0) + 1;
       const idx = order(), shown = idx.slice(0, st.fixLimit);
-      const H = A.history;
-      const range = H ? `history <span class="nw">${esc(H.since)} to ${esc(H.until)}</span>` : 'no git history';
-      let h = `<div class="lhead afhead"><h1>What to fix first</h1><div class="sub">${plural(A.fixFirst.length, 'item')} ranked by priority, alternating between kinds · ${range}</div></div>`;
+      let h = `<div class="lhead afhead"><h1>What to fix first</h1><div class="sub">${plural(A.fixFirst.length, 'item')} ranked by priority, alternating between kinds</div><div class="sub">${historyText()}</div></div>`;
       const hl = headlines();
       if (hl.length) h += `<div class="ahls">${hl.map((x) => `<div class="ahl k-${x.k}${st.kind === x.k ? ' on' : ''}" data-act="ahead" data-k="${x.k}" data-m="${x.m}" title="Show the ${esc(KIND[x.k])} items${x.m !== 'fix' ? ' and colour the graph by ' + esc(METRICS.find((m) => m.id === x.m).name) : ''}">${x.html}</div>`).join('')}</div>`;
       const chips = [`<button type="button" class="achip${st.kind ? '' : ' on'}" data-act="akind" data-k="" aria-pressed="${!st.kind}">All <small>${fmt(A.fixFirst.length)}</small></button>`]
         .concat(KIND_ORDER.filter((k) => counts[k]).map((k) => `<button type="button" class="achip k-${k}${st.kind === k ? ' on' : ''}" data-act="akind" data-k="${k}" aria-pressed="${st.kind === k}" title="${plural(counts[k], esc(KIND[k]).toLowerCase() + ' item')}">${esc(KIND[k])} <small>${fmt(counts[k])}</small></button>`));
-      h += `<div class="achips" role="group" aria-label="Filter Fix first by kind">${chips.join('')}</div>`;
+      h += `<div class="achips${chips.length > 5 ? ' many' : ''}" role="group" aria-label="Filter Fix first by kind">${chips.join('')}</div>`;
       h += shown.length ? `<div class="afcols" aria-hidden="true"><span>priority</span></div>` + fixCards(shown.map((i) => ({ it: A.fixFirst[i], i }))) : '<div class="emptyst ok">Nothing to fix first: no item passes the thresholds.</div>';
       if (idx.length > st.fixLimit) h += `<button class="btn showmore" data-act="aset" data-k="fixLimit" data-v="${st.fixLimit + 10}">Show ${fmt(Math.min(10, idx.length - st.fixLimit))} more</button>`;
       h += `<div class="afoot"><button type="button" class="linkbtn" data-act="areport">Full report</button></div>`;
@@ -454,7 +466,7 @@
     function churnPanel() {
       S.edgePanel = null;
       S.redraw = homePanel;
-      let h = `<div class="lhead afhead"><h1>Where does the code change most?</h1><div class="sub">${D.repo.commit ? '<code>' + esc(D.repo.commit.slice(0, 8)) + '</code> · ' : ''}changes from ${esc(H.since)} to ${esc(H.until)}</div></div>`;
+      let h = `<div class="lhead afhead"><h1>Where does the code change most?</h1><div class="sub">${historyText()}</div></div>`;
       h += `<div class="anote">The graph is coloured by churn. <button type="button" class="linkbtn" data-act="aset" data-k="metric" data-v="fix">← Back to Fix first</button></div>${shallowNote()}`;
       let lines = 0, added = 0, deleted = 0;
       for (let g = 0; g < K; g++) { lines += groupChurn[g]; added += groupAdded[g]; deleted += groupDeleted[g]; }
@@ -504,7 +516,7 @@
       // with the Churn colouring the module's churn and its most-changed files come first
       const churn = churnMode();
       let h = bannerHTML({ group: gi });
-      h += head('module', esc(G[gi].name), '');
+      h += head('module', esc(G[gi].name), plural(A.groups[gi].files, 'file'));
       h += `<div class="actions">${opened ? '<button class="btn" data-act="overview">← All modules</button>' : `<button class="btn primary" data-act="expand" data-g="${gi}">Open module</button>`}<button class="btn" data-act="lstruct" data-g="${gi}">Module details</button></div>`;
       if (churn) {
         const here = churnRank.filter((f) => fGroup[f] === gi);
@@ -927,12 +939,16 @@
       S.redraw = () => edgeEvidence(a, b);
       const banner = bannerHTML({ edge: [a, b] });
       let h = banner;
-      h += head('dependency', `${esc(gname(a))} → ${esc(gname(b))}`, '');
+      // the sub line says what the sections below hold, so their headings carry no count
+      const facts = [];
+      if (ci != null) facts.push(`${plural(A.mutual[ci].cut.length, 'import')} to cut`);
+      if (vs.length) facts.push(`${fmt(vs.length)} ${vs.length === 1 ? 'breaks' : 'break'} a repo rule`);
+      h += head('dependency', `${esc(gname(a))} → ${esc(gname(b))}`, facts.join(' · '));
       h += `<div class="actions"><button class="btn" data-act="ledges" data-a="${a}" data-b="${b}">All file edges</button></div>`;
-      if (vs.length) h += `<h2>Imports that break a repo rule <span>${fmt(vs.length)}</span></h2>${cappedRows(vs, (v) => vrow(v.from, v.line, v.to, ruleTag(v.rule), true))}`;
+      if (vs.length) h += `<h2>Imports that break a repo rule</h2>${cappedRows(vs, (v) => vrow(v.from, v.line, v.to, ruleTag(v.rule), true))}`;
       if (ci != null) {
         const m = A.mutual[ci];
-        h += `<h2>Imports to cut <span>${plural(m.cut.length, 'import')}</span></h2>`;
+        h += `<h2>Imports to cut</h2>`;
         // the banner of a traced cycle already says what the cut does
         if (!banner) h += `<div class="note">${esc(gname(m.a))} and ${esc(gname(m.b))} depend on each other (${fmt(m.cutFrom === m.a ? m.ab : m.ba)} imports this way, ${fmt(m.cutFrom === m.a ? m.ba : m.ab)} the other). Removing these imports breaks the cycle.</div>`;
         h += cappedRows(m.cut, (v) => vrow(v.from, v.line, v.to, '', true));
