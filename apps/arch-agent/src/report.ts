@@ -17,7 +17,7 @@ export function costSummary(run: RunState) {
     const t = totals(run);
     const byAgent: Record<string, any> = {};
     for (const c of run.llmCalls) {
-        const key = c.agent.startsWith('reviewer:') ? 'reviewers' : c.agent;
+        const key = c.agent.endsWith('(compaction)') ? 'compaction' : c.agent.startsWith('reviewer:') ? 'reviewers' : c.agent;
         const s = (byAgent[key] ??= { calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, totalTokens: 0, cost: 0, ms: 0 });
         s.calls++; s.input += c.input; s.output += c.output; s.cacheRead += c.cacheRead; s.cacheWrite += c.cacheWrite; s.reasoning += c.reasoning;
         s.totalTokens += c.totalTokens; s.cost += c.cost; s.ms += c.ms;
@@ -28,7 +28,7 @@ export function costSummary(run: RunState) {
         note: 'Cost is computed by pi from its model catalog prices (usage.cost), not billed amounts from the provider.',
         budget: run.budget, budgetExceeded: run.budgetExceeded ?? null,
         wallSeconds: Math.round((Date.now() - run.startedAt) / 1000),
-        total: t, byAgent, toolCalls, llmCalls: run.llmCalls,
+        total: t, byAgent, toolCalls, compactions: run.compactions ?? [], llmCalls: run.llmCalls,
     };
 }
 

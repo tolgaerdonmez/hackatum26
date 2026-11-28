@@ -64,6 +64,8 @@ export interface RunState {
     lint?: Map<string, LintFinding[]>;
     /** Reviewer session id -> the unit it covers. */
     units: Map<string, Unit>;
+    /** Context compactions (engine jev or built-in summary), in order. */
+    compactions: any[];
     /** Session id -> the span its agent span is parented to (reviewer sessions sit under the review phase span). */
     parentSpans: Map<string, any>;
     rejected: { at: string; errors: string[]; input: unknown }[];

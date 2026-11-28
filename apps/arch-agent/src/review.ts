@@ -10,7 +10,7 @@ import type { Analysis, FileRec } from './analysis.ts';
 import { fileWeight } from './coverage.ts';
 import type { RunState, Unit } from './run-state.ts';
 import { REVIEW_TOOLS } from './extension.ts';
-import { APP, newSession } from './session.ts';
+import { APP, newSession, type CompactionOptions } from './session.ts';
 
 /** Units of at most `maxLines` code lines: whole modules, large modules split by layer (and a large layer by path). */
 export function planUnits(a: Analysis, part: string, modules: string[] | null, maxLines = 12000): Unit[] {
@@ -73,7 +73,7 @@ function unitPrompt(run: RunState, u: Unit): string {
     ].join('\n');
 }
 
-export async function runReview(run: RunState, units: Unit[], opts: { runtime: any; model: any; thinking: string; concurrency: number; systemPrompt: string }) {
+export async function runReview(run: RunState, units: Unit[], opts: { runtime: any; model: any; thinking: string; concurrency: number; systemPrompt: string; compaction?: CompactionOptions }) {
     const tracer = trace.getTracer('arch-agent');
     const phase = tracer.startSpan('phase:review', { attributes: { 'openinference.span.kind': 'CHAIN', 'session.id': run.runId, 'input.value': `${units.length} units, coverage target ${run.coverageTarget}` } }, trace.setSpan(context.active(), run.rootSpan));
     const queue = [...units];
@@ -81,7 +81,7 @@ export async function runReview(run: RunState, units: Unit[], opts: { runtime: a
     const worker = async () => {
         for (let u = queue.shift(); u; u = queue.shift()) {
             if (run.budgetExceeded) { results.push({ unit: u.id, status: `skipped: ${run.budgetExceeded}`, followUps: 0 }); continue; }
-            const session = await newSession({ runtime: opts.runtime, model: opts.model, thinking: opts.thinking, systemPrompt: opts.systemPrompt, tools: REVIEW_TOOLS });
+            const session = await newSession({ runtime: opts.runtime, model: opts.model, thinking: opts.thinking, systemPrompt: opts.systemPrompt, tools: REVIEW_TOOLS, compaction: opts.compaction });
             const id = session.sessionId;
             run.units.set(id, u);
             run.sessions.set(id, { agent: `reviewer:${u.id}` });
