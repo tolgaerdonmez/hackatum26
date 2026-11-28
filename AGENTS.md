@@ -8,6 +8,18 @@ Instructions for every AI agent working in this repository (Claude Code, Codex, 
 This is a HackaTUM 2026 team repository for the CHECK24 challenge: analyze and judge the code quality of three large repositories, and deliver an interactive visualization plus a quality report for each.
 Read [docs/project/check24-challenge.md](docs/project/check24-challenge.md) before doing project work; it is the source of truth for the task and the judging criteria.
 
+## How we'll be judged
+
+From [docs/project/check24-challenge.md](docs/project/check24-challenge.md):
+
+- **Actionability:** Your report opens with the most important findings to fix first, not a list of 500 warnings.
+- **Traceability:** Click any finding and land on the part of the graph and the lines of code behind it.
+- **Understandability:** Someone new to the codebase sees its main modules and how they connect within minutes.
+- **Robustness:** Run it twice on the same repo, and the top findings stay (nearly) the same.
+- **Efficiency:** AI used wisely: only where a deterministic approach can't do the job.
+
+Check every design and PR against these five criteria.
+
 ## Layout
 
 | Path | Holds | Put new things here when |
