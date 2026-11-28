@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ViewerFindings } from '../findings.js';
-import type { Graph } from '../types.js';
+import type { ClusteringResult, DeclaredModules, Graph } from '../types.js';
 
 const KINDS = ['import', 'template', 'http'] as const;
 
@@ -12,9 +12,12 @@ const KINDS = ['import', 'template', 'http'] as const;
  * File paths and import specifiers are interned once; edges reference them by index.
  * The viewer (assets/app.js) decodes this into typed arrays at load; assets/quality.js analyses the findings block.
  * v2 added the optional `findings` block (present only when built with --findings); everything else is as in v1.
+ * v3 added the optional `clustering` block (as in graph.json; absent with --no-clustering) and the optional `modules`
+ * block (the developers' declared modules); `membership` and `file_module` arrays are aligned with `files`, which keep
+ * graph.json's file order.
  */
 export interface ViewerData {
-    v: 2;
+    v: 3;
     repo: Graph['repo'];
     totals: Graph['totals'];
     cycles: string[][];
@@ -26,6 +29,9 @@ export interface ViewerData {
     specs: string[];
     edges: { from: number[]; to: number[]; kind: number[]; line: number[]; spec: number[] };
     findings?: ViewerFindings;
+    clustering?: ClusteringResult;
+    /** The developers' declared modules: names, and per file the index into names (-1 = none). Absent without a modules file. */
+    modules?: { file: string; source: DeclaredModules['source']; note: string | null; names: string[]; file_module: number[] };
 }
 
 export function toViewerData(graph: Graph, findings?: ViewerFindings): ViewerData {
@@ -80,7 +86,7 @@ export function toViewerData(graph: Graph, findings?: ViewerFindings): ViewerDat
     for (const u of graph.unresolved) if (u.external) external++;
 
     return {
-        v: 2,
+        v: 3,
         repo: graph.repo,
         totals: graph.totals,
         cycles: graph.cycles,
@@ -92,7 +98,14 @@ export function toViewerData(graph: Graph, findings?: ViewerFindings): ViewerDat
         specs,
         edges,
         ...(findings ? { findings } : {}),
+        ...(graph.clustering ? { clustering: graph.clustering } : {}),
+        ...(graph.modules ? { modules: viewerModules(graph.modules) } : {}),
     };
+}
+
+function viewerModules(m: NonNullable<Graph['modules']>): NonNullable<ViewerData['modules']> {
+    const index = new Map(m.modules.map((name, i) => [name, i]));
+    return { file: m.file, source: m.source, note: m.note, names: m.modules, file_module: m.assignment.map((name) => (name === null ? -1 : index.get(name)!)) };
 }
 
 function assetsDir(): string {

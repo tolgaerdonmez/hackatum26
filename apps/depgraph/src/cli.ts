@@ -7,6 +7,8 @@ import { extractImports } from './imports/index.js';
 import { buildGroups, suggestFeatures } from './groups/index.js';
 import { emitViewer } from './viewer/emit.js';
 import { joinFindings, readFindings, type JoinResult } from './findings.js';
+import { compareClusterings, DEFAULT_SEEDS } from './clustering/index.js';
+import { assignModules, validateModules } from './modules.js';
 import type { FeaturesFile, Graph, Loc } from './types.js';
 
 const USAGE = `Usage: npm run depgraph -- <repo> [options]
@@ -20,18 +22,22 @@ Arguments:
 Options:
   --out <dir>          Output directory (default: out/<repo name>)
   --features <file>    Declared feature groups, YAML (default: features/<repo name>.yml if it exists)
+  --modules <file>     The developers' declared modules, YAML (default: modules/<repo name>.yml if it exists)
   --findings <file>    findings.json of the lint aggregator; adds the findings layer to the viewer
+  --seeds <n>          Louvain/Leiden runs per algorithm for the clustering cross-check (default ${DEFAULT_SEEDS})
+  --no-clustering      Skip comparing the feature groups with Louvain/Leiden groupings
   -h, --help           Show this help
 `;
 
-interface Options { repo: string; out?: string; features?: string; findings?: string }
+interface Options { repo: string; out?: string; features?: string; modules?: string; findings?: string; seeds?: string; noClustering?: boolean }
 
 function parseArgs(argv: string[]): Options {
     const opts: Partial<Options> = {};
-    const valued = new Set(['out', 'features', 'findings']);
+    const valued = new Set(['out', 'features', 'modules', 'findings', 'seeds']);
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         if (a === '-h' || a === '--help') { process.stdout.write(USAGE); process.exit(0); }
+        if (a === '--no-clustering') { opts.noClustering = true; continue; }
         if (a.startsWith('--')) {
             const [name, inline] = a.slice(2).split(/=(.*)/s, 2);
             if (!valued.has(name)) fail(`unknown option --${name}`);
@@ -56,6 +62,14 @@ const name = path.basename(repoRoot);
 const outDir = path.resolve(opts.out ?? path.join('out', name));
 const featuresPath = opts.features ?? path.join('features', `${name}.yml`);
 if (opts.features && !existsSync(featuresPath)) fail(`features file not found: ${featuresPath}`);
+const modulesPath = opts.modules ?? path.join('modules', `${name}.yml`);
+if (opts.modules && !existsSync(modulesPath)) fail(`modules file not found: ${modulesPath}`);
+let modulesSpec: ReturnType<typeof validateModules> | undefined;
+if (existsSync(modulesPath)) {
+    try { modulesSpec = validateModules(parseYaml(readFileSync(modulesPath, 'utf8'))); } catch (e) { fail(`${modulesPath}: ${(e as Error).message}`); }
+}
+const seeds = opts.seeds === undefined ? DEFAULT_SEEDS : Number(opts.seeds);
+if (!Number.isInteger(seeds) || seeds < 1) fail(`--seeds needs a positive integer, got ${opts.seeds}`);
 let lint: ReturnType<typeof readFindings> | undefined;
 if (opts.findings) {
     try { lint = readFindings(path.resolve(opts.findings)); } catch (e) { fail((e as Error).message); }
@@ -82,6 +96,8 @@ let commit: string | null = null;
 try { commit = execFileSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD']).toString().trim(); } catch { /* not a git repo */ }
 
 const graph: Graph = { repo: { name, root: repoRoot, commit }, files, edges, unresolved, ...grouped, totals };
+if (modulesSpec) graph.modules = assignModules(files, modulesSpec, modulesPath);
+if (!opts.noClustering) graph.clustering = time('clustering', () => compareClusterings(graph, { seeds }));
 mkdirSync(outDir, { recursive: true });
 writeFileSync(path.join(outDir, 'graph.json'), JSON.stringify(graph));
 writeFileSync(path.join(outDir, 'features.suggested.yml'), toYaml(suggestFeatures(grouped.groups, grouped.unassigned)));
@@ -98,4 +114,13 @@ if (joined) {
     const notAnalysed = b.coverage.filter((c) => c === 0).length;
     console.log(`findings: ${joined.attached} attached to ${joined.attachedFiles} files, ${u.findings} unmatched (${u.files} files)${u.top.length ? `, e.g. ${u.top.slice(0, 3).map((t) => `${t.path} (${t.count})`).join(', ')}` : ''}; ${notAnalysed} of ${files.length} files not analysed by any backend`);
 }
+if (graph.clustering) {
+    const c = graph.clustering;
+    const parts = c.algorithms.map((a) => a.status === 'ok'
+        ? `${a.algorithm} ${a.clusters} clusters, NMI ${a.vsGroups.nmi!.mean.toFixed(2)}, seed-to-seed ARI ${a.stability ? a.stability.ari.mean.toFixed(2) : '-'}`
+        : `${a.algorithm} ${a.status}: ${a.reason}`);
+    console.log(`clustering: ${c.graph.nodes} files, ${c.groups.count} groups (modularity ${c.groups.modularity.toFixed(2)}); ${parts.join('; ')}`);
+    console.log(`groupings: ${c.pairs.map((p) => `${p.a}~${p.b} NMI ${p.nmi.toFixed(2)} ARI ${p.ari.toFixed(2)}`).join(', ')}`);
+}
+if (graph.modules) console.log(`modules: ${graph.modules.modules.length} declared modules, ${graph.modules.assigned} of ${files.length} files assigned (${modulesPath})`);
 console.log(`viewer: ${path.join(outDir, 'index.html')}`);

@@ -591,3 +591,46 @@ details.rulegrp[open] .rn { color: var(--text); }
 .fn small.cnt { color: var(--faint); font-weight: 400; font-size: 11px; margin-left: 4px; }
 .impo { margin: 4px 0 2px; }
 .panel [role="button"]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 5px; }
+
+/* ---------- clustering cross-check (clusters.js) ---------- */
+table.cltab td .rng { display: block; color: var(--faint); font-size: 10.5px; white-space: nowrap; }
+table.cltab td.l { text-align: left; }
+table.t tr.on td { background: var(--accent-soft); }
+.seg.clseg { margin: 14px 0 2px; }
+.seg.clseg button { padding: 4px 12px; color: var(--muted); }
+.list .it .minis { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px; margin: 1px 0 3px; }
+.mini { font-size: 11px; color: var(--muted); background: var(--raise-2); border-radius: 8px; padding: 0 6px; }
+.mini.more { color: var(--faint); }
+.chip.cl { font-family: var(--mono); font-size: 11.5px; }
+.clrow { color: var(--muted); margin: 6px 0; line-height: 1.9; }
+.clrow b { color: var(--text); font-weight: 600; }
+button.ghost.on { color: var(--text); border-color: var(--accent); box-shadow: inset 0 -2px 0 var(--accent); }
+.clsw { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+.clsw.none { background: #15181c; border: 1px dashed #4a525d; }
+.clsw.big { width: 16px; height: 16px; margin-right: 10px; flex: none; }
+.clexplain { color: var(--muted); line-height: 1.55; margin: 10px 0 12px; }
+.list .it .stack, .stack.wide { grid-column: 1 / -1; display: flex; height: 6px; border-radius: 3px; overflow: hidden; background: var(--line); }
+.stack.wide { margin-top: 6px; height: 8px; }
+.stack i { display: block; height: 100%; }
+.legend .li small { color: var(--faint); margin-left: 3px; }
+.legend .li.note { color: var(--faint); flex-basis: 100%; white-space: normal; }
+.legend .li .clsw { margin-right: 0; }
+.clpick { display: flex; align-items: center; gap: 10px; margin: 10px 0 4px; flex-wrap: wrap; }
+.clpick > span { color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; min-width: 54px; }
+.clpick .seg.clseg { margin: 0; }
+.clmatrix { overflow-x: auto; margin: 10px 0 4px; border: 1px solid var(--line); border-radius: 6px; }
+.clmatrix table { border-collapse: collapse; font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.clmatrix th, .clmatrix td { border: 1px solid #1d2229; padding: 0; }
+.clmatrix th.corner { font-weight: 400; color: var(--faint); text-align: left; padding: 4px 6px; vertical-align: bottom; min-width: 120px; font-size: 10px; }
+.clmatrix th.vh { height: 96px; width: 28px; min-width: 28px; vertical-align: bottom; font-weight: 400; color: var(--muted); }
+.clmatrix th.vh span { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; display: inline-block; padding: 4px 0; max-height: 90px; overflow: hidden; text-overflow: ellipsis; }
+.clmatrix th.vh .clsw { display: block; margin: 2px auto 4px; width: 8px; height: 8px; }
+.clmatrix th.rh { text-align: left; font-weight: 400; color: var(--text); padding: 2px 6px; white-space: nowrap; cursor: pointer; max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.clmatrix th.rh small { color: var(--faint); margin-left: 6px; }
+.clmatrix th.rh:hover { background: var(--raise); }
+.clmatrix td { width: 28px; min-width: 28px; height: 20px; text-align: center; color: #eef3fa; }
+.clmatrix td.cell { cursor: pointer; }
+.clmatrix td.cell:hover { outline: 1px solid #ffffff; outline-offset: -1px; }
+.clmatrix td.best { box-shadow: inset 0 0 0 1.5px #f2f4f7; }
+.clmatrix td.z { background: transparent; }
+table.cltab td.l { text-align: left; }
