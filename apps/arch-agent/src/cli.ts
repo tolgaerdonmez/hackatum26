@@ -32,6 +32,7 @@ const { values: args } = parseArgs({
         model: { type: 'string', default: 'hackatum/gpt-6-luna' }, thinking: { type: 'string' },
         coverage: { type: 'string', default: '0.4' }, concurrency: { type: 'string', default: '6' }, 'unit-lines': { type: 'string', default: '12000' },
         'no-review': { type: 'boolean', default: false }, write: { type: 'boolean', default: false },
+        'compact-at': { type: 'string', default: '0' }, 'keep-recent': { type: 'string', default: '12000' },
         run: { type: 'string', multiple: true }, goldens: { type: 'string' },
         phoenix: { type: 'string', default: process.env.PHOENIX_COLLECTOR_ENDPOINT ?? 'http://localhost:6006' },
         help: { type: 'boolean', default: false },
@@ -58,6 +59,9 @@ eval      score analyze runs against analysis/goldens/<repo>/ (recall, serious-i
   --concurrency N      reviewers at a time (default 6)
   --unit-lines N       largest unit in code lines before a module is split (default 12000)
   --no-review          analyze: deterministic checks only
+  --compact-at N       compact a session's context once it passes N tokens, with Jev deciding what to drop
+                       (fast-jev-compaction-pi; needs TYPESAFE_API_KEY, else pi's summary on the same model); 0 = off (default)
+  --keep-recent N      tokens of the newest context a compaction keeps untouched (default 12000)
   --model P/ID         pi model (default hackatum/gpt-6-luna, CHECK24 key from cylinder)
   --thinking LEVEL     off..max (default: high for rules, medium for reviewers)
   --budget-usd N       stop when the LLM cost reaches N dollars (default 2)
@@ -82,8 +86,10 @@ const run: RunState = {
     mode: command === 'rules' ? 'rules' : 'review', runId, outDir, analysis, scope: scopeText, startedAt: Date.now(),
     budget: { usd: Number(args['budget-usd']), tokens: Number(args['budget-tokens']) },
     evidence: new Map(), styles: [], rules: [], findings: [], rejected: [], llmCalls: [], sessions: new Map(), openSubagentSpans: [],
-    ruleResults: [], coverageTarget: Number(args.coverage), units: new Map(), parentSpans: new Map(),
+    ruleResults: [], coverageTarget: Number(args.coverage), units: new Map(), parentSpans: new Map(), compactions: [],
 };
+const compaction = { compactAt: Number(args['compact-at']), keepRecent: Number(args['keep-recent']) };
+if (compaction.compactAt > 0 && !process.env.TYPESAFE_API_KEY) console.log("warning: --compact-at without TYPESAFE_API_KEY: compactions use pi's built-in summary on the session model");
 setRun(run);
 
 const tracing = initTracing({ endpoint: args.phoenix });
@@ -103,7 +109,7 @@ try {
     console.error(e);
 } finally {
     if (run.budgetExceeded) status = `stopped: ${run.budgetExceeded}`;
-    writeReport(run, { status, ...extra });
+    writeReport(run, { status, compaction: compaction.compactAt > 0 ? { ...compaction, events: run.compactions.length, byEngine: run.compactions.reduce((m: any, c: any) => ((m[c.engine] = (m[c.engine] ?? 0) + 1), m), {}) } : null, ...extra });
     const c = costSummary(run);
     rootSpan.setAttributes({ 'output.value': `${status}; ${run.findings.length} findings`, 'arch.tokens_total': c.total.totalTokens, 'arch.cost_total': c.total.cost, 'arch.llm_calls': c.total.calls, 'arch.status': status });
     rootSpan.end();
@@ -117,7 +123,7 @@ async function deriveRules() {
     const { runtime, model } = await modelRuntime(args.model!);
     const system = prompt('rules.md').replaceAll('{{scope}}', scopeText).replaceAll('{{budget}}', `$${run.budget.usd}`)
         .replaceAll('{{rubric}}', readFileSync(path.join(APP, 'rubric', 'styles.md'), 'utf8'));
-    const session = await newSession({ runtime, model, thinking: args.thinking ?? 'high', systemPrompt: system, tools: RULES_TOOLS });
+    const session = await newSession({ runtime, model, thinking: args.thinking ?? 'high', systemPrompt: system, tools: RULES_TOOLS, compaction });
     run.rootSessionId = session.sessionId;
     run.sessions.set(session.sessionId, { agent: 'rule-deriver' });
     session.subscribe((e: any) => { if (e.type === 'tool_execution_start') console.log(`  [rules] ${e.toolName} ${JSON.stringify(e.args).slice(0, 140)}`); });
@@ -157,7 +163,7 @@ async function analyze() {
     const { runtime, model } = await modelRuntime(args.model!);
     const registryText = run.registry.rules.map((r) => `- ${r.id} [${r.kind}, ${r.origin}]: ${r.statement}${r.review ? ` Review: ${r.review}` : ''}${r.except_from?.length ? ` Exempt: ${r.except_from.join(', ')}` : ''}`).join('\n');
     const system = prompt('reviewer.md').replaceAll('{{repo}}', analysis.repoName).replaceAll('{{registry}}', `Styles: ${run.registry.styles.map((s) => `${s.name} (${s.part})`).join('; ')}\n\n${registryText}`);
-    extra.review = await runReview(run, units, { runtime, model, thinking: args.thinking ?? 'medium', concurrency: Number(args.concurrency), systemPrompt: system });
+    extra.review = await runReview(run, units, { runtime, model, thinking: args.thinking ?? 'medium', concurrency: Number(args.concurrency), systemPrompt: system, compaction });
     for (const k of [...run.units.keys()]) if (k.startsWith('planned:') && [...run.units.values()].filter((u) => u.id === run.units.get(k)!.id).length > 1) run.units.delete(k);
 }
 

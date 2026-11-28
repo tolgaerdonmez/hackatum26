@@ -11,6 +11,11 @@ import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager
 import archAgentExtension from './extension.ts';
 import tracingExtension from './tracing-extension.ts';
 import check24Providers, { CHECK24_ENV } from './providers.ts';
+// Jev-guided verbatim compaction (fast-jev-compaction-pi, pinned): when pi compacts, Jev decides which old tool calls and
+// results to drop or truncate; everything kept stays verbatim. Needs TYPESAFE_API_KEY; when Jev declines or fails, pi's
+// built-in summary runs on the session's own model (the CHECK24 endpoint). Settings: .pi/fast-jev-compaction.json.
+import fastJevCompaction from 'fast-jev-compaction-pi';
+import { getRun } from './run-state.ts';
 
 export const APP = path.resolve(import.meta.dirname, '..');
 const AGENT_DIR = path.join(APP, '.pi-agent');
@@ -43,13 +48,18 @@ export async function modelRuntime(modelId: string) {
     return { runtime, model };
 }
 
-export async function newSession(opts: { runtime: any; model: any; thinking: string; systemPrompt: string; tools: string[] }) {
+/** Compaction settings: compactAt > 0 compacts once the context passes that many tokens, keeping keepRecent tokens verbatim. */
+export interface CompactionOptions { compactAt: number; keepRecent: number }
+
+export async function newSession(opts: { runtime: any; model: any; thinking: string; systemPrompt: string; tools: string[]; compaction?: CompactionOptions }) {
     const settingsManager = SettingsManager.create(APP, AGENT_DIR, { projectTrusted: true });
-    settingsManager.applyOverrides({ compaction: { enabled: false } } as any);
+    const c = opts.compaction;
+    const on = !!c && c.compactAt > 0 && c.compactAt < opts.model.contextWindow;
+    settingsManager.applyOverrides({ compaction: on ? { enabled: true, reserveTokens: opts.model.contextWindow - c!.compactAt, keepRecentTokens: c!.keepRecent } : { enabled: false } } as any);
     const resourceLoader = new DefaultResourceLoader({
         cwd: APP, agentDir: AGENT_DIR, settingsManager,
         noContextFiles: true, noSkills: true, noPromptTemplates: true, noExtensions: true,
-        extensionFactories: [check24Providers, archAgentExtension, tracingExtension],
+        extensionFactories: [check24Providers, archAgentExtension, tracingExtension, ...(on ? [fastJevCompaction as any] : [])],
         systemPrompt: opts.systemPrompt,
     });
     await resourceLoader.reload({ resolveProjectTrust: async () => true });
@@ -60,5 +70,35 @@ export async function newSession(opts: { runtime: any; model: any; thinking: str
         resourceLoader, settingsManager, sessionManager: SessionManager.inMemory(APP), tools: opts.tools,
     });
     await (session as any).bindExtensions?.({});
+    // createAgentSession reloads settings from disk, so the compaction settings are applied to the session's own manager.
+    const sm = (session as any).settingsManager ?? settingsManager;
+    sm.applyOverrides({ compaction: on ? { enabled: true, reserveTokens: opts.model.contextWindow - c!.compactAt, keepRecentTokens: c!.keepRecent } : { enabled: false } });
+    const got = sm.getCompactionSettings(opts.model);
+    if (got.enabled !== on || (on && got.reserveTokens !== opts.model.contextWindow - c!.compactAt)) throw new Error(`compaction settings did not apply: ${JSON.stringify(got)}`);
+    if (on) session.subscribe((e: any) => { if (e.type === 'compaction_end') recordCompaction(session.sessionId, e); });
     return session;
+}
+
+/** Jev's catalogue price per 1M input tokens (jev-axi config, 2026-11-28); output is free. */
+const JEV_INPUT_PER_M = 0.042;
+
+/** Records one compaction: which engine ran, the context before and after, and its cost (Jev or the built-in summary). */
+function recordCompaction(sessionId: string, e: any) {
+    const run = getRun();
+    const r = e.result ?? {};
+    const jev = r.details?.fastJev;
+    const agent = run.sessions.get(sessionId)?.agent ?? 'unknown';
+    const u = r.usage ?? {};
+    const entry = {
+        sessionId, agent, reason: e.reason, aborted: !!e.aborted, engine: jev ? 'jev' : e.aborted || !r.summary ? 'none' : 'builtin-summary',
+        tokensBefore: r.tokensBefore ?? null, estimatedTokensAfter: r.estimatedTokensAfter ?? null,
+        stats: jev?.stats ?? null, usage: { input: u.input ?? 0, output: u.output ?? 0 }, at: new Date().toISOString(),
+    };
+    run.compactions.push(entry);
+    if (u.input || u.output) {
+        const cost = jev ? ((u.input ?? 0) * JEV_INPUT_PER_M) / 1e6 : (u.cost?.total ?? 0);
+        run.llmCalls.push({ sessionId, agent: `${agent} (compaction)`, model: jev ? 'typesafe/jev-latest' : 'compaction-summary', input: u.input ?? 0, output: u.output ?? 0,
+            cacheRead: u.cacheRead ?? 0, cacheWrite: u.cacheWrite ?? 0, reasoning: 0, totalTokens: u.totalTokens ?? (u.input ?? 0) + (u.output ?? 0), cost, ms: 0, at: entry.at });
+    }
+    console.log(`  [${agent}] compaction (${entry.engine}): ${entry.tokensBefore} -> ~${entry.estimatedTokensAfter} tokens${jev ? `, ${jev.stats?.kept ?? 0} kept, ${jev.stats?.resultsDropped ?? 0} results truncated, ${jev.stats?.callsDropped ?? 0} calls dropped` : ''}`);
 }
