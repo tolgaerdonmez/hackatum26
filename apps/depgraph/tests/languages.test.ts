@@ -83,6 +83,28 @@ test('python: resolution over source roots, packages, submodules and relative im
     } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('python: a repository module named like a third-party package does not capture its imports', () => {
+    const files: Record<string, string> = {
+        'config/langfuse.py': 'from langfuse import Langfuse\nfrom langfuse.callback import CallbackHandler\nimport langfuse\n',
+        'domain/index.py': 'from langfuse.client import Client\nfrom config import langfuse\n',
+        'domain/missing.py': 'from domain.nope import X\n',
+    };
+    const root = repo(files);
+    try {
+        const out = new Collector(new Set(Object.keys(files)));
+        extractPython(root, Object.keys(files).map(node), out);
+        const r = out.result();
+        assert.deepEqual(r.edges.map((e) => `${e.from} -> ${e.to}`), ['domain/index.py -> config/langfuse.py']);
+        assert.deepEqual(r.unresolved.map((u) => [u.from, u.spec, u.external]), [
+            ['config/langfuse.py', 'langfuse import Langfuse', true],
+            ['config/langfuse.py', 'langfuse.callback import CallbackHandler', true],
+            ['config/langfuse.py', 'langfuse', true],
+            ['domain/index.py', 'langfuse.client import Client', true],
+            ['domain/missing.py', 'domain.nope import X', false],
+        ]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test('dart: directives, configurations, parts, comments', () => {
     const src = [
         '// header with import \'nope.dart\';',
