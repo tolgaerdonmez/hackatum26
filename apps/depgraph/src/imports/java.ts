@@ -1,5 +1,6 @@
 import Parser from 'tree-sitter';
 import Java from 'tree-sitter-java';
+import { isTemplatePath } from '../scan.js';
 import type { FileNode } from '../types.js';
 import { closest, Collector, parseText, readRepoFile } from './common.js';
 import { javaEndpoints, type Endpoint } from './http.js';
@@ -46,12 +47,19 @@ export interface JavaFile {
 
 const dotted = (n: Parser.SyntaxNode) => n.text.replace(/\s+/g, '');
 
+/**
+ * Parses the Java files, except code templates (`isTemplatePath`: placeholder packages such as `${packageName}` or
+ * files under `resources/.../templates/`). Templates are copied into generated projects, not compiled with the
+ * repository; resolving them would make them import targets of (and importers of) real classes that share their
+ * package or simple names. Skipped templates have no edges and no unresolved imports.
+ */
 export function parseJavaFiles(repoRoot: string, files: FileNode[], out: Collector): JavaFile[] {
     const parser = new Parser();
     parser.setLanguage(Java);
     const refsQuery = new Parser.Query(Java, REFS);
     const result: JavaFile[] = [];
     for (const f of files) {
+        if (isTemplatePath(f.id)) continue;
         const text = readRepoFile(repoRoot, f.id);
         if (text === undefined) {
             out.fail(f.id, 'unreadable');
