@@ -209,3 +209,42 @@ test('Fix-first ranks are 1-based in file_info and hotspots, "-" when unranked',
     assert.match(drift.text(), /\n2 drift 0\.5 \| misplaced/);
     assert.ok(drift.locs.has(`${files[0]}:2`));
 });
+
+test('rule findings are grouped per fix, ranked deterministically and written as a report', async () => {
+    const { ruleFindings, writeReport, ownerModules } = await import('../src/report.ts');
+    const { rank } = await import('../src/rank.ts');
+    const { readFileSync } = await import('node:fs');
+    const a = fixture();
+    const rules: any[] = [
+        { id: 'module-api', style: 's', origin: 'declared', source: 'x:1', statement: 'Other modules use only the api.', kind: 'dependency', relation: 'cross_module', from: { parts: ['server'] }, to: { parts: ['server'] }, allow: [{ layers: ['api'] }] },
+        { id: 'no-module-cycles', style: 's', origin: 'rubric', source: 'rubric', statement: 'No module cycles.', kind: 'cycle', level: 'module', files: { parts: ['server'] } },
+    ];
+    const outDir = mkdtempSync(path.join(tmpdir(), 'arch-agent-out-'));
+    const run: any = {
+        mode: 'review', runId: 't', outDir, analysis: a, scope: 'server', part: 'server', modules: null, startedAt: Date.now(),
+        budget: { usd: 1, tokens: 1 }, evidence: new Map(), findings: [], rejected: [], llmCalls: [], sessions: new Map(), openSubagentSpans: [],
+        ruleResults: rules.map((r) => checkRule(a, r)), coverageTarget: 0.4, units: new Map(), parentSpans: new Map(),
+        registry: { version: 1, repo: 'fixture', commit: 'abc', styles: [{ id: 's', part: 'server', name: 'S', description: 'd' }], rules },
+    };
+    const fs = ruleFindings(run, run.ruleResults);
+    const dep = fs.filter((f: any) => f.rule_id === 'module-api');
+    assert.equal(dep.length, 2, 'one finding per forbidden target: LectureService and ExamService');
+    const toLecture = dep.find((f: any) => f.locations[0].target_path.endsWith('LectureService.java'))!;
+    assert.deepEqual(ownerModules(run, toLecture), ['lecture'], 'a forbidden dependency belongs to its target module');
+    const cyc = fs.find((f: any) => f.kind === 'cycle')!;
+    assert.equal(cyc.pair.cutCount, 1);
+    assert.deepEqual([...cyc.pair.units], ['exam', 'lecture']);
+    assert.deepEqual(ownerModules(run, cyc), ['exam', 'lecture'], 'a cycle belongs to both modules');
+    // Same input, same ids and order.
+    const order = (xs: any[]) => rank(a, xs).map((f) => f.id);
+    assert.deepEqual(order(ruleFindings(run, run.ruleResults)), order(ruleFindings(run, run.ruleResults)));
+    run.findings.push(...fs);
+    writeReport(run, { status: 'finished' });
+    const md = readFileSync(path.join(outDir, 'findings.md'), 'utf8');
+    assert.match(md, /^## Fix first$/m);
+    assert.match(md, /\| \[exam\]\(.*index\.html#lens=arch&sel=f:src\/main\/java\/app\/exam\//, 'module rows link to a file of the module');
+    assert.match(md, /\| `module-api` \| dependency \| declared \| .* \| 2 \| 2 \| 0 \|/, 'registry counts violations, rule-check and review findings separately');
+    const runJson = JSON.parse(readFileSync(path.join(outDir, 'run.json'), 'utf8'));
+    assert.equal(runJson.top10.length, 3);
+    assert.ok(!path.isAbsolute(runJson.graphDir), 'graphDir is stored relative to the run directory');
+});

@@ -245,6 +245,10 @@ export function checkRule(a: Analysis, r: RegistryRule): RuleResult {
                 (pairs.get(k) ?? pairs.set(k, []).get(k)!).push({ path: s2.path, line: e.line, target: t.path });
             }
             const units = new Set<string>();
+            // Package units are directories: show them without the prefix all of them share (src/main/java/<org>/...).
+            const dirs = [...new Set([...pairs.keys()].flatMap((k) => k.split('\u0000')))];
+            const prefix = r.level === 'package' && dirs.length > 1 ? dirs.reduce((p, d) => { while (p && !(d + '/').startsWith(p)) p = p.slice(0, p.lastIndexOf('/', p.length - 2) + 1); return p; }, dirs[0] + '/') : '';
+            const short = (u: string) => (prefix && u.startsWith(prefix) ? u.slice(prefix.length) : u);
             const byLoc = (x: { path: string; line: number }, y: { path: string; line: number }) => x.path.localeCompare(y.path) || x.line - y.line;
             for (const [k, uv] of pairs) {
                 const [u, v] = k.split('\u0000');
@@ -256,8 +260,8 @@ export function checkRule(a: Analysis, r: RegistryRule): RuleResult {
                 const sorted = [...cut].sort(byLoc);
                 res.violations.push({
                     rule: r.id, path: sorted[0].path, line: sorted[0].line, target: sorted[0].target,
-                    text: `Cut ${cut.length} import${cut.length === 1 ? '' : 's'} ${cutFrom} → ${cutTo} (${cut.length} vs ${keep.length} the other way)`,
-                    pair: { cut: [cutFrom, cutTo], keep: [cutTo, cutFrom], cutCount: cut.length, keepCount: keep.length, units: [u, v] },
+                    text: `Cut ${cut.length} import${cut.length === 1 ? '' : 's'} ${short(cutFrom)} → ${short(cutTo)} (${cut.length} vs ${keep.length} the other way)`,
+                    pair: { cut: [short(cutFrom), short(cutTo)], keep: [short(cutTo), short(cutFrom)], cutCount: cut.length, keepCount: keep.length, units: [u, v] },
                     cut: sorted,
                 });
             }

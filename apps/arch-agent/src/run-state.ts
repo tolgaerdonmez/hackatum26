@@ -51,6 +51,9 @@ export interface RunState {
     outDir: string;
     analysis: Analysis;
     scope: string;
+    /** The declared part analysed ("server", "client") and, with --modules, the modules reviewed. */
+    part: string;
+    modules: string[] | null;
     budget: Budget;
     startedAt: number;
     evidence: Map<string, Evidence>;

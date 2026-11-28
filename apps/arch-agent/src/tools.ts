@@ -246,10 +246,14 @@ export function searchCode(a: Analysis, pattern: string, opts: { path_glob?: str
     if (opts.path_glob) args.push('--glob', opts.path_glob);
     args.push('.');
     let raw = '';
+    const rg = (extra: string[]) => execFileSync('rg', [...extra, ...args], { cwd: a.repoDir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
     try {
-        raw = execFileSync('rg', args, { cwd: a.repoDir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+        raw = rg([]);
     } catch (e: any) {
-        if (e.status === 1) raw = ''; else { o.push(`search failed: ${String(e.stderr || e.message).slice(0, 300)}`); return o; }
+        // Look-around and backreferences need PCRE2; retry with it once instead of failing the model's search.
+        if (e.status === 2 && /look-?around|backreference/i.test(String(e.stderr))) {
+            try { raw = rg(['--pcre2']); } catch (e2: any) { if (e2.status === 1) raw = ''; else { o.push(`search failed: ${String(e2.stderr || e2.message).slice(0, 300)}`); return o; } }
+        } else if (e.status === 1) raw = ''; else { o.push(`search failed: ${String(e.stderr || e.message).slice(0, 300)}`); return o; }
     }
     const hits: { p: string; line: number; text: string; f?: FileRec }[] = [];
     for (const l of raw.split('\n')) {

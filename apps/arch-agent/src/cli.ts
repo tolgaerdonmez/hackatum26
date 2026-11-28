@@ -80,7 +80,7 @@ const num = (name: string, min: number, max = Infinity) => {
     if (!Number.isFinite(v) || v < min || v > max) { console.error(`--${name} must be a number from ${min}${max < Infinity ? ` to ${max}` : ''}, got ${args[name as keyof typeof args]}`); process.exit(2); }
     return v;
 };
-const opts = { budgetUsd: num('budget-usd', 0), budgetTokens: num('budget-tokens', 1), coverage: num('coverage', 0, 1), concurrency: Math.floor(num('concurrency', 1)), unitLines: num('unit-lines', 100) };
+const opts = { budgetUsd: num('budget-usd', 0.0001), budgetTokens: num('budget-tokens', 1), coverage: num('coverage', 0, 1), concurrency: Math.floor(num('concurrency', 1)), unitLines: num('unit-lines', 100) };
 
 if (command === 'eval') { runEval(); process.exit(0); }
 if (!args.graph) { console.log(USAGE); process.exit(2); }
@@ -93,7 +93,7 @@ const modules = args.modules ? args.modules.split(',').map((m) => m.trim()).filt
 const scopeText = `${args.scope}${modules ? ` modules ${modules.join(', ')}` : ''}`;
 
 const run: RunState = {
-    mode: command === 'rules' ? 'rules' : 'review', runId, outDir, analysis, scope: scopeText, startedAt: Date.now(),
+    mode: command === 'rules' ? 'rules' : 'review', runId, outDir, analysis, scope: scopeText, part: args.scope!, modules, startedAt: Date.now(),
     budget: { usd: opts.budgetUsd, tokens: opts.budgetTokens },
     evidence: new Map(), findings: [], rejected: [], llmCalls: [], sessions: new Map(), openSubagentSpans: [],
     ruleResults: [], coverageTarget: opts.coverage, units: new Map(), parentSpans: new Map(), compactions: [],
@@ -117,9 +117,10 @@ try {
 } catch (e) {
     status = `error: ${(e as Error).message}`;
     console.error(e);
-    process.exitCode = 1;
 } finally {
     if (run.budgetExceeded) status = `stopped: ${run.budgetExceeded}`;
+    // A run that stopped early or left a unit unreviewed is not a clean result.
+    if (status !== 'finished' || ((extra.review ?? []) as any[]).some((r) => r.status !== 'done')) process.exitCode = 1;
     writeReport(run, { status, compaction: compaction.compactAt > 0 ? { ...compaction, events: run.compactions.length, byEngine: run.compactions.reduce((m: any, c: any) => ((m[c.engine] = (m[c.engine] ?? 0) + 1), m), {}) } : null, ...extra });
     const c = costSummary(run);
     rootSpan.setAttributes({ 'output.value': `${status}; ${run.findings.length} findings`, 'arch.tokens_total': c.total.totalTokens, 'arch.cost_total': c.total.cost, 'arch.llm_calls': c.total.calls, 'arch.status': status });
@@ -221,12 +222,13 @@ function runEval() {
             nonProblemHits: all.modules.flatMap((m) => m.nonProblemHits).length, reviewFindings: fs.filter((f: any) => f.origin === 'review').length,
             weightedCoverage: cov?.total?.weighted ?? null, lineCoverage: cov?.total?.lineShare ?? null, cost: +cost.total.cost.toFixed(4), seconds: cost.wallSeconds,
             // Top 10 by rank: rule-check ids are stable across runs; a review finding is keyed by its primary file and kind.
+            ranked: fs.some((f: any) => typeof f.rank === 'number'),
             top10: new Set<string>([...fs].sort((x: any, y: any) => (x.rank ?? 1e9) - (y.rank ?? 1e9)).slice(0, 10).map((f: any) => (f.origin === 'review' ? `review|${f.locations[0].path}|${f.kind}` : f.id))),
             modules: all.modules, reviewKeys: new Set<string>(fs.filter((f: any) => f.origin === 'review').map((f: any) => `${f.locations[0].path}|${f.kind}`)),
         };
     });
     const jac = (x: Set<string>, y: Set<string>) => { const i = [...x].filter((k) => y.has(k)).length; const u = new Set([...x, ...y]).size; return u ? +(i / u).toFixed(3) : 1; };
-    const overlap = results.flatMap((r, i) => results.slice(i + 1).map((s) => ({ a: r.run, b: s.run, reviewFindingJaccard: jac(r.reviewKeys, s.reviewKeys), top10Shared: [...r.top10].filter((k) => s.top10.has(k)).length })));
+    const overlap = results.flatMap((r, i) => results.slice(i + 1).map((s) => ({ a: r.run, b: s.run, reviewFindingJaccard: jac(r.reviewKeys, s.reviewKeys), top10Shared: r.ranked && s.ranked ? [...r.top10].filter((k) => s.top10.has(k)).length : null })));
     const found = (r: any) => new Set<string>(r.modules.flatMap((m: any) => m.detail.filter((d: any) => d.found).map((d: any) => d.id)));
     const goldenOverlap = results.flatMap((r, i) => results.slice(i + 1).map((s) => ({ a: r.run, b: s.run, foundItemsJaccard: jac(found(r), found(s)) })));
     const items = goldens.flatMap((g) => g.items.map((it) => ({ id: it.id, kind: it.kind, summary: it.summary, ...impact(it), foundIn: results.filter((r) => found(r).has(it.id)).map((r) => r.run) })));
@@ -235,7 +237,7 @@ function runEval() {
     writeFileSync(dest, JSON.stringify(out, null, 2) + '\n');
     console.log('run recall (all / review only / serious) | non-problem hits | review findings | coverage weighted/lines | cost');
     for (const r of results) console.log(`${r.run}: ${r.recall} / ${r.recallReviewOnly} / ${r.seriousRecall} (${r.seriousItems} serious) | ${r.nonProblemHits} | ${r.reviewFindings} | ${r.weightedCoverage}/${r.lineCoverage} | $${r.cost}`);
-    for (const o of overlap) console.log(`overlap ${o.a} ~ ${o.b}: review findings Jaccard ${o.reviewFindingJaccard}, top 10 shared ${o.top10Shared}/10`);
+    for (const o of overlap) console.log(`overlap ${o.a} ~ ${o.b}: review findings Jaccard ${o.reviewFindingJaccard}, top 10 shared ${o.top10Shared === null ? 'n/a (a run without ranks, made before ranking existed)' : `${o.top10Shared}/10`}`);
     for (const o of goldenOverlap) console.log(`overlap ${o.a} ~ ${o.b}: golden items found Jaccard ${o.foundItemsJaccard}`);
     console.log(`written: ${dest}`);
 }
