@@ -4,6 +4,7 @@
   "description": "File dependency graph with feature groups, findings layer and a static viewer",
   "scripts": {
     "depgraph": "tsx src/cli.ts",
+    "cochange": "tsx src/cochange-cli.ts",
     "typecheck": "tsc -p .",
     "test": "tsx --test tests/*.test.ts"
   },
