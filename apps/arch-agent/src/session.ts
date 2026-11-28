@@ -51,7 +51,8 @@ export async function modelRuntime(modelId: string) {
 /** Compaction settings: compactAt > 0 compacts once the context passes that many tokens, keeping keepRecent tokens verbatim. */
 export interface CompactionOptions { compactAt: number; keepRecent: number }
 
-export async function newSession(opts: { runtime: any; model: any; thinking: string; systemPrompt: string; tools: string[]; compaction?: CompactionOptions }) {
+/** extensions: the pi extensions that provide the session's tools (default: arch-agent's own); providers and tracing are always loaded. */
+export async function newSession(opts: { runtime: any; model: any; thinking: string; systemPrompt: string; tools: string[]; compaction?: CompactionOptions; extensions?: any[] }) {
     const settingsManager = SettingsManager.create(APP, AGENT_DIR, { projectTrusted: true });
     const c = opts.compaction;
     const on = !!c && c.compactAt > 0 && c.compactAt < opts.model.contextWindow;
@@ -59,7 +60,7 @@ export async function newSession(opts: { runtime: any; model: any; thinking: str
     const resourceLoader = new DefaultResourceLoader({
         cwd: APP, agentDir: AGENT_DIR, settingsManager,
         noContextFiles: true, noSkills: true, noPromptTemplates: true, noExtensions: true,
-        extensionFactories: [check24Providers, archAgentExtension, tracingExtension, ...(on ? [fastJevCompaction as any] : [])],
+        extensionFactories: [check24Providers, ...(opts.extensions ?? [archAgentExtension]), tracingExtension, ...(on ? [fastJevCompaction as any] : [])],
         systemPrompt: opts.systemPrompt,
     });
     await resourceLoader.reload({ resolveProjectTrust: async () => true });

@@ -356,7 +356,7 @@
     const ruleTag = (ri) => (A.rules.length > 1 ? `<span style="color:${VIOL}">${esc(A.rules[ri].id)}</span>` : '');
     function fixCard(it, i) {
       const v = it.at[0];
-      const sub = it.agent ? `<span class="asub">${it.agent.origin === 'rule-check' ? 'Rule' : it.agent.origin === 'agent-discovered' ? 'Beyond the metrics' : it.agent.verdict ? 'Verdict' : 'Review'}</span> ` : '';
+      const sub = it.agent ? `<span class="asub">${it.agent.origin === 'rule-check' ? 'Rule' : it.agent.origin === 'agent-discovered' ? 'Beyond the metrics' : it.agent.origin === 'reference' ? 'Reference architecture' : it.agent.verdict ? 'Verdict' : 'Review'}</span> ` : '';
       return `<div class="afcard" data-act="afix" data-i="${i}">
         <span class="rk">${i + 1}</span>
         <span class="aft"><span class="akind k-${it.kind}">${esc(KIND[it.kind] || it.kind)}</span>${sub}${esc(it.title)}</span>
@@ -825,7 +825,7 @@
       return '';
     }
     const fixChip = (i) => (i >= 0 ? ` <span class="badge chip afchip" data-act="afix" data-i="${i}">Fix first #${i + 1}</span>` : '');
-    const agentOriginBadge = (af) => `<span class="badge ${af.origin === 'rule-check' ? 'agent-rule' : 'agent-rev'}">${(af.origin === 'rule-check' ? 'Agent rule' : af.origin === 'agent-discovered' ? 'Beyond the metrics' : af.verdict ? 'Verdict: ' + af.verdict : 'LLM review')}</span>${af.candidate ? ` <span class="badge" title="Candidate of the reviewer's dossier and the signals that named it">${esc(af.candidate)}${af.signals && af.signals.length ? ' · ' + esc(af.signals.join(', ')) : ''}</span>` : ''}`;
+    const agentOriginBadge = (af) => `<span class="badge ${af.origin === 'rule-check' ? 'agent-rule' : 'agent-rev'}">${(af.origin === 'rule-check' ? 'Agent rule' : af.origin === 'agent-discovered' ? 'Beyond the metrics' : af.origin === 'reference' ? 'Reference architecture' : af.verdict ? 'Verdict: ' + af.verdict : 'LLM review')}</span>${af.source === 'both' ? ' <span class="badge" title="arch-agent and the reference architecture both found it">+ reference</span>' : ''}${af.impact ? ` <span class="badge" title="Impact and effort as arch-reference-agent's compare agent judged them">impact ${esc(af.impact)} · effort ${esc(af.effort || '-')}</span>` : ''}${af.candidate ? ` <span class="badge" title="Candidate of the reviewer's dossier and the signals that named it">${esc(af.candidate)}${af.signals && af.signals.length ? ' · ' + esc(af.signals.join(', ')) : ''}</span>` : ''}`;
     function agentItemsHTML(afs, showFiles) {
       if (!afs.length) return '';
       const renderOne = (af) => {
