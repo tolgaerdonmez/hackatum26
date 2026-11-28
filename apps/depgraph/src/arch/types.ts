@@ -168,8 +168,12 @@ export interface GodClass {
 export type FixKind = 'hotspot' | 'boundary' | 'cycle' | 'coupling' | 'drift' | 'agent';
 
 /** rule-check: a registry rule violation (no model); review: a reviewer's finding on code a signal or rule pointed at;
- *  agent-discovered: a reviewer's finding no signal candidate and no rule violation pointed at. */
-export type AgentFindingOrigin = 'rule-check' | 'review' | 'agent-discovered';
+ *  agent-discovered: a reviewer's finding no signal candidate and no rule violation pointed at; reference: a gap between
+ *  the code and the reference architecture of arch-reference-agent that no arch-agent finding covers. */
+export type AgentFindingOrigin = 'rule-check' | 'review' | 'agent-discovered' | 'reference';
+
+/** Which side of arch-reference-agent's compare phase a ranked finding comes from. */
+export type AgentFindingSource = 'arch-agent' | 'reference' | 'both';
 
 export interface AgentFinding {
     id: string;
@@ -194,6 +198,10 @@ export interface AgentFinding {
     candidate?: string;
     verdict?: string;
     signals?: string[];
+    /** arch-reference-agent ranked findings: the side it comes from, impact and effort as the compare agent judged them. */
+    source?: AgentFindingSource;
+    impact?: string;
+    effort?: string;
 }
 
 export interface AgentSummary {
@@ -211,6 +219,8 @@ export interface AgentSummary {
         unmatched: number;
         commentOnly: number;
         ignored: number;
+        /** Ranked findings of arch-reference-agent that only the reference architecture raised. */
+        reference?: number;
     };
 }
 
@@ -248,6 +258,9 @@ export interface FixItem {
         candidate?: string;
         verdict?: string;
         signals?: string[];
+        source?: AgentFindingSource;
+        impact?: string;
+        effort?: string;
     };
 }
 

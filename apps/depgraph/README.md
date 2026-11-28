@@ -8,6 +8,8 @@ Promoted from the dependency-graph spike; planned in the OpenSpec change [add-qu
 
 ## Usage
 
+[`apps/pipeline`](../pipeline/README.md) runs the linters, depgraph and the rule checks with one command; this page describes depgraph on its own.
+
 Needs Node.js with npm.
 
 ```sh
@@ -22,11 +24,12 @@ npm run depgraph -- --help
 | Option | Meaning |
 | --- | --- |
 | `<repo>` | Git checkout to analyse (default: current directory) |
+| `--name <name>` | Repository name, which picks the default config files and is stored in `graph.json` (default: the checkout's directory name) |
 | `--out <dir>` | Output directory (default `out/<repo name>/`, git-ignored) |
 | `--features <file>` | Declared feature groups as YAML (default `features/<repo name>.yml` when it exists) |
 | `--modules <file>` | The developers' declared modules as YAML ([format](modules/README.md); default `modules/<repo name>.yml` when it exists); adds them to the [groupings comparison](#clustering-cross-check) |
 | `--findings <file>` | `findings.json` of the [lint aggregator](../lint-aggregator/README.md); adds the findings layer |
-| `--agent-findings <file>` | `findings.json` of [arch-agent](../arch-agent/README.md); adds rule-check and reviewer findings to Fix first and node panels. A reviewer finding that answers a candidate of the reviewer's dossier shows as "Verdict" with the candidate and the signals that named it; one that no signal and no rule violation pointed at shows as "Beyond the metrics" |
+| `--agent-findings <file>` | `findings.json` of [arch-agent](../arch-agent/README.md); adds rule-check and reviewer findings to Fix first and node panels. A reviewer finding that answers a candidate of the reviewer's dossier shows as "Verdict" with the candidate and the signals that named it; one that no signal and no rule violation pointed at shows as "Beyond the metrics". The `ranked.json` of [arch-reference-agent](../arch-reference-agent/README.md) is read the same way: a finding only the reference architecture raised shows as "Reference architecture", one both sides found as "+ reference", with the compare agent's impact and effort |
 | `--rules <file>` | Repo-declared architecture rules as YAML (default `rules/<repo name>.yml` when it exists); format in [rules/README.md](rules/README.md) |
 | `--ignore <file>` | Files to leave out as YAML (default `analysis/ignore/<repo name>.yml` of this repository when it exists); [format](../../analysis/ignore/README.md) |
 | `--no-ignore` | Use no ignore file |
@@ -202,7 +205,7 @@ checkout ──depgraph: scan, imports, groups ┴─> graph.json + graph-data.j
                                                                   quality.js (analytics in the browser) ┘
 ```
 
-1. `src/scan.ts` lists tracked source files with line counts, `src/imports/` resolves Java, TypeScript, Angular template, HTTP, Python and Dart dependencies, `src/groups/` builds feature groups.
+1. `src/scan.ts` lists tracked source files with line counts, `src/imports/` resolves Java, TypeScript, Angular template, HTTP, Python, Dart and [C-family include](#c-and-c-includes) dependencies, `src/groups/` builds feature groups.
    TypeScript and JavaScript specifiers resolve relative paths, tsconfig `baseUrl` and `paths`, and workspace packages (`@scope/pkg/sub`) through the package's `exports` map (conditions in order, `*` patterns, a `.d.ts` target maps to its `.ts` source), then its entry fields and `src/` conventions.
    Bundler suffixes (`./guide.md?raw`) are stripped, a directory specifier (`./`) means its index file, and a root-relative `/src/x.ts` is tried from the repository root, then from the importing file's package (Vite).
    An import of a repo file that is no scanned source file (JSON, Markdown, images) is an asset import and does not count as unresolved.
@@ -219,6 +222,19 @@ checkout ──depgraph: scan, imports, groups ┴─> graph.json + graph-data.j
    `graph.json` does not contain findings.
 5. `src/arch/` computes the architecture layer and writes it to `architecture.json` and the viewer data (`arch` block): `rules.ts` checks the repo-declared rules, `metrics.ts` the graph metrics (with a declaration scan for abstractness) for the feature groups and the developer modules, `history.ts` reads `git log --numstat` for the window, `classlevel.ts` reuses lizard metrics and PMD GodClass findings from `findings.json`, `src/drift/` the grouping drift over every clustering run, `fixfirst.ts` ranks the root causes, and `signals.ts` combines the metrics into the per-file and per-module-pair signals of `signals.json`. `src/viewer/assets/arch.js` presents it in the Fix first view (the Architecture lens), `metrics.js` on the Full report page.
 6. `src/viewer/assets/quality.js` computes every number the lenses show from the viewer data and the active filters (pure functions, no DOM; its header comment documents the API). `app.js` draws the graph and `lenses.js` the lens switch, filters, legends and lens panels.
+
+### C and C++ includes
+
+`src/imports/cpp.ts` reads `#include` and `#import` of C, C++ and Objective-C files, outside comments and raw strings.
+Compiler include paths are not known, so a quoted include is looked up next to the including file, then from the repository root, then as a file whose path ends in it (the closest to the includer; a bare file name with several equally close candidates stays unresolved).
+An angled include resolves only from the repository root (a path with a directory) or below an `include/` directory; anything else is a system or third-party header.
+Every branch of a preprocessor conditional is read, includes written as macros are skipped, and an implementation file is not linked to the files that include its header.
+On Godot (2026-11-28, without an ignore file) this finds 18,896 dependencies where there were 799; of 420 unresolved internal includes, 300 name generated `.gen.*` headers that are not tracked and 92 `.inc` files, which are not scanned.
+
+### Third-party code
+
+The scan leaves out `node_modules/`, `vendor/`, `third_party/`, `third-party/`, `thirdparty/` and `3rdparty/`.
+The last four names do not count inside a JVM source root (`src/main/java/.../thirdparty/` is a package of the product).
 
 ### Feature groups
 
@@ -495,7 +511,7 @@ When `findings.target.commit` differs from the checkout, a warning stays in the 
 - Java is covered by three backends and TypeScript by two, and several backends report complexity, so densities are not comparable across languages; use the backend filter. The lint aggregator README states the same limit.
 - Coverage is derived, not reported by the tools (see above); partial runs mark all files of their languages as covered.
 - Large import cycles flatten transitive dependents: on Artemis 1,051 Java files form one cycle, so every file in it has the same transitive count (about 6,400). Reach therefore also counts direct dependents, which still separate heavily used files inside the cycle, and the viewer marks files in a cycle ("in a cycle of N files").
-- Files the lint aggregator excludes (directories named `generated`, `gen`, `vendor` or `node_modules`, and minified, declaration and `*.generated.*` files) are not analysed even when they are first-party code. Tracked files in build-output directories such as `build` are analysed (on Artemis the Java package `programming/domain/build`).
+- Files the lint aggregator excludes (directories named `generated`, `gen`, `vendor` or `node_modules`, [third-party code](#third-party-code), and minified, declaration and `*.generated.*` files) are not analysed even when they are first-party code. Tracked files in build-output directories such as `build` are analysed (on Artemis the Java package `programming/domain/build`).
 - Ignoring a file drops its dependencies too: on Artemis the 621 imports of the generated OpenAPI client (and 9 HTTP calls it makes to Spring controllers) leave the graph with it, so client code that reaches the server only through the generated services shows no dependency on the server.
 - Dependencies come from static imports, Angular templates and matched HTTP calls only; reflection, dependency injection by type and dynamic imports are not seen.
 - Python resolution needs no interpreter and reads no `sys.path`: when two source roots hold the same dotted name, the root containing the importer and then the nearest file win, which can differ from the interpreter's choice; `importlib`, `__import__` and names re-exported through `__init__.py` are attributed to the package's `__init__.py`. Dart dependency injection (`get_it`, `injectable`), GetX `Get.find()` lookups and route tables are not dependencies, so a Flutter app's controllers often look less connected than they are; generated parts (`*.g.dart`, `*.freezed.dart`) belong in the ignore file.

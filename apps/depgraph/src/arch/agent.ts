@@ -4,7 +4,7 @@
  */
 import { readFileSync } from 'node:fs';
 import type { Graph } from '../types.js';
-import type { AgentFinding, AgentFindingOrigin, AgentSummary, Violation } from './types.js';
+import type { AgentFinding, AgentFindingOrigin, AgentFindingSource, AgentSummary, Violation } from './types.js';
 
 export interface RawAgentLocation {
     path: string;
@@ -33,6 +33,10 @@ export interface RawAgentFinding {
     candidate?: string;
     verdict?: string;
     signals?: string[];
+    /** arch-reference-agent ranked.json: which side the finding comes from, and the compare agent's impact and effort. */
+    source?: AgentFindingSource;
+    impact?: string;
+    effort?: string;
     locations: RawAgentLocation[];
 }
 
@@ -47,8 +51,11 @@ export function validateAgentFindings(raw: unknown): RawAgentFinding[] {
         for (const k of ['id', 'origin', 'kind', 'title'] as const) {
             if (typeof item[k] !== 'string' || !item[k]) fail(`findings[${i}].${k} must be a non-empty string`);
         }
-        if (item.origin !== 'rule-check' && item.origin !== 'review' && item.origin !== 'agent-discovered') {
-            fail(`findings[${i}].origin must be rule-check, review or agent-discovered`);
+        if (item.origin !== 'rule-check' && item.origin !== 'review' && item.origin !== 'agent-discovered' && item.origin !== 'reference') {
+            fail(`findings[${i}].origin must be rule-check, review, agent-discovered or reference`);
+        }
+        if (item.source !== undefined && item.source !== 'arch-agent' && item.source !== 'reference' && item.source !== 'both') {
+            fail(`findings[${i}].source must be arch-agent, reference or both`);
         }
         if (!Array.isArray(item.locations)) return fail(`findings[${i}].locations must be an array`);
         item.locations.forEach((loc, j) => {
@@ -93,6 +100,7 @@ export function joinAgentFindings(
     let unmatched = 0;
     let commentOnly = 0;
     let ignored = 0;
+    let reference = 0;
 
     for (const raw of rawFindings) {
         if (raw.comment_only) {
@@ -144,6 +152,7 @@ export function joinAgentFindings(
         if (raw.origin === 'rule-check') ruleCheck++;
         else review++;
         if (raw.origin === 'agent-discovered') discovered++;
+        if (raw.origin === 'reference') reference++;
         if (raw.origin !== 'rule-check' && raw.candidate) verdicts++;
 
         touchedFiles.add(file);
@@ -175,6 +184,9 @@ export function joinAgentFindings(
             ...(typeof raw.candidate === 'string' && raw.candidate ? { candidate: raw.candidate } : {}),
             ...(typeof raw.verdict === 'string' && raw.verdict ? { verdict: raw.verdict } : {}),
             ...(Array.isArray(raw.signals) && raw.signals.length ? { signals: raw.signals.map(String) } : {}),
+            ...(raw.source ? { source: raw.source } : {}),
+            ...(typeof raw.impact === 'string' && raw.impact ? { impact: raw.impact } : {}),
+            ...(typeof raw.effort === 'string' && raw.effort ? { effort: raw.effort } : {}),
         });
     }
 
@@ -196,6 +208,7 @@ export function joinAgentFindings(
                 unmatched,
                 commentOnly,
                 ignored,
+                ...(reference ? { reference } : {}),
             },
         },
         warnings,

@@ -29,6 +29,10 @@ LANGUAGE_BY_EXT = {
     ".cc": "cpp",
     ".cpp": "cpp",
     ".hpp": "cpp",
+    ".cxx": "cpp",
+    ".hh": "cpp",
+    ".hxx": "cpp",
+    ".inl": "cpp",
     ".cs": "csharp",
     ".rb": "ruby",
     ".php": "php",
@@ -39,9 +43,11 @@ LANGUAGE_BY_EXT = {
 
 # Directory names that never hold first-party source, tracked or not. `.tnil` is the tnil config directory
 # (its group-loader.js configures the analysis and is not part of it).
-EXCLUDED_DIRS = frozenset(
-    {".git", "node_modules", "bower_components", "vendor", "third_party", "third-party", "generated", "gen", ".tnil"}
-)
+EXCLUDED_DIRS = frozenset({".git", "node_modules", "bower_components", "vendor", "generated", "gen", ".tnil"})
+# Other names of a directory of vendored third-party code. Inside a JVM source root such a name is a package of the
+# product (src/main/java/com/shop/thirdparty/), so it does not count there.
+THIRD_PARTY_DIRS = frozenset({"third_party", "third-party", "thirdparty", "3rdparty"})
+JVM_ROOTS = frozenset({"java", "kotlin", "scala", "groovy"})
 # Build output and tool caches. Skipped only when walking a tree that is not a git checkout: a tracked file in such a
 # directory is source (Artemis has a Java package named `build`), and tracked build output belongs in the
 # repository's ignore file (analysis/ignore/<repo>.yml).
@@ -69,10 +75,19 @@ def language_of(path: str) -> Optional[str]:
     return LANGUAGE_BY_EXT.get(os.path.splitext(path)[1].lower())
 
 
+def is_third_party(path: str) -> bool:
+    for part in path.split("/")[:-1]:
+        if part in JVM_ROOTS:
+            return False
+        if part in THIRD_PARTY_DIRS:
+            return True
+    return False
+
+
 def is_excluded(path: str, extra_globs: Sequence[str] = (), tracked: bool = True) -> bool:
     parts = path.split("/")
     dirs = EXCLUDED_DIRS if tracked else EXCLUDED_DIRS | BUILD_OUTPUT_DIRS
-    if any(p in dirs for p in parts[:-1]):
+    if any(p in dirs for p in parts[:-1]) or is_third_party(path):
         return True
     name = parts[-1]
     if any(fnmatch(name, g) for g in EXCLUDED_GLOBS):

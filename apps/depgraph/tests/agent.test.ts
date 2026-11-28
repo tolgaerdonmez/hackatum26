@@ -94,7 +94,8 @@ const sampleAgentFindings: RawAgentFinding[] = [
 
 test('validateAgentFindings validates arch-agent findings.json structure', () => {
     assert.throws(() => validateAgentFindings({}), /JSON array/);
-    assert.throws(() => validateAgentFindings([{ id: '1', origin: 'bad', kind: 'k', title: 't', locations: [] }]), /rule-check, review or agent-discovered/);
+    assert.throws(() => validateAgentFindings([{ id: '1', origin: 'bad', kind: 'k', title: 't', locations: [] }]), /rule-check, review, agent-discovered or reference/);
+    assert.throws(() => validateAgentFindings([{ id: '1', origin: 'reference', source: 'nobody', kind: 'k', title: 't', locations: [] }]), /source must be/);
     assert.throws(() => validateAgentFindings([{ id: '1', origin: 'review', kind: 'k', title: 't', locations: [{ path: 'a.java', start_line: 'x' }] }]), /start_line/);
     assert.equal(validateAgentFindings(sampleAgentFindings).length, sampleAgentFindings.length);
 });
