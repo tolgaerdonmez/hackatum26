@@ -23,6 +23,7 @@
     <label class="switch"><input type="checkbox" id="hideTests"><span class="track"></span>Hide tests</label>
     <div class="seg" id="kinds" role="group" aria-label="Edge kinds"></div>
     <button class="ghost" id="clustersBtn" type="button" title="Compare calculated clusters, developer modules and feature groups on the graph (C)" hidden>Groupings</button>
+    <button class="ghost" id="metricsBtn" type="button" title="Every layer 1 and drift metric in tables, and the first problems to fix (M)" hidden>Metrics</button>
   </div>
 </header>
 <main>
@@ -42,6 +43,7 @@
   </section>
   <aside class="panel" id="panel"></aside>
 </main>
+<section id="metricsPage" class="mpage-root" hidden aria-label="Metrics"></section>
 <div id="toast" class="toast" hidden></div>
 <script src="cytoscape.min.js"></script>
 <script src="graph-data.js"></script>
@@ -51,6 +53,7 @@
 <script src="groupings.js"></script>
 <script src="clusters.js"></script>
 <script src="boxes.js"></script>
+<script src="metrics.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

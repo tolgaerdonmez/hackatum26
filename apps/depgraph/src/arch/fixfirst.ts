@@ -8,6 +8,7 @@
 import path from 'node:path';
 import type { Graph } from '../types.js';
 import type { CouplingPair, FixItem, MutualPair, RuleResult, Violation } from './types.js';
+import type { GroupingDrift } from '../drift/index.js';
 
 export function percentiles(values: number[], include: (i: number) => boolean, positiveOnly: boolean): number[] {
     const pop: number[] = [];
@@ -37,6 +38,9 @@ export interface FixInputs {
     mutual: MutualPair[];
     coupling: CouplingPair[];
     months: number | null;
+    /** Drift of the primary intended grouping, with Ca per group of that grouping; null without clustering. */
+    drift?: GroupingDrift | null;
+    driftCa?: number[] | null;
     limit?: number;
 }
 
@@ -123,11 +127,54 @@ export function fixFirst(graph: Graph, x: FixInputs): FixItem[] {
         });
     });
 
+    // grouping drift: a static disagreement between the intended and the actual structure, so activity only lifts it
+    // (0.5 + 0.5 x changes percentile) and never removes it
+    if (x.drift) {
+        const d = x.drift;
+        const dg = (g: number | undefined): number => (g !== undefined && g >= 0 ? d.viewGroup[g] : -1);
+        const lift = (fs: number[]): number => 0.5 + 0.5 * mean(fs.filter((f) => x.prod[f]).map((f) => pRev[f]));
+        const pDCa = percentiles(x.driftCa ?? d.groups.map(() => 0), () => true, false);
+        const refClusters = d.clusters.find((t) => d.findings.some((it) => it.cluster && it.cluster.algorithm === t.algorithm && it.type === 'fused'));
+        const pSize = refClusters ? percentiles(refClusters.clusters.map((c) => c.size), () => true, false) : [];
+        const groupFiles = d.groups.map(() => [] as number[]);
+        d.files.own.forEach((g, f) => { if (g >= 0 && d.files.away[f] >= 0) groupFiles[g].push(f); });
+        d.findings.forEach((it, index) => {
+            let activity: number, reach: number;
+            if (it.type === 'misplaced') { activity = lift([it.file!]); reach = pFan[it.file!]; }
+            else if (it.type === 'split') { activity = lift(groupFiles[it.group!]); reach = pDCa[it.group!]; }
+            else {
+                activity = lift(it.files);
+                const ci = refClusters ? refClusters.clusters.findIndex((c) => c.cluster === it.cluster!.cluster) : -1;
+                reach = ci >= 0 ? pSize[ci] : 0;
+            }
+            const badness = it.badness * it.stability;
+            const score = activity * badness * reach;
+            if (score <= 0) return;
+            const a = dg(it.group), b = dg(it.target);
+            items.push({
+                kind: 'drift', score: r4(score), activity: r4(activity), badness: r4(badness), reach: r4(reach),
+                ...(it.file !== undefined ? { file: it.file } : {}),
+                ...(it.type === 'split' && a >= 0 ? { group: a } : {}),
+                ...(it.type !== 'split' && a >= 0 && b >= 0 && a !== b ? { pair: [a, b] as [number, number] } : {}),
+                title: it.title, why: it.why, at: it.at.slice(0, 5), drift: { type: it.type, index },
+            });
+        });
+    }
+
     // Interleave the kinds so that one kind cannot crowd out the others: the best item of every kind first (in score
     // order), then the second best of every kind, and so on. Scores of different kinds are not on one scale.
     const byScore = (a: FixItem, b: FixItem): number => b.score - a.score || a.kind.localeCompare(b.kind) || a.title.localeCompare(b.title);
     const byKind = new Map<string, FixItem[]>();
     for (const it of items.sort(byScore)) (byKind.get(it.kind) ?? byKind.set(it.kind, []).get(it.kind)!).push(it);
+    // the same inside the drift kind: misplaced files, split groups and fused clusters take turns
+    const drift = byKind.get('drift');
+    if (drift) {
+        const sub = new Map<string, FixItem[]>();
+        for (const it of drift) (sub.get(it.drift!.type) ?? sub.set(it.drift!.type, []).get(it.drift!.type)!).push(it);
+        const mixed: FixItem[] = [];
+        for (let r = 0; mixed.length < drift.length; r++) mixed.push(...[...sub.values()].filter((l) => l.length > r).map((l) => l[r]).sort(byScore));
+        byKind.set('drift', mixed);
+    }
     const out: FixItem[] = [];
     for (let r = 0; out.length < (x.limit ?? 100); r++) {
         const round = [...byKind.values()].filter((l) => l.length > r).map((l) => l[r]);

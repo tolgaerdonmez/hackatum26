@@ -472,7 +472,15 @@
       panes: () => (BX ? BX.panes() : []),
     };
 
-    return { show, close, toggle, on: () => active, paint, legendHTML, questionHTML, defaultPanel, summaryHTML, groupHTML, fileHTML, act, ...boxHooks };
+    // light up one group of a grouping (a cluster '#3', a module name, a feature group id), opening the view first
+    function highlight(gid, l) {
+      if (!gr(gid)) return false;
+      if (!active) show();
+      ctx.selectNone();
+      showLabel(gid, l);
+      return true;
+    }
+    return { show, close, toggle, on: () => active, paint, legendHTML, questionHTML, defaultPanel, summaryHTML, groupHTML, fileHTML, act, highlight, ...boxHooks };
   }
 
   window.DepgraphClusters = { create, STYLE, PALETTE };

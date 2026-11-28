@@ -13,7 +13,7 @@
   const RAMP_LINE = ['#4c545e', '#7466c0', '#b170c8', '#e483bf', '#f9a4a6', '#fde6c4'];
   const VIOL = '#ff5d8f';   // rule violations (edges, badges)
   const CUT = '#e8833a';    // cheapest cut of a mutual dependency: the cycle colour
-  const KIND = { hotspot: 'Hotspot', boundary: 'Rule', cycle: 'Cycle', coupling: 'Coupling' };
+  const KIND = { hotspot: 'Hotspot', boundary: 'Rule', cycle: 'Cycle', coupling: 'Coupling', drift: 'Drift' };
 
   const STYLE = [
     ...RAMP.map((c, s) => ({ selector: 'node.q' + s, style: { 'background-color': c, 'border-color': RAMP_LINE[s], 'border-style': 'solid', 'border-width': 1.5 } })),
@@ -347,6 +347,12 @@
           <div><div class="v">${fmt(F.complexity[f])}</div><div class="k">${A.complexitySource === 'lizard' ? 'sum of CCN · max ' + fmt(F.maxCcn[f]) + ' in ' + plural(F.functions[f], 'function') : 'lines of code (complexity proxy)'}</div></div>
           <div><div class="v" style="color:${outs.length ? VIOL : 'inherit'}">${fmt(outs.length)}</div><div class="k">rule-breaking imports · ${fmt(ins.length)} into it</div></div>
         </div>`;
+      // grouping drift of the primary intended grouping: where its dependencies and its cluster say it belongs
+      const dg = A.drift && A.drift.groupings.find((x) => x.id === A.drift.primary);
+      if (dg && dg.files.own[f] >= 0 && dg.files.ownShare[f] >= 0) {
+        const one = dg.id === 'modules' ? 'module' : 'group', b = dg.files.best[f];
+        h += `<div class="note">${dg.files.misplaced[f] ? '<span class="akind k-drift">Misplaced</span>' : 'Drift:'} ${pct(dg.files.ownShare[f])} of its dependencies are with its own ${one} ${esc(dg.names[dg.files.own[f]])}${b >= 0 ? `, ${pct(dg.files.bestShare[f])} with ${esc(dg.names[b])}` : ''}; its cluster is mostly another ${one} in ${pct(dg.files.away[f])} of the runs.</div>`;
+      }
       const badges = [];
       if (F.cycle[f] > 1) badges.push(`<span class="badge cycle">in an import cycle of ${fmt(F.cycle[f])} files</span>`);
       if (F.abstract[f]) badges.push('<span class="badge">abstract: interfaces / abstract classes only</span>');
@@ -442,6 +448,15 @@
     function goFix(i) {
       const it = A.fixFirst[i];
       if (!it) return;
+      if (it.kind === 'drift' && it.drift && A.drift) {
+        const d = A.drift.groupings.find((g) => g.id === A.drift.primary);
+        const x = d && d.findings[it.drift.index];
+        const CL = ctx.clusters || (window.__DEPGRAPH_VIEWER__ && window.__DEPGRAPH_VIEWER__.clusters);
+        if (x && x.type === 'misplaced') { ctx.jumpToFile(x.file); return; }
+        if (x && x.type === 'fused' && CL && CL.highlight(x.cluster.algorithm, '#' + x.cluster.cluster)) return;
+        if (x && x.type === 'split' && CL && CL.highlight(d.id, d.names[x.group])) return;
+        if (it.group != null) { ctx.jumpToGroup(it.group); return; }
+      }
       if (it.kind === 'hotspot' || it.kind === 'coupling' || !it.pair) { if (it.file != null) ctx.jumpToFile(it.file); return; }
       ctx.selectGroupEdge(it.pair[0], it.pair[1]);
     }

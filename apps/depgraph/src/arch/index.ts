@@ -8,7 +8,8 @@ import type { FindingsFile, Graph } from '../types.js';
 import { classLevel } from './classlevel.js';
 import { fixFirst, percentiles } from './fixfirst.js';
 import { historyMetrics, type Commit } from './history.js';
-import { fileGroups, graphMetrics, productionCode } from './metrics.js';
+import { fileGroups, graphMetrics, groupArch, productionCode } from './metrics.js';
+import { computeDrift, type DriftInputs } from '../drift/index.js';
 import { checkRules } from './rules.js';
 import type { ArchResult, HistoryMeta, RulesFile } from './types.js';
 
@@ -20,6 +21,8 @@ export interface ArchInputs {
     /** Declarations per file (typed = has a type declaration, abstract = only interfaces / abstract classes). */
     declarations: { typed: boolean[]; abstract: boolean[] };
     sourceBase: string | null;
+    /** Seed runs and intended groupings for the grouping drift (src/drift/); absent without clustering. */
+    drift?: DriftInputs | null;
 }
 
 export function buildArch(graph: Graph, inp: ArchInputs): ArchResult {
@@ -44,10 +47,22 @@ export function buildArch(graph: Graph, inp: ArchInputs): ArchResult {
     const pRev = percentiles(revisions, isProd, true), pCx = percentiles(complexity, isProd, false);
     const hotspot = graph.files.map((_, i) => (prod[i] && revisions[i] ? Math.round(pRev[i] * pCx[i] * 1000) / 1000 : 0));
 
+    // layer 1 group metrics over the developers' modules, as for the feature groups
+    let modules: ArchResult['modules'] = null;
+    if (graph.modules) {
+        const idx = new Map(graph.modules.modules.map((m, i) => [m, i]));
+        const mg = graph.modules.assignment.map((a) => (a === null ? -1 : idx.get(a)!));
+        const ma = groupArch(graph, prod, inp.declarations, mg, graph.modules.modules.length);
+        modules = { names: graph.modules.modules, groups: ma.groups, mutual: ma.mutual.map((m) => ({ ...m, cut: m.cut.slice(0, 20) })), cutImports: ma.mutual.reduce((s, m) => s + m.cut.length, 0) };
+    }
+    const drift = inp.drift ? computeDrift(graph, inp.drift) : null;
+
     const fix = fixFirst(graph, {
         prod, fileGroup: fg, fanIn: gm.fanIn, revisions, complexity, complexityLabel: lizard ? 'complexity (sum of CCN)' : 'lines of code',
         findingsScore: inp.lint ? cl.score : null, worst: cl.worst, groupCa: gm.groups.map((g) => g.ca), rules, mutual: gm.mutual,
         coupling: hist ? hist.coupling : [], months: hist ? hist.meta.months : null,
+        drift: drift ? drift.groupings.find((g) => g.id === drift.primary)! : null,
+        driftCa: drift ? (drift.primary === 'modules' && modules ? modules.groups.map((g) => g.ca) : gm.groups.map((g) => g.ca)) : null,
     });
     const fixRank = new Array<number>(n).fill(-1);
     fix.forEach((it, i) => { if (it.kind === 'hotspot' && it.file !== undefined) fixRank[it.file] = i; });
@@ -73,6 +88,8 @@ export function buildArch(graph: Graph, inp: ArchInputs): ArchResult {
         godClasses: cl.godClasses,
         duplication: cl.duplication,
         fixFirst: fix,
+        modules,
+        drift,
     };
 }
 

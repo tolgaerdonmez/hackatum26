@@ -2,7 +2,8 @@
 
 Builds the file-level dependency graph of a repository checkout, groups the files into feature groups and writes a static, offline viewer for it.
 With a lint aggregator result file it adds a findings layer: where findings sit, what depends on problem code, how a rule spreads and which group dependencies cross into finding-heavy code.
-It always adds an architecture layer: the repository's own declared rules checked over their whole scope (`rules/<repo>.yml`), the layer 1 rules of the [architecture research](../../docs/research/2026-11-27-architecture-analysis/layer-1-rules.md) (graph metrics, git history, class-level metrics) and a ranked "Fix first" list (issue #15).
+It always adds an architecture layer: the repository's own declared rules checked over their whole scope (`rules/<repo>.yml`), the layer 1 rules of the [architecture research](../../docs/research/2026-11-27-architecture-analysis/layer-1-rules.md) (graph metrics, git history, class-level metrics), the [grouping drift](#grouping-drift) between the declared modules and the dependency graph, and a ranked "Fix first" list (issue #15).
+The [Metrics page](#metrics-page) shows all of it in tables, with the first static problems to fix.
 Promoted from the dependency-graph spike; planned in the OpenSpec change [add-quality-map](../../openspec/changes/add-quality-map/proposal.md), issue #6.
 
 ## Usage
@@ -29,9 +30,10 @@ npm run depgraph -- --help
 | `--no-ignore` | Use no ignore file |
 | `--history-months <n>` | Git history window for churn, hotspots, ownership and change coupling (default 12; `0` turns history off) |
 | `--seeds <n>` | Runs per algorithm for the [clustering cross-check](#clustering-cross-check) (default 5) |
-| `--no-clustering` | Skip the clustering cross-check |
+| `--no-clustering` | Skip the clustering cross-check (and the grouping drift) |
+| `--drift-baseline <file>` | `drift.json` of an earlier build, for example of an older commit, to compare the [grouping drift](#grouping-drift) with |
 
-The output directory gets `graph.json`, `architecture.json`, `features.suggested.yml` and the viewer (`index.html`, `app.js`, `quality.js`, `lenses.js`, `arch.js`, `groupings.js`, `clusters.js`, `boxes.js`, `styles.css`, `cytoscape.min.js`, `graph-data.js`).
+The output directory gets `graph.json`, `architecture.json`, `drift.json` (with clustering), `features.suggested.yml` and the viewer (`index.html`, `app.js`, `quality.js`, `lenses.js`, `arch.js`, `groupings.js`, `clusters.js`, `boxes.js`, `metrics.js`, `styles.css`, `cytoscape.min.js`, `graph-data.js`).
 Open `index.html` directly from disk; it needs no server or network.
 The output is deterministic: the same checkout, findings file and rules file give byte-identical files (the history window ends at the HEAD commit, not at the time of the run).
 History needs the commits of the window: a shallow clone (`--depth 1`, the default in [REFERENCE.md](../../REFERENCE.md)) has none, so clone with `--shallow-since` or full history; the build warns when the window is truncated.
@@ -53,7 +55,7 @@ checkout ──depgraph: scan, imports, groups ┴─> graph.json + graph-data.j
 3. `src/clustering/` compares the feature groups with Louvain and Leiden groupings of the file graph and stores the result as `graph.clustering` (see below).
 4. `src/viewer/emit.ts` writes the viewer data (`v: 3`): column-oriented files and edges, plus the optional `clustering` block (as in `graph.json`) and the optional `findings` block (interned rule, backend, category and message tables, one column per finding field, a coverage bitmask per file, the runs and unmatched counts).
    `graph.json` does not contain findings.
-5. `src/arch/` computes the architecture layer and writes it to `architecture.json` and the viewer data (`arch` block): `rules.ts` checks the repo-declared rules, `metrics.ts` the graph metrics (with a declaration scan for abstractness), `history.ts` reads `git log --numstat` for the window, `classlevel.ts` reuses lizard metrics and PMD GodClass findings from `findings.json`, and `fixfirst.ts` ranks the root causes. `src/viewer/assets/arch.js` presents it.
+5. `src/arch/` computes the architecture layer and writes it to `architecture.json` and the viewer data (`arch` block): `rules.ts` checks the repo-declared rules, `metrics.ts` the graph metrics (with a declaration scan for abstractness) for the feature groups and the developer modules, `history.ts` reads `git log --numstat` for the window, `classlevel.ts` reuses lizard metrics and PMD GodClass findings from `findings.json`, `src/drift/` the grouping drift over every clustering run, and `fixfirst.ts` ranks the root causes. `src/viewer/assets/arch.js` presents it in the Architecture lens, `metrics.js` on the Metrics page.
 6. `src/viewer/assets/quality.js` computes every number the lenses show from the viewer data and the active filters (pure functions, no DOM; its header comment documents the API). `app.js` draws the graph and `lenses.js` the lens switch, filters, legends and lens panels.
 
 ### Feature groups
@@ -170,7 +172,42 @@ Population: production code files (not tests; code languages such as Java, TypeS
 | Hotspot | percentile of revisions × percentile of complexity, over production code files (0 for files not changed in the window) |
 | Change coupling | File pairs from commits with at most 50 files that changed together in at least 5 commits with degree shared / mean(revisions) of at least 30%, in different groups and with no import either way; tests, translations and generated folders left out |
 | God class, duplication | PMD GodClass findings (WMC, ATFD, TCC from the message); duplication from CPD-style findings when a backend reports them (the lint aggregator has none yet) |
-| Fix first | score = activity × badness × reach, each a repo-relative percentile (share at or below; changes and finding scores use 0 for 0). Hotspot: changes, mean of the complexity and finding-score percentiles, fan-in. Rule (one item per rule and module pair): mean changes of the importing files, imports of the pair among all pairs, mean fan-in of the reached files. Cycle (one item per mutual pair): changes of the cut's importing files, 1 / (1 + log2 imports to cut), mean Ca percentile of the two groups. Coupling: shared commits, coupling degree, mean fan-in. The kinds are interleaved (best of each kind, then second best of each, ...) so one kind cannot crowd out the others; top 100 |
+| Fix first | score = activity × badness × reach, each a repo-relative percentile (share at or below; changes and finding scores use 0 for 0). Hotspot: changes, mean of the complexity and finding-score percentiles, fan-in. Rule (one item per rule and module pair): mean changes of the importing files, imports of the pair among all pairs, mean fan-in of the reached files. Cycle (one item per mutual pair): changes of the cut's importing files, 1 / (1 + log2 imports to cut), mean Ca percentile of the two groups. Coupling: shared commits, coupling degree, mean fan-in. Drift (one item per [drift finding](#grouping-drift)): activity 0.5 + 0.5 × mean changes percentile (a static problem, so activity only lifts it), badness × stability of the finding, reach = fan-in (misplaced file), Ca among the modules (split module) or size among the clusters (fused cluster); misplaced, split and fused items take turns inside the kind. The kinds are interleaved (best of each kind, then second best of each, ...) so one kind cannot crowd out the others; top 100 |
+
+## Grouping drift
+
+Where the intended structure (the developers' declared modules, and the feature groups) and the actual structure (the dependency graph and its Louvain and Leiden clusters) disagree. `src/drift/` computes it over every seed run of both algorithms (10 runs with the default 5 seeds) on the clustered graph of the [clustering cross-check](#clustering-cross-check), so a drift counts only when it holds in most runs. It is computed for both intended groupings; the findings come from the developer modules when a modules file exists, otherwise from the feature groups.
+
+| Measure | Definition |
+| --- | --- |
+| Shared kernel | Modules everybody may use (`shared` in the [modules file](modules/README.md); Artemis: core, shared, shared-ui, foundation). A file's dependencies on a kernel it does not belong to are left out of its shares, and kernels do not dominate clusters |
+| Affinity, own share, best | Per file: dependency weight to each group (a file pair weighs 1, or 2 when both depend on each other, both directions counted); own share = weight to its own group / counted weight; best = the other group with the most weight, best share its share |
+| Cluster elsewhere, toward | Per file: share of the runs in which its cluster's dominant group (the non-kernel group with the most files in it) is another group / is `best` |
+| Misplaced file | Counted weight at least 4, best share at least 0.5 and above the own share, toward at least 0.6: it depends mostly on another group, and the clusters put it there too. Finding: "file X in A belongs more to B", evidence = its imports into B and B's imports of it, with lines |
+| Cohesion, most coupled to | Per group: weight inside / weight touching it; the other group with the most shared weight and its share of the external weight |
+| Main share, effective clusters, 80% in | Per group and run: share of its files in its largest cluster; 2^entropy (bits) of its files over the clusters; clusters needed for 80% of its files. Averaged over the runs |
+| Per part | The main share within each part (the modules file entry that assigned the file: Artemis server and client), weighted by size, so the expected split between server and client is not drift |
+| Agreement | Per group: best F1 = 2·|X∩C| / (|X| + |C|) against any cluster of a run, averaged over the runs (1 = the group is exactly one cluster); per grouping, size-weighted over the groups. Localises the pairwise NMI and ARI |
+| Split module | At least 20 clustered files and the per-part main share under 0.6 in at least 60% of the runs. Badness 1 − per-part main share; evidence = imports that tie its second fragment (in the reference run) to other groups |
+| Cluster purity, effective groups, mixed, reappears | Per cluster of an algorithm's reference run: the largest non-kernel group's share of its non-kernel files; 2^entropy over the groups; groups holding at least 15%; share of the algorithm's other seed runs with a cluster of Jaccard similarity above 0.5 to it |
+| Fused cluster | At least 20 files, at least two mixed groups, reappears in at least 60% of the runs, from the reference run of the algorithm whose runs match each other best (mean best-Jaccard match). Badness 1 − purity; evidence = imports between its two largest groups inside it |
+| Drift over time | With `--drift-baseline`, the earlier build's `drift.json` (group spread and the misplaced files of the primary grouping) is compared by name and path: files misplaced now that existed then and were fine, misplaced new files, still misplaced, resolved, and per group the per-part main share and effective clusters then and now |
+
+Artemis `d8fc451` (developer modules, ignore file, 10 runs) has 97 misplaced files, 5 split modules (core, hyperion, exercise, assessment, notification) and 2 fused clusters (programming + exercise, atlas + lecture); agreement 0.31, and 49% of the dependency weight crosses modules.
+Against `93eba08` (2025-02-28, before the client was regrouped into module folders): 24 misplacements were resolved, 7 still stand, 7 existing files became misplaced and 83 new files are misplaced.
+The thresholds are constants (`DRIFT_DEFAULTS` in `src/drift/index.ts`) and are stored with the result.
+
+## Metrics page
+
+The **Metrics** button (key `M`) opens a full page over the graph with every number of the architecture layer and the drift in tables; Escape, `M` or "Back to graph" closes it. Tabs:
+
+- **First problems**: the Fix-first list across all kinds with why, evidence imports (file → file with the line, linked to the graph and the code) and "Show on graph"; kind chips filter it (alt-click for one kind).
+- **Repository**: size and what the ignore file left out, propagation cost, cycles, mutual pairs, rule violations, history, god classes, the groupings with modularity and seed-to-seed stability, their pairwise NMI and ARI, the drift summary and the drift since the baseline.
+- **Modules**: one row per developer module or feature group (switchable) with the layer 1 group metrics (Ca, Ce, I, A, D, hub, uses, used by, mutual pairs and cut, files in cycles, changes, churn, hotspots, rule breaks, god classes, best Fix-first score) and the drift metrics; with a baseline, effective clusters then and the change of the per-part main share.
+- **Files**: production files with the layer 1 file metrics and the drift metrics, searchable by path and module, sortable by every column (the top files by any metric), "Only misplaced" as a switch; 100 rows at first.
+- **Clusters**: the reference run of Louvain or Leiden with size, the largest modules, purity, effective groups, mixed groups, kernel share, cross dependencies, reappearance and the fused flag.
+
+Every column header has a short explanation (hover, or "What the columns mean" under the table). A file name selects the file on the graph, a module opens its files in the Groupings view, a cluster lights up its files there, and `code` or `L<n>` opens the hosted source at that line. The page state is in the URL hash (`page=metrics&mt=files`), so a view can be linked.
 
 ## Lenses
 
@@ -187,7 +224,7 @@ Without `--findings` the row holds only Structure and Architecture (keys `1` and
 | Boundaries | Where does clean code depend on problem code? | Flagged group dependencies in orange, the others dimmed | Flagged dependencies with file edges and both densities, the threshold, the group-cycle fact and mutual dependencies |
 | Architecture | Which architecture rules break, and what to fix first? | Nodes coloured by a switchable metric (Fix first, Hotspot, Rule violations, Distance D for groups / hub score for files) on the same ramp; group edges behind Fix-first items (or every rule-breaking pair, or every cheapest cut) in pink and dashed orange, the others dimmed | Fix first (each item links to its graph node and `file:line`), each repo rule with its source, module pairs and every violating import, structure numbers and the cheapest cuts, groups by distance D, hub files, history (hotspots, hidden change coupling, ownership) and god classes. Selecting a marked group edge lists its violating imports and its cut |
 
-In every lens, file, folder and group panels also get an architecture section: fan-in and fan-out, changes, authors, hotspot, complexity, rule-breaking imports with their lines, god class, import cycle and change-coupled files; for a group Ca, Ce, I, A, D, rule-breaking imports by target group and mutual dependencies with their cut.
+In every lens, file, folder and group panels also get an architecture section: fan-in and fan-out, changes, authors, hotspot, complexity, rule-breaking imports with their lines, god class, import cycle, change-coupled files and the file's drift (own share, where it leans, misplaced); for a group Ca, Ce, I, A, D, rule-breaking imports by target group and mutual dependencies with their cut.
 Selecting a node in Blast radius shows "N files in M groups depend on this" with a depth control (direct, 2 steps, all) and the affected groups; selecting a flagged dependency in Boundaries lists the hot target files with their importers.
 In every lens the file, folder and group panels have a findings section: counts by severity, density with its colour step, which runs checked the file ("not analysed" stated plainly), and for a file its findings grouped by rule (worst severity first, then most findings; the first 8 rules, then "Show all"), with identical messages shown once with their count and their lines as links to the hosted source, and the rule documentation.
 Every ranked list has a column header naming its numbers.
@@ -216,6 +253,7 @@ When `findings.target.commit` differs from the checkout, a warning stays in the 
 - Repo rules do not apply a repository's own exemptions (for Artemis the per-module `getIgnoredClasses()`), so modules with a check can still show violations their check tolerates.
 - Abstractness comes from a line-based scan of top-level declarations, not a parser; change coupling and ownership follow paths as they are at HEAD (renames are not followed); duplication needs a CPD-style backend the lint aggregator does not run yet.
 - `ngraph.leiden` 0.3.0 is the only maintained JavaScript Leiden library found; with its refinement on it reaches lower modularity than Louvain on Artemis (0.52 against 0.63), and it ignores the resolution parameter for modularity. The reference Leiden implementation (Python igraph 1.0.0) reaches 0.64 on the same graph, so read the Leiden row as this library's result, not as Leiden being worse.
+- The grouping drift sees only the static dependencies above, and its clusters are a cross-check rather than a truth: a misplaced file or split module is a candidate to look at (move the file, or add the missing API), not a verdict. On Artemis the feature groups equal the developer modules wherever both apply, so both drift views mostly agree.
 - Inferred feature groups partly come from Louvain clusters of leftover files (`src/groups/attach.ts`), so for those files the comparison is not fully independent.
 
 ## Tests
@@ -225,4 +263,4 @@ npm run typecheck
 npm test
 ```
 
-`tests/findings.test.ts` covers the join, coverage, commit check and validation; `tests/quality.test.ts` covers the analytics and `tests/arch.test.ts` the architecture layer (rules, graph metrics, history, class level, Fix first, determinism) on small hand-built fixtures in `tests/fixtures/`; `tests/clustering.test.ts` covers NMI, ARI, modularity, stability and composition on synthetic partitions and graphs, and both algorithms on two joined cliques; `tests/ignore.test.ts` covers the ignore file (the shared glob cases, validation, the summary, findings on ignored files); `tests/groups.test.ts` the leftover grouping across feature roots; `tests/groupings.test.ts` covers the declared-module mapping, the pairwise comparison of groupings, the viewer's cross table and the regrouping transforms (`groupings.js`: boxes per grouping, cluster names, edges between boxes).
+`tests/findings.test.ts` covers the join, coverage, commit check and validation; `tests/quality.test.ts` covers the analytics and `tests/arch.test.ts` the architecture layer (rules, graph metrics, history, class level, Fix first, determinism) on small hand-built fixtures in `tests/fixtures/`; `tests/clustering.test.ts` covers NMI, ARI, modularity, stability and composition on synthetic partitions and graphs, and both algorithms on two joined cliques; `tests/ignore.test.ts` covers the ignore file (the shared glob cases, validation, the summary, findings on ignored files); `tests/groups.test.ts` the leftover grouping across feature roots; `tests/groupings.test.ts` covers the declared-module mapping, the pairwise comparison of groupings, the viewer's cross table and the regrouping transforms (`groupings.js`: boxes per grouping, cluster names, edges between boxes); `tests/drift.test.ts` covers the drift on small graphs with hand-made seed runs: misplaced files with their evidence, shared kernels, stability across runs, split modules with and without parts, fused and unstable clusters, the snapshot comparison, the intended groupings from a modules file, the kept seed runs and the drift items in Fix first.

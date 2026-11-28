@@ -21,6 +21,7 @@ export function validateModules(raw: unknown): ModulesFile {
         if (!re.source.includes('?<module>')) throw new Error(`${at}: the module regex needs a named group (?<module>...)`);
     });
     if (m.aliases !== undefined && (typeof m.aliases !== 'object' || m.aliases === null || Array.isArray(m.aliases))) throw new Error('modules file: aliases must be a mapping');
+    if (m.shared !== undefined && (!Array.isArray(m.shared) || m.shared.some((s) => typeof s !== 'string'))) throw new Error('modules file: shared must be a list of module names');
     return m;
 }
 
@@ -29,14 +30,17 @@ export function assignModules(files: FileNode[], spec: ModulesFile, file: string
     const entries = spec.modules.map((e) => ({ name: e.name, inScope: picomatch(e.scope, { dot: true }), re: new RegExp(e.module) }));
     const aliases = spec.aliases ?? {};
     const perEntry = new Map<string, number>(entries.map((e) => [e.name, 0]));
+    const part: (string | null)[] = [];
     const assignment = files.map((f) => {
         for (const e of entries) {
             if (!e.inScope(f.id)) continue;
             const name = e.re.exec(f.id)?.groups?.module;
             if (!name) continue;
             perEntry.set(e.name, perEntry.get(e.name)! + 1);
+            part.push(e.name);
             return aliases[name] ?? name;
         }
+        part.push(null);
         return null;
     });
     const modules = [...new Set(assignment.filter((m): m is string => m !== null))].sort(cmp);
@@ -48,5 +52,7 @@ export function assignModules(files: FileNode[], spec: ModulesFile, file: string
         assigned: assignment.filter((m) => m !== null).length,
         entries: [...perEntry].map(([name, files]) => ({ name, files })),
         assignment,
+        part,
+        shared: [...new Set(spec.shared ?? [])].sort(cmp),
     };
 }

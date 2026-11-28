@@ -1300,11 +1300,17 @@
     $('clustersBtn').hidden = false;
     $('clustersBtn').addEventListener('click', () => CL.toggle());
   }
+  let MP = null;
+  if (HAS_ARCH && window.DepgraphMetrics) {
+    lensCtx.clusters = CL;
+    MP = window.DepgraphMetrics.create({ ...lensCtx, D, clusters: CL, arch: AC });
+    if (MP) { $('metricsBtn').hidden = false; $('metricsBtn').addEventListener('click', () => MP.toggle()); lensCtx.metricsPage = MP; }
+  }
   aggregate();
   renderOverview();
   LOAD_MS = performance.now() - T0;
   showDefaultPanel();
   if (L) L.restore();
-  window.__DEPGRAPH_VIEWER__ = { ready: true, loadMs: LOAD_MS, cy, fitView, expandGroup, jumpToFile, jumpToGroup, selectGroupEdge, goOverview, lenses: L, clusters: CL };
+  window.__DEPGRAPH_VIEWER__ = { ready: true, loadMs: LOAD_MS, cy, fitView, expandGroup, jumpToFile, jumpToGroup, selectGroupEdge, goOverview, lenses: L, clusters: CL, metrics: MP };
   console.info(`depgraph viewer ready in ${Math.round(LOAD_MS)} ms (${NF} files, ${NE} edges)`);
 })();
