@@ -48,6 +48,8 @@ export interface CheckOptions {
     budgetUsd: number;
     historyMonths: number;
     name?: string;
+    config?: string;
+    noConfig: boolean;
     out?: string;
     verbose: boolean;
     quiet: boolean;
@@ -72,6 +74,8 @@ const OPTIONS = {
     'budget-usd': { type: 'string', default: '2' },
     'history-months': { type: 'string', default: '12' },
     name: { type: 'string' },
+    config: { type: 'string' },
+    'no-config': { type: 'boolean', default: false },
     out: { type: 'string' },
     verbose: { type: 'boolean', short: 'v', default: false },
     quiet: { type: 'boolean', short: 'q', default: false },
@@ -92,6 +96,7 @@ export function parseCheckArgs(argv: string[], cwd: string): CheckOptions {
     if (v.preview && v['no-preview']) throw new TnilError('--preview and --no-preview cannot be used together', 2);
     if (v.lint && v['lint-findings'] !== undefined) throw new TnilError('--lint and --lint-findings cannot be used together', 2);
     if (v.reference && !v.llm) throw new TnilError('--reference needs --llm', 2);
+    if (v.config !== undefined && v['no-config']) throw new TnilError('--config and --no-config cannot be used together', 2);
 
     const top = parseTop(v.top);
     const minScore = parseNumber('--min-score', v['min-score'], (x) => x >= 0 && x <= 1, 'a number from 0 to 1');
@@ -111,9 +116,15 @@ export function parseCheckArgs(argv: string[], cwd: string): CheckOptions {
         if (!existsSync(lintFindings) || !statSync(lintFindings).isFile()) throw new TnilError(`lint findings file not found: ${lintFindings}`, 2);
     }
     const out = v.out === undefined ? undefined : path.resolve(cwd, nonEmpty('--out', v.out));
+    let config: string | undefined;
+    if (v.config !== undefined) {
+        config = path.resolve(cwd, nonEmpty('--config', v.config));
+        if (!existsSync(config) || !statSync(config).isDirectory()) throw new TnilError(`config directory not found: ${config}`, 2);
+    }
 
     return {
-        directory, top, minScore, port, host, model, scope, budgetUsd, historyMonths, name, out, lintFindings,
+        directory, top, minScore, port, host, model, scope, budgetUsd, historyMonths, name, config, out, lintFindings,
+        noConfig: v['no-config'],
         preview: v.preview, noPreview: v['no-preview'], json: v.json, lint: v.lint, llm: v.llm, reference: v.reference,
         verbose: v.verbose, quiet: v.quiet, noColor: v['no-color'], help: v.help,
     };
@@ -253,6 +264,8 @@ export async function check(argv: string[], io: Io, deps: CheckDeps): Promise<nu
         const analysis = await deps.runAnalysis({
             directory: o.directory,
             name: o.name,
+            config: o.config,
+            noConfig: o.noConfig,
             workDir: o.out,
             viewer: preview.on,
             lint: o.lint,

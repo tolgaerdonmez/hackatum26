@@ -1,10 +1,10 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { defaultWorkDir, nameFromRemote, NO_HISTORY_WARNING, pipelineArgs, REPO_ROOT, resolveTarget, runAnalysis } from '../src/analysis/pipeline.ts';
+import { defaultWorkDir, findConfigDir, nameFromRemote, NO_HISTORY_WARNING, pipelineArgs, REPO_ROOT, resolveTarget, runAnalysis } from '../src/analysis/pipeline.ts';
 import { select } from '../src/analysis/recommend.ts';
 import { buildReport, renderJson } from '../src/analysis/render.ts';
 import { TnilError, type AnalysisOptions } from '../src/contract.ts';
@@ -203,6 +203,65 @@ test("tnil's options map onto the pipeline's", () => {
     assert.deepEqual(pipelineArgs(t, options({ lintFindings: '/f.json', verbose: true })), [...base, '--lint-findings', '/f.json', '--no-viewer', '--verbose']);
     assert.deepEqual(pipelineArgs(t, options({ lint: true, llm: true, reference: true, budgetUsd: 0.4, scope: 'client' })),
         [...base, '--no-viewer', '--review', '--model', 'hackatum/gpt-6-luna', '--budget-usd', '0.4', '--scope', 'client', '--reference']);
+    assert.deepEqual(pipelineArgs(t, options({ lint: true, viewer: true, config: '/cfg' })), [...base, '--config', path.resolve('/cfg')]);
+    assert.deepEqual(pipelineArgs(t, options({ lint: true, viewer: true, noConfig: true })), [...base, '--no-config']);
+});
+
+/** A configuration directory with config.yml and features.yml; `name` is its folder. */
+function makeConfigDir(dir: string): void {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, 'config.yml'), 'version: 1\nclustering:\n  seeds: 3\n');
+    writeFileSync(path.join(dir, 'features.yml'), 'groups:\n  alpha:\n    include: ["src/a/**"]\n');
+}
+
+test('the .tnil directory: --config, else <root>/.tnil, none with --no-config; its files win over the ones by name', async () => {
+    const clone = path.join(tmp, 'with-tnil');
+    execFileSync('git', ['clone', '-q', repo, clone]);
+    assert.equal(findConfigDir(clone), null);
+    makeConfigDir(path.join(clone, '.tnil'));
+    writeFileSync(path.join(clone, '.tnil', 'registry.yml'), 'rules: []\n');
+    const own = await resolveTarget({ directory: clone, name: 'artemis' });
+    assert.equal(own.configDir, path.join(clone, '.tnil'));
+    assert.equal(own.config.registry, path.join(clone, '.tnil', 'registry.yml'));
+    assert.equal(own.config.features, path.join(clone, '.tnil', 'features.yml'));
+    assert.ok(own.config.modules?.endsWith(path.join('apps', 'depgraph', 'modules', 'artemis.yml')), 'kinds the directory lacks come by name');
+    const other = path.join(tmp, 'other-config');
+    makeConfigDir(other);
+    const flag = await resolveTarget({ directory: clone, name: 'artemis', config: other });
+    assert.equal(flag.configDir, other);
+    assert.ok(flag.config.registry?.endsWith(path.join('analysis', 'rules', 'artemis.yml')), '--config replaces <root>/.tnil');
+    const none = await resolveTarget({ directory: clone, name: 'artemis', noConfig: true });
+    assert.equal(none.configDir, null);
+    assert.ok(none.config.features === undefined || none.config.features.startsWith(REPO_ROOT));
+    await assert.rejects(resolveTarget({ directory: clone, config: path.join(tmp, 'missing') }), (e) => e instanceof TnilError && e.exitCode === 2 && /config directory not found/.test(e.message));
+});
+
+test('--config reaches depgraph: its files and knobs are used and echoed in graph.json', { skip }, async () => {
+    const cfg = path.join(tmp, 'cfg-run');
+    makeConfigDir(cfg);
+    const dir = work();
+    await runAnalysis(options({ workDir: dir, config: cfg }));
+    const graph = JSON.parse(readFileSync(path.join(dir, 'pipeline', 'graph', 'graph.json'), 'utf8'));
+    assert.equal(graph.config.dir, cfg);
+    assert.equal(graph.config.files.features.origin, 'config-dir');
+    assert.ok(graph.config.overrides.includes('clustering.seeds'));
+    const manifest = JSON.parse(readFileSync(path.join(dir, 'pipeline', 'manifest.json'), 'utf8'));
+    assert.equal(manifest.configuration.config_dir, cfg);
+    assert.equal(manifest.configuration.features, cfg + '/features.yml');
+});
+
+test('<root>/.tnil is used without --config, and --no-config leaves it out', { skip }, async () => {
+    const clone = path.join(tmp, 'own-tnil');
+    execFileSync('git', ['clone', '-q', repo, clone]);
+    makeConfigDir(path.join(clone, '.tnil'));
+    const dir = work();
+    await runAnalysis(options({ directory: clone, workDir: dir }));
+    const graph = JSON.parse(readFileSync(path.join(dir, 'pipeline', 'graph', 'graph.json'), 'utf8'));
+    assert.equal(graph.config.files.features.origin, 'repo');
+    assert.equal(JSON.parse(readFileSync(path.join(dir, 'pipeline', 'manifest.json'), 'utf8')).configuration.config_dir, '.tnil');
+    const off = work();
+    await runAnalysis(options({ directory: clone, workDir: off, noConfig: true }));
+    assert.equal(JSON.parse(readFileSync(path.join(off, 'pipeline', 'graph', 'graph.json'), 'utf8')).config, undefined);
 });
 
 test('aborting the signal stops the running analysis', { skip }, async () => {
