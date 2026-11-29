@@ -10,6 +10,7 @@ import { emitViewer } from './viewer/emit.js';
 import { readReference, type ViewerReference } from './reference.js';
 import { joinFindings, readFindings, type JoinResult } from './findings.js';
 import { buildArch, sourceBase } from './arch/index.js';
+import { addEvidence, gitEvidence } from './arch/evidence.js';
 import { readAgentFindings, type RawAgentFinding } from './arch/agent.js';
 import { computeSignals } from './arch/signals.js';
 import { readHistory } from './arch/history.js';
@@ -198,7 +199,7 @@ if (opts.reference) {
     try { reference = readReference(path.resolve(opts.reference)); } catch (e) { fail((e as Error).message); }
 }
 /** Trace action of each timed stage (pipeline trace, src/trace.ts). */
-const ACTIONS: Record<string, string> = { scan: 'files.scan', imports: 'imports.resolve', groups: 'groups.build', clustering: 'clustering.run', findings: 'findings.join', history: 'history.read', architecture: 'arch.build' };
+const ACTIONS: Record<string, string> = { scan: 'files.scan', imports: 'imports.resolve', groups: 'groups.build', clustering: 'clustering.run', findings: 'findings.join', history: 'history.read', architecture: 'arch.build', evidence: 'fixfirst.evidence' };
 const time = <T>(label: string, fn: () => T, summary?: (r: T) => Record<string, unknown>): T => {
     const t = Date.now();
     const r = tr.span(label, ACTIONS[label] ?? label, { target: name, targetKind: 'repo' }, () => fn(), summary);
@@ -281,6 +282,7 @@ const arch = time('architecture', () => buildArch(graph, {
     drift: runs ? { cg: runs.cg, nodeFile: runs.nodeFile, runs: runs.runs, refs: runs.refs, groupings: intendedGroupings(graph, graph.modules?.shared ?? []), baseline } : null,
     ...(cfgSource ? { tuning: cfg.arch } : {}),
 }), (r) => ({ fixFirst: r.fixFirst.length, rules: r.rules.length, propagationCost: r.repo.propagationCost, largestCycle: r.repo.largestCycle }));
+time('evidence', () => addEvidence(graph, arch, gitEvidence(repoRoot, arch.history?.since ?? null)), (r) => ({ snippets: r.snippets }));
 writeFileSync(path.join(outDir, 'architecture.json'), JSON.stringify(arch));
 written('architecture.json');
 if (configEcho) {

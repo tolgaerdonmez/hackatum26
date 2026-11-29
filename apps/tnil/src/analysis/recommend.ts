@@ -41,6 +41,8 @@ function cutCount(item: FixItem): number {
 
 /** One sentence that says what to do, deterministic per kind. */
 export function actionFor(item: FixItem, graph: GraphInput): string {
+    // depgraph writes the item's own action (naming its code); the sentences below are for data from older builds
+    if (item.action?.trim()) return item.action.trim();
     const name = (g: number): string => graph.groups[g].name;
     switch (item.kind) {
         case 'hotspot': {

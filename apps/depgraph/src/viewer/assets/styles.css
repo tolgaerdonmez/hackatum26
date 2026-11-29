@@ -1176,3 +1176,14 @@ body.rpage #kinds, body.rpage .ffilters, body.rpage label.switch:has(> #hideTest
 /* a diagram full screen: the browser's full screen, or this fixed overlay where that is refused */
 .rdpane:fullscreen { border-radius: 0; border: 0; width: 100vw; height: 100vh; }
 .rdpane.max { position: fixed; inset: 0; z-index: 80; border-radius: 0; height: auto !important; }
+
+/* Fix first: what to do, other analyses that found the item, and the code behind each location (arch/evidence.ts) */
+.afcard .afa { grid-column: 2 / -1; color: var(--text); font-size: 12px; line-height: 17px; }
+.afcard .afal, .ftal { grid-column: 2 / -1; display: block; color: var(--muted); font-size: 12px; }
+.ftal { margin-top: 4px; }
+.ftnote { color: var(--muted); font-size: 12px; line-height: 17px; margin: 1px 0 3px; }
+.ftcode { margin: 2px 0 8px; padding: 6px 0; background: var(--bg); border: 1px solid var(--line); border-radius: var(--r); font: 11px/1.45 var(--mono); color: var(--text); tab-size: 4; overflow-x: auto; max-height: 260px; overflow-y: auto; }
+.ftcode .cl { display: block; padding: 0 8px 0 0; white-space: pre; }
+.ftcode .cl.hit { background: rgba(91, 156, 240, 0.14); }
+.ftcode .cl.more { color: var(--faint); }
+.ftcode .cn { display: inline-block; min-width: 4.5ch; padding: 0 8px 0 6px; margin-right: 6px; text-align: right; color: var(--faint); border-right: 1px solid var(--line); user-select: none; }
