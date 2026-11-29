@@ -37,7 +37,32 @@ export interface Resolved {
     scope: string;
     name: string;
     workDir: string;
+    /** The .tnil directory in use (absolute), or null: none found, or --no-config. */
+    configDir: string | null;
+    /** Per kind the file of the .tnil directory, else this repository's file chosen by name. */
     config: { features?: string; modules?: string; rules?: string; ignore?: string; registry?: string };
+}
+
+const CONFIG_FILES = {
+    features: ['apps', 'depgraph', 'features'],
+    modules: ['apps', 'depgraph', 'modules'],
+    rules: ['apps', 'depgraph', 'rules'],
+    ignore: ['analysis', 'ignore'],
+    registry: ['analysis', 'rules'],
+} as const;
+
+const isDir = (p: string): boolean => existsSync(p) && statSync(p).isDirectory();
+
+/** The .tnil directory as every tool finds it: `--config`, else `<root>/.tnil` when it exists; null with `--no-config`. */
+export function findConfigDir(root: string, config?: string, noConfig?: boolean): string | null {
+    if (noConfig) return null;
+    if (config !== undefined) {
+        const dir = path.resolve(config);
+        if (!isDir(dir)) throw new TnilError(`config directory not found: ${dir}`, 2);
+        return realpathSync(dir);
+    }
+    const dir = path.join(root, '.tnil');
+    return isDir(dir) ? dir : null;
 }
 
 /** The repository name in a remote URL: last path segment without `.git`, lower-cased. */
@@ -62,7 +87,7 @@ export function defaultWorkDir(name: string, root: string, env: Record<string, s
     return path.join(cache, 'tnil', `${name}-${createHash('sha1').update(root).digest('hex').slice(0, 8)}`);
 }
 
-export async function resolveTarget(o: Pick<AnalysisOptions, 'directory' | 'name' | 'workDir'>): Promise<Resolved> {
+export async function resolveTarget(o: Pick<AnalysisOptions, 'directory' | 'name' | 'workDir' | 'config' | 'noConfig'>): Promise<Resolved> {
     const abs = path.resolve(o.directory);
     if (!existsSync(abs)) throw new TnilError(`directory not found: ${abs}`, 2);
     if (!statSync(abs).isDirectory()) throw new TnilError(`not a directory: ${abs}`, 2);
@@ -76,18 +101,14 @@ export async function resolveTarget(o: Pick<AnalysisOptions, 'directory' | 'name
         const remote = await git(['-C', root, 'remote', 'get-url', 'origin']);
         name = (remote && nameFromRemote(remote)) || path.basename(root).toLowerCase();
     }
-    const found = (...p: string[]): string | undefined => { const f = path.join(REPO_ROOT, ...p); return existsSync(f) ? f : undefined; };
-    return {
-        dir, root, scope, name,
-        workDir: o.workDir ? path.resolve(o.workDir) : defaultWorkDir(name, root),
-        config: {
-            features: found('apps', 'depgraph', 'features', `${name}.yml`),
-            modules: found('apps', 'depgraph', 'modules', `${name}.yml`),
-            rules: found('apps', 'depgraph', 'rules', `${name}.yml`),
-            ignore: found('analysis', 'ignore', `${name}.yml`),
-            registry: found('analysis', 'rules', `${name}.yml`),
-        },
-    };
+    const configDir = findConfigDir(root, o.config, o.noConfig);
+    const existing = (f: string): string | undefined => (existsSync(f) ? f : undefined);
+    const config: Resolved['config'] = {};
+    for (const [kind, dir] of Object.entries(CONFIG_FILES) as [keyof typeof CONFIG_FILES, readonly string[]][]) {
+        const file = (configDir && existing(path.join(configDir, `${kind}.yml`))) || existing(path.join(REPO_ROOT, ...dir, `${name}.yml`));
+        if (file) config[kind] = file;
+    }
+    return { dir, root, scope, name, workDir: o.workDir ? path.resolve(o.workDir) : defaultWorkDir(name, root), configDir, config };
 }
 
 // ---- the pipeline as a child process ----
@@ -147,6 +168,7 @@ function runPipeline(args: string[], o: AnalysisOptions, line: (l: string) => vo
 export function pipelineArgs(t: Pick<Resolved, 'root' | 'name' | 'workDir'>, o: AnalysisOptions): string[] {
     return [
         t.root, '--name', t.name, '--out', path.join(t.workDir, 'pipeline'), '--history-months', String(o.historyMonths), '--allow-partial',
+        ...(o.config ? ['--config', path.resolve(o.config)] : o.noConfig ? ['--no-config'] : []),
         ...(o.lintFindings ? ['--lint-findings', path.resolve(o.lintFindings)] : o.lint ? [] : ['--no-lint']),
         ...(o.viewer ? [] : ['--no-viewer']),
         ...(o.llm ? ['--review', '--model', o.model, '--budget-usd', String(o.budgetUsd), '--scope', o.scope] : []),
@@ -185,7 +207,10 @@ function checkPreconditions(t: Resolved, o: AnalysisOptions): void {
     if (o.lintFindings && !existsSync(path.resolve(o.lintFindings))) throw new TnilError(`lint findings file not found: ${path.resolve(o.lintFindings)}`, 2);
     if (o.reference && !o.llm) throw new TnilError('--reference needs --llm: the swarm ranks its gaps together with the reviewers\' findings', 2);
     if (o.llm) {
-        if (!t.config.registry) throw new TnilError(`--llm needs a rule registry at ${path.join(REPO_ROOT, 'analysis', 'rules', `${t.name}.yml`)} (derive one with arch-agent's rules command, or pass --name)`, 2);
+        if (!t.config.registry) {
+            const where = [path.join(REPO_ROOT, 'analysis', 'rules', `${t.name}.yml`), ...(t.configDir ? [path.join(t.configDir, 'registry.yml')] : [])];
+            throw new TnilError(`--llm needs a rule registry at ${where.join(' or ')} (derive one with arch-agent's rules command, or pass --name or --config)`, 2);
+        }
         if (o.model.split('/')[0].startsWith('hackatum') && !process.env[CHECK24_ENV]) throw new TnilError(`--llm with ${o.model} needs ${CHECK24_ENV} in the environment`, 2);
         if (!existsSync(path.join(ARCH_AGENT, 'node_modules'))) throw new TnilError(`--llm needs arch-agent's dependencies. Run:\n  cd ${ARCH_AGENT} && npm ci`);
     }
