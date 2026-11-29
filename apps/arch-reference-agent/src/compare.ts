@@ -135,10 +135,10 @@ export function toDepgraph(cur: Curated[], arch: Map<string, any>): any[] {
     });
 }
 
-export function rankedMarkdown(cur: Curated[], dropped: { id: string; reason: string }[], meta: { repo: string; commit: string; model: string; archRun: string }): string {
+export function rankedMarkdown(cur: Curated[], dropped: { id: string; reason: string }[], meta: { repo: string; commit: string; model: string; archRun: string }, intro?: string): string {
     const L: string[] = [];
     const n = (s: string) => cur.filter((c) => c.source === s).length;
-    L.push('# Ranked findings of ' + meta.repo, '', 'Commit ' + meta.commit.slice(0, 10) + '. arch-agent findings (' + meta.archRun + ') compared with the reference architecture\'s gaps by the compare agent (' + meta.model + '). Impact, effort and confidence are the agent\'s; the rank is computed: score = impact (3/2/1) x (0.5 + 0.5 x confidence) x 1.25 when both sides found it / effort (1/1.25/1.6).', '');
+    L.push('# Ranked findings of ' + meta.repo, '', 'Commit ' + meta.commit.slice(0, 10) + '. ' + (intro ?? 'arch-agent findings (' + meta.archRun + ') compared with the reference architecture\'s gaps by the compare agent (' + meta.model + '). Impact, effort and confidence are the agent\'s; the rank is computed: score = impact (3/2/1) x (0.5 + 0.5 x confidence) x 1.25 when both sides found it / effort (1/1.25/1.6).'), '');
     L.push(cur.length + ' findings: ' + n('both') + ' from both sides, ' + n('arch-agent') + ' from arch-agent only, ' + n('reference') + ' from the reference architecture only.', '');
     L.push('| # | Finding | Source | Impact | Effort | Conf. | Where |', '| ---: | --- | --- | --- | --- | ---: | --- |');
     for (const c of cur) L.push('| ' + c.rank + ' | ' + c.title.replace(/\|/g, '/') + ' | ' + c.source + ' | ' + c.impact + ' | ' + c.effort + ' | ' + c.confidence.toFixed(2) + ' | ' + (c.locations[0] ? locText(c.locations[0]) : '-') + ' |');

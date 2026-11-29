@@ -22,7 +22,7 @@ depgraph out dir ─> module graph (modules, sizes, imports between modules; no 
 5 findings a fresh finder agent (no reading tools): reference design + gaps + filtered notes
              record_findings (validated: evidence rule) ─> findings-reference.json (arch-agent findings.json shape), .md
 6 synthesis a fresh agent: arch-agent findings.json/verdicts.json + reference findings
-             record_ranking (validated); origin, locations, score and rank computed ─> ranked.json (depgraph --agent-findings), ranked.md
+             record_ranking (validated); bundled, scored on arch-agent's scale ─> ranked.json (+ every uncited arch-agent finding: one list for depgraph's Fix first), ranked.md
 (compare  the earlier step 6, still a command: arch-agent findings + reference gaps instead of reference findings)
 eval       golden-set location match (analysis/goldens/<repo>)              score   documented architecture (dataset) match
 ```
@@ -34,7 +34,7 @@ eval       golden-set location match (analysis/goldens/<repo>)              scor
 - **Reference** (`src/reference.ts`): paradigm, principles, layering inside a module, target modules (kind, responsibility, owned concepts, public interface, allowed dependencies, current modules), external systems with the modules that use them, rules, a mapping of every current module (keep, split, merge, move-parts, rename, extract, dissolve) and the gaps. `record_reference` rejects a target dependency cycle, a mapping that misses or repeats a current module, and a gap whose note ids do not exist or whose locations are not in those notes' evidence. `reference.md` adds a deterministic check: the current module dependencies the target forbids.
 - **Assign** (`src/assign.ts`): projects the reference onto today's code so the current architecture can be drawn in the same units. Top-level symbols come from a line scan (Java, Kotlin, TypeScript, Dart declarations; Python `def`, `class` and module-level assignments). In order: `current_files`/`current_symbols` the reduce agent recorded itself; every file of a current module that becomes one target module; a file whose name or every symbol is an identifier exactly one of its targets names; then one assign agent per split module and batch of at most 300 files (no reading tools, only paths and symbols; `record_assignment` accepts only listed files and symbols, targets of the file's current module, and directory prefixes for whole folders); then the target most of a file's import neighbours went to. Writes `current_files` and `current_symbols` per target module into `reference.json` (`assignment_source: "assign"`, so a rerun starts over) and every assignment with how it was made into `assignment.json`. On Artemis (2026-11-29): 4302 server files, 2141 from one-target modules, 18 by name, 2266 by the agents in 14 sessions, none left, $0.03.
 - **Findings** (`src/findings.ts`): the reference side as its own findings list, from the reference agent's work only. The finder sees the reference design, its gaps (with the note ids they rest on) and the filtered notes, and reads no code. A gap becomes one finding per change a developer would make (a gap that spans several modules or places becomes several), and notes no gap covers (misplaced responsibility, duplication, interface problems, dependencies to remove or invert) can become findings too. `record_findings` checks the kind, severity, confidence, text, the cited note and gap ids, and the evidence rule: every location lies in the evidence of a note the finding cites, or of the notes of a gap it cites (same file, within 10 lines). Every gap ends up in a finding or in `dropped_gaps` with the reason. Output: `findings-reference.json` in the shape of arch-agent's `findings.json` (id `F-<hash of title and first location>`, origin `reference`, kind, title, explanation, suggested_fix, confidence, severity, gap_ids, note_ids, modules, locations with module) and `findings-reference.md`.
-- **Synthesis** (`synthesis` in `src/cli.ts`, ranking in `src/compare.ts`): replaces compare as the last step. The agent gets arch-agent's findings (as in compare) and the reference findings, merges duplicates across and within both lists, and records the final list with `record_ranking` (reference finding ids in `gap_ids`); every reference finding and each of the 30 best shown arch-agent findings must be in an item or dropped with the reason. Source, locations, score and rank are computed as in compare. In `ranked.json` an item lists the reference findings it merges in `reference_ids` and the gaps they rest on in `gap_ids`, so depgraph's Reference page still links gaps to the ranked list.
+- **Synthesis** (`synthesis` in `src/cli.ts`, `src/synthesis.ts`): replaces compare as the last step. The agent gets the reference gaps (each is one change the design proposes), arch-agent's findings (as in compare) and the reference findings, merges duplicates and findings one change fixes, and records the list with `record_ranking` (reference finding ids in `gap_ids`); every reference finding and each of the 30 best shown arch-agent findings must be in an item or dropped with the reason. The code then bundles the items one change fixes, as compare's agent did: items whose arch-agent findings share a forbidden target file, and dependency items whose import locations mostly cross the same pair of modules (the agent's first item names the bundle). **One list:** the order that counts is depgraph's Fix first, so `ranked.json` holds the curated items and every arch-agent finding no item cites, and depgraph's ranker (merging same-line items, kind diversity, activity) ranks them with its own items. Each curated item's `score` is on arch-agent's deterministic scale, because Fix first compares the scores as a percentile: the sum of the scores of the arch-agent findings it fixes, else arch-agent's review score at its first location, x 1.25 when both sides found it (the agent's impact/effort score stays as `synthesis_score`). An item's locations take each source's first location first, so the five Fix first shows open at every problem a bundle fixes. An item lists the reference findings it merges in `reference_ids` and the gaps they rest on in `gap_ids`, so depgraph's Reference page still links gaps to the list. `ranked.md` explains the curated items in the order of that score and points to Fix first. `--reuse-ranking` redoes this deterministic part from the recorded `ranking-input.json` without an LLM call (its own `synthesis-reuse` record in `run.json`).
 - **Compare** (`src/compare.ts`, the earlier last step): the agent sees the 60 best review findings and the 40 best rule-check findings of the arch-agent run (by arch-agent's rank), the reference gaps and the candidates arch-agent's reviewers rejected. Each curated item cites the arch-agent ids and gap ids it merges, the best fix, impact, effort and confidence; every gap and each of the 30 best shown findings must be in an item or dropped with a reason. The code then sets the source (arch-agent, reference, both), the locations (from the sources), and the rank:
 
   ```text
@@ -42,7 +42,7 @@ eval       golden-set location match (analysis/goldens/<repo>)              scor
   ```
 
   Ties by the best arch-agent rank, then gap severity, then id. Item ids hash their sources, so the same sources keep the same id.
-- **ranked.json** is read by `depgraph --agent-findings`: reference-only findings have origin `reference`, the others keep the origin of their best arch-agent finding; `source`, `impact` and `effort` are shown in the viewer.
+- **ranked.json** is read by `depgraph --agent-findings`: reference-only findings have origin `reference`, the others keep the origin of their best arch-agent finding (uncited arch-agent findings pass through unchanged, `source: arch-agent`); `source`, `impact` and `effort` are shown in the viewer.
 - **The run in the viewer**: `depgraph --reference <run directory>` adds depgraph's [Reference page](../depgraph/README.md#reference-page), which draws the current and the reference architecture as two layered architecture diagrams (ELK layout) with the mapping and the gaps; with the assign phase's projection the current side shows each current module cut into the parts that become each target module; `npm run diagrams` in depgraph exports both as SVG.
 
 ## Usage
@@ -63,6 +63,8 @@ Each phase also runs alone (`map`, `filter`, `reduce`, `assign`, `findings`, `sy
 cy run --grant "$G" -- npm run arch-reference -- run --from-run out/artemis/ref-1 --out out/artemis/ref-1-synth --phases findings,synthesis --arch-run ../arch-agent/out/artemis/<run> --budget-usd 1
 ```
 
+`--reuse-ranking` (with `--phases synthesis`) recomputes `ranked.json` and `ranked.md` from the recorded ranking, without an LLM call.
+
 | Option | Meaning |
 | --- | --- |
 | `--graph <dir>` | depgraph output (also read from `run.json` of an existing run directory) |
@@ -80,10 +82,23 @@ Output per run directory: `groups.json`, `notes/`, `filtered/` (with `dropped.js
 
 ## Evaluation
 
-- **Golden set** (`eval`): the location match of arch-agent's eval (same file, lines within 10 of a golden item) for the ranked list (all, by source, top 15), the reference gaps, the notes before and after the filter, the arch-agent run and the part of it the compare agent was shown.
+- **Golden set** (`eval`): the location match of arch-agent's eval (same file, lines within 10 of a golden item) for the ranked list (all, by source, top 15, the curated items alone), the reference findings, the reference gaps, the notes before and after the filter, the arch-agent run and the part of it the compare agent was shown.
 - **Documented architectures** (`score`): a judge matches each ground-truth component to the target modules or external systems that implement it (at most one component per module, with a reason and a naming grade); `src/score.ts` then computes component recall, precision (over the non-peripheral modules) and F1, naming (exact 1, synonym 0.5), edge precision, recall and F1 over the matched components, and layer direction (pairs of documented layers, or layer groups, whose lower layer the target never lets depend on the upper one). A ground truth without edges scores no edges. Documented architectures are what the developers intend, a proxy for "optimal", not the same thing.
 
 ## Measured
+
+### Findings and synthesis, ranked in Fix first (2026-11-29)
+
+Artemis, from the saved static run (`--from-run`, `--phases findings,synthesis`, CHECK24): 53 reference findings (42 high, 11 medium; $0.024, 81 s), 49 curated items (15 both / 24 arch-agent / 10 reference, 2 dropped; $0.026, 513 s); `ranked.json` adds the 1011 arch-agent findings no item cites. Golden items (19, at the cited lines) in depgraph's Fix first, built the same way (`--findings` lint, the same checkout) with `--agent-findings` arch-agent's `findings.json` (main) or this `ranked.json`:
+
+| Fix first places | 5 | 10 | 15 | 20 | 50 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| main, arch-agent only: at the lines / by file | 0 / 1 | 0 / 3 | 0 / 3 | 0 / 4 | 1 / 6 |
+| main + reference synthesis: at the lines / by file | 0 / 2 | 1 / 4 | 1 / 4 | 1 / 4 | 4 / 6 |
+| main, items in quiz, lecture, plagiarism only: at the lines / by file | 0 / 7 | 5 / 9 | 6 / 10 | 6 / 10 | 6 / 10 |
+| + reference synthesis, the same | 1 / 6 | 4 / 9 | 5 / 10 | 5 / 10 | 5 / 10 |
+
+The bundles put a golden item at place 6 (quiz-G08, through a bundle of account, enrollment and authorization fixes) where main has none in its first 50 at the lines. Within the golden modules' items it is one item up at 5 and one down from 10 on. Fix first shows 100 items, 13 of them in the golden modules, so these counts move by single items. The curated list alone (its own score order): 7 of 19 golden items, 5 in its first 15 (the first synthesis without bundling: 0 of 15; compare: 6).
 
 ### Static rework (2026-11-29, current prompts)
 

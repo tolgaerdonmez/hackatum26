@@ -28,6 +28,8 @@ import { loadNotes, runFilter } from './filter.ts';
 import { forbiddenCurrentDeps, referenceMarkdown, type Reference } from './reference.ts';
 import { archLine, gapLine, loadArchRun, rankedMarkdown, rankItems, selectArch, toDepgraph } from './compare.ts';
 import { evalRun } from './eval.ts';
+import { bundleItems, oneList } from './synthesis.ts';
+import { scoreFinding } from '../../arch-agent/src/rank.ts';
 import { asSources, finalizeFindings, findingLine, findingsMarkdown, type RefFinding } from './findings.ts';
 import { assignByImports, assignDeterministic, targetsOf, toReferenceFields, units, type Assignment, type UnitFile } from './assign.ts';
 import { score } from './score.ts';
@@ -44,7 +46,7 @@ const { values: args } = parseArgs({
         'max-groups': { type: 'string', default: '15' }, reads: { type: 'string', default: '20' }, searches: { type: 'string', default: '12' },
         concurrency: { type: 'string', default: '15' }, 'keep-min': { type: 'string', default: '0.5' }, 'jev-concurrency': { type: 'string', default: '8' },
         model: { type: 'string', default: 'hackatum/gpt-6-luna' }, 'map-model': { type: 'string' }, 'reduce-model': { type: 'string' }, 'compare-model': { type: 'string' }, 'assign-model': { type: 'string' }, 'findings-model': { type: 'string' }, 'synthesis-model': { type: 'string' },
-        phases: { type: 'string' }, 'from-run': { type: 'string' },
+        phases: { type: 'string' }, 'from-run': { type: 'string' }, 'reuse-ranking': { type: 'boolean' },
         'budget-usd': { type: 'string', default: '5' }, phoenix: { type: 'string', default: env.PHOENIX_COLLECTOR_ENDPOINT ?? 'http://localhost:6006' },
         'no-orchestrator': { type: 'boolean', default: false }, help: { type: 'boolean', default: false },
     },
@@ -443,31 +445,59 @@ async function synthesis(run: RefRun, root: any) {
         .map((v: any) => '- ' + (v.path ?? (v.pair ?? []).join(' ~ ')) + ': ' + String(v.reason ?? '').replace(/\s+/g, ' ').slice(0, 200));
     const modelId = args['synthesis-model'] ?? args.model!;
     const reads = 4;
-    const { s, model } = await session(run, 'synthesizer', 'synthesizer', modelId, 'medium', prompt('synthesizer', { repo: analysis.repoName, reads }), span, { readLimit: reads, searchLimit: 3 });
-    await s.prompt([
-        '## Reference architecture', '', 'Paradigm: ' + ref.paradigm, ref.summary, '', 'Target modules:', ...ref.modules.map((m: any) => '- ' + m.name + ' (' + m.kind + '): ' + m.responsibility + ' May depend on: ' + (m.may_depend_on.join(', ') || 'nothing')),
-        '', 'Rules:', ...ref.rules.map((r: any) => '- ' + r.id + ': ' + r.statement),
-        '', '## Reference-side findings (' + rf.length + ', all must be answered; cite them in gap_ids)', ...rf.map(findingLine),
-        '', '## arch-agent findings (' + sel.length + ' of ' + arch.findings.length + ': the review findings and the best rule-check findings, by rank)', ...sel.map((f) => archLine(f) + (must.has(f.id) ? ' [must answer]' : '')),
-        ...(rejected.length ? ['', 'Candidates the arch-agent reviewers rejected as no problem (for reference):', ...rejected] : []),
-        '', 'Merge both lists into the final ranked list and record it with record_ranking.',
-    ].join('\n'));
-    for (let k = 0; k < 3 && !run.ref.ranking && !run.budgetExceeded; k++) await s.prompt('The ranking is not recorded yet. Call record_ranking with all items and dropped entries (fix what the last rejection named), then reply.');
-    s.dispose();
+    const reuse = args['reuse-ranking'] ? path.join(outDir, 'ranking-input.json') : null;
+    let model: { provider: string; id: string };
+    if (reuse) {
+        if (!existsSync(reuse)) throw new Error('--reuse-ranking: no ranking-input.json in ' + outDir);
+        run.ref.ranking = JSON.parse(readFileSync(reuse, 'utf8'));
+        model = { provider: 'reused', id: 'ranking-input.json' };
+        console.log('synthesis: reusing the recorded ranking ' + reuse + ' (no LLM call)');
+    } else {
+        const ses = await session(run, 'synthesizer', 'synthesizer', modelId, 'medium', prompt('synthesizer', { repo: analysis.repoName, reads }), span, { readLimit: reads, searchLimit: 3 });
+        await ses.s.prompt([
+            '## Reference architecture', '', 'Paradigm: ' + ref.paradigm, ref.summary, '', 'Target modules:', ...ref.modules.map((m: any) => '- ' + m.name + ' (' + m.kind + '): ' + m.responsibility + ' May depend on: ' + (m.may_depend_on.join(', ') || 'nothing')),
+            '', 'Rules:', ...ref.rules.map((r: any) => '- ' + r.id + ': ' + r.statement),
+            '', '## Gaps of the reference architecture (each is one change it proposes; the findings below name them)', ...(ref.gaps ?? []).map((g: any) => '- ' + g.id + ' (' + g.kind + ', ' + g.severity + ', modules ' + (g.modules ?? []).join(', ') + ') ' + g.title + ' | fix: ' + String(g.fix ?? '').replace(/\s+/g, ' ').slice(0, 200)),
+            '', '## Reference-side findings (' + rf.length + ', all must be answered; cite them in gap_ids)', ...rf.map(findingLine),
+            '', '## arch-agent findings (' + sel.length + ' of ' + arch.findings.length + ': the review findings and the best rule-check findings, by rank)', ...sel.map((f) => archLine(f) + (must.has(f.id) ? ' [must answer]' : '')),
+            ...(rejected.length ? ['', 'Candidates the arch-agent reviewers rejected as no problem (for reference):', ...rejected] : []),
+            '', 'Merge both lists into the final ranked list and record it with record_ranking.',
+        ].join('\n'));
+        for (let k = 0; k < 3 && !run.ref.ranking && !run.budgetExceeded; k++) await ses.s.prompt('The ranking is not recorded yet. Call record_ranking with all items and dropped entries (fix what the last rejection named), then reply.');
+        ses.s.dispose();
+        model = ses.model;
+    }
     if (!run.ref.ranking) throw new Error('no ranking was recorded');
-    const cur = rankItems(run.ref.ranking.items, run.ref.archFindings, sources);
-    const byF = new Map(rf.map((f) => [f.id, f]));
-    const out = toDepgraph(cur, run.ref.archFindings).map((x: any) => ({ ...x, reference_ids: x.gap_ids, gap_ids: [...new Set(x.gap_ids.flatMap((id: string) => byF.get(id)?.gap_ids ?? []))] }));
-    writeFileSync(path.join(outDir, 'ranked.json'), JSON.stringify(out, null, 2) + '\n');
-    writeFileSync(path.join(outDir, 'ranking-input.json'), JSON.stringify(run.ref.ranking, null, 2) + '\n');
+    const res = writeSynthesis(run.ref.ranking, run.ref.archFindings, arch.findings, rf, sources, { repo: analysis.repoName, commit: analysis.commit, model: model.provider + '/' + model.id, archRun: path.basename(dir) });
+    const cur = res.cur;
     for (const c of cur) emit({ kind: 'point', phase: 'synthesis', action: 'synthesis.rank', parent_id: spanId(span), agent: 'synthesizer', target: c.locations[0]?.path, target_kind: 'file', result: { rank: c.rank, id: c.id, source: c.source, score: +c.score.toFixed(3), title: clip((c as any).title), arch_agent_ids: (c as any).arch_agent_ids ?? [], reference_ids: (c as any).gap_ids ?? [] } });
-    writeFileSync(path.join(outDir, 'ranked.md'), rankedMarkdown(cur, run.ref.ranking.dropped, { repo: analysis.repoName, commit: analysis.commit, model: model.provider + '/' + model.id, archRun: path.basename(dir) })
-        .replace("compared with the reference architecture's gaps by the compare agent", 'merged with the reference-side findings (findings-reference.json) by the synthesis agent').replace(/; gaps /g, '; reference findings '));
     const m = runMeta(); m.archRun = path.resolve(dir); writeFileSync(path.join(outDir, 'run.json'), JSON.stringify(m, null, 2) + '\n');
     span.end();
     const by = (x: string) => cur.filter((c) => c.source === x).length;
-    console.log('synthesis: ' + cur.length + ' final findings (' + by('both') + ' both, ' + by('arch-agent') + ' arch-agent, ' + by('reference') + ' reference), ' + run.ref.ranking.dropped.length + ' dropped');
-    return { archFindings: arch.findings.length, archShown: sel.length, referenceFindings: rf.length, ranked: cur.length, both: by('both'), archOnly: by('arch-agent'), referenceOnly: by('reference'), dropped: run.ref.ranking.dropped.length };
+    console.log('synthesis: ' + cur.length + ' curated findings (' + by('both') + ' both, ' + by('arch-agent') + ' arch-agent, ' + by('reference') + ' reference; ' + res.bundled + ' bundled into others), ' + run.ref.ranking.dropped.length + ' dropped; ranked.json ' + res.out.length + ' with the arch-agent findings no item cites, for Fix first');
+    return { archFindings: arch.findings.length, archShown: sel.length, referenceFindings: rf.length, ranked: cur.length, bundled: res.bundled, oneList: res.out.length, both: by('both'), archOnly: by('arch-agent'), referenceOnly: by('reference'), dropped: run.ref.ranking.dropped.length };
+}
+
+/** The deterministic part of synthesis, from the agent's recorded ranking: bundles, scores on arch-agent's scale, and
+ *  writes ranked.json (the curated items plus every arch-agent finding they do not cite, for depgraph's Fix first),
+ *  ranked.md (the curated items, by that score) and ranking-input.json. */
+function writeSynthesis(ranking: any, shown: Map<string, any>, archAll: any[], rf: RefFinding[], sources: any[], meta: { repo: string; commit: string; model: string; archRun: string }) {
+    const { items, bundled } = bundleItems(ranking.items, shown, (p) => analysis.file(p)?.module ?? null);
+    const ranked0 = rankItems(items, shown, sources);
+    const byF = new Map(rf.map((f) => [f.id, f]));
+    const curated = toDepgraph(ranked0, shown).map((x: any) => ({ ...x, reference_ids: x.gap_ids, gap_ids: [...new Set(x.gap_ids.flatMap((id: string) => byF.get(id)?.gap_ids ?? []))] }));
+    const refScore = (locations: any[]) => { const f: any = { origin: 'review', kind: 'other', locations }; scoreFinding(analysis, f); return f.score; };
+    const srcBy = new Map(sources.map((g: any) => [g.id, g.locations]));
+    const out = oneList(ranked0, curated, archAll, refScore, (id) => srcBy.get(id) ?? []);
+    const pos = new Map(out.map((x, k) => [x.id, k]));
+    const cur = [...ranked0].sort((a, b) => pos.get(a.id)! - pos.get(b.id)!).map((c, k) => ({ ...c, rank: k + 1, score: out[pos.get(c.id)!].score }));
+    writeFileSync(path.join(outDir, 'ranked.json'), JSON.stringify(out, null, 2) + '\n');
+    writeFileSync(path.join(outDir, 'ranking-input.json'), JSON.stringify(ranking, null, 2) + '\n');
+    const intro = 'arch-agent findings (' + meta.archRun + ') merged with the reference-side findings (findings-reference.json) by the synthesis agent (' + meta.model + '); items one change fixes (the same forbidden target, the same pair of modules) are bundled (' + bundled + ' merged). '
+        + 'The order that counts is depgraph\'s Fix first: ranked.json joins it through --agent-findings with every arch-agent finding no item cites (' + (out.length - cur.length) + '). '
+        + 'The items below are ordered by the score Fix first reads, on arch-agent\'s scale: the sum of the scores of the arch-agent findings an item fixes, else arch-agent\'s score of a review finding at its first location, x 1.25 when both sides found it. Impact, effort and confidence are the agent\'s.';
+    writeFileSync(path.join(outDir, 'ranked.md'), rankedMarkdown(cur, ranking.dropped, meta, intro).replace(/; gaps /g, '; reference findings '));
+    return { cur, out, bundled };
 }
 
 const fns: Record<string, (run: RefRun, root: any) => Promise<Record<string, unknown>>> = { map, filter, reduce, assign, findings, synthesis, compare };
@@ -488,7 +518,8 @@ try {
         for (const p of listed ?? []) if (!fns[p]) throw new Error('--phases: unknown phase ' + p + ' (' + Object.keys(fns).join(', ') + ')');
         const todo = command === 'run' ? listed ?? PHASES.filter((p) => p !== 'synthesis' || args['arch-run'] || meta0?.archRun) : [command];
         if (!fns[todo[0]]) throw new Error('unknown command ' + command);
-        for (const p of todo) await phase(p, fns[p]);
+        // a synthesis that reuses the recorded ranking is its own phase record, so the LLM run's cost and time stay in run.json
+        for (const p of todo) await phase(p === 'synthesis' && args['reuse-ranking'] ? 'synthesis-reuse' : p, fns[p]);
         console.log('output: ' + outDir);
     }
 } catch (e) { if (!process.exitCode) process.exitCode = 1; console.error((e as Error).message); }
