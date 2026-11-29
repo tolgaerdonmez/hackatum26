@@ -9,7 +9,20 @@ Designed in the working note [tnil-cli-spec.md](../../hackathon/notes/tnil-cli-s
 
 ## Install
 
-Needs Node.js with npm and Python 3.9 or newer (`python3`, or the interpreter in `TNIL_PYTHON`), which runs the pipeline.
+Needs Node.js 20.11 or newer with npm and Python 3.9 or newer (`python3`, or the interpreter in `TNIL_PYTHON`), which runs the pipeline.
+
+From a release: every push to `main` publishes one with the package `tnil.tgz` (workflow [release.yml](../../.github/workflows/release.yml), packed by [pack.mjs](../../.github/release/pack.mjs)), and its notes carry the install command.
+
+```sh
+# while the repository is private, download with your GitHub login
+gh release download --repo tolgaerdonmez/hackatum26 --pattern tnil.tgz --dir /tmp --clobber && npm install -g /tmp/tnil.tgz
+# once it is public
+npm install -g https://github.com/tolgaerdonmez/hackatum26/releases/latest/download/tnil.tgz
+```
+
+The package holds the tools tnil runs in the repository's layout; its postinstall runs `npm ci` for depgraph, arch-agent and arch-reference-agent from their lockfiles, so npm must be allowed to run install scripts.
+
+From a checkout:
 
 ```sh
 cd apps/depgraph && npm ci          # the engine the pipeline calls

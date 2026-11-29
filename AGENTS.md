@@ -37,7 +37,7 @@ Check every design and PR against these five criteria.
 | `apps/` | Runnable components, one folder each with its own README; currently [`apps/lint-aggregator`](apps/lint-aggregator/README.md), [`apps/depgraph`](apps/depgraph/README.md), [`apps/arch-agent`](apps/arch-agent/README.md), [`apps/arch-reference-agent`](apps/arch-reference-agent/README.md), [`apps/pipeline`](apps/pipeline/README.md), which runs the lint aggregator, depgraph and arch-agent with one command, [`apps/pipeline-replay`](apps/pipeline-replay/README.md), which traces and replays such a run, and [`apps/tnil`](apps/tnil/README.md), the `tnil` command that prints what to fix first | It is a runnable tool or service |
 | `hackathon/openspec/` | OpenSpec specs (`specs/`), change proposals (`changes/`) and the project schema (`schemas/`) | A developer explicitly asked for OpenSpec for a code change (see "Spec-driven development with OpenSpec" below) |
 | `.agents/skills/` | Shared agent skills | It is a reusable agent workflow |
-| `.github/` | Issue and PR templates | It configures GitHub |
+| `.github/` | Issue and PR templates, workflows (`workflows/release.yml` releases the `tnil` package on every push to `main`) and the release packer in `release/` | It configures GitHub |
 
 `docs/` is the team's agreed source of truth and is kept tidy and indexed; `hackathon/notes/` is a low-ceremony scratch space whose content may be incomplete or outdated.
 When a note becomes shared knowledge, move its substance into `docs/`.
