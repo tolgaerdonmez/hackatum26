@@ -1,0 +1,3 @@
+version: 1
+clustering:
+  seeds: 3

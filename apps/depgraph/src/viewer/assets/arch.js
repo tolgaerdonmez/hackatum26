@@ -20,7 +20,8 @@
   const RAMP_LINE = ['#4c545e', '#7466c0', '#b170c8', '#e483bf', '#f9a4a6', '#fde6c4'];
   const VIOL = '#ff5d8f';   // rule violations (edges, badges)
   const CUT = '#e8833a';    // cheapest cut of a mutual dependency: the cycle colour
-  const KIND = { hotspot: 'Hotspot', boundary: 'Rule', cycle: 'Cycle', coupling: 'Coupling', drift: 'Drift' };
+  const AGENT = '#c39be8';  // arch-agent findings (rules + LLM review)
+  const KIND = { hotspot: 'Hotspot', boundary: 'Rule', cycle: 'Cycle', coupling: 'Coupling', drift: 'Drift', agent: 'Agent' };
 
   const STYLE = [
     ...RAMP.map((c, s) => ({ selector: 'node.q' + s, style: { 'background-color': c, 'border-color': RAMP_LINE[s], 'border-style': 'solid', 'border-width': 1.5 } })),
@@ -103,7 +104,22 @@
     })));
     // group pairs behind Fix-first items: shown in the Fix first colouring even below the edge-weight threshold
     const fixPairs = new Map();
-    A.fixFirst.forEach((it) => { if (it.pair && (it.kind === 'boundary' || it.kind === 'cycle')) { const k = it.pair[0] * (NG + 1) + it.pair[1]; if (!fixPairs.has(k)) fixPairs.set(k, it.kind); } });
+    A.fixFirst.forEach((it) => { if (it.pair && (it.kind === 'boundary' || it.kind === 'cycle' || it.kind === 'agent')) { const k = it.pair[0] * (NG + 1) + it.pair[1]; if (!fixPairs.has(k)) fixPairs.set(k, it.kind); } });
+    // arch-agent findings indexed by file and by group for node panels and tooltips
+    const agentFindings = (A.agent && A.agent.findings) || [];
+    const agentByFile = new Map(), agentByGroup = new Map(), agentFixIdx = new Map();
+    A.fixFirst.forEach((it, i) => { if (it.kind === 'agent' && it.agent && !agentFixIdx.has(it.agent.id)) agentFixIdx.set(it.agent.id, i); });
+    agentFindings.forEach((af) => {
+      const fs = new Set();
+      if (af.file != null) fs.add(af.file);
+      for (const v of af.at) { fs.add(v.from); if (v.to != null) fs.add(v.to); }
+      for (const f of fs) { let l = agentByFile.get(f); if (!l) agentByFile.set(f, (l = [])); l.push(af); }
+      const gs = new Set();
+      if (af.group != null && af.group < NG) gs.add(af.group);
+      if (af.pair) for (const g of af.pair) if (g < NG) gs.add(g);
+      for (const f of fs) { const g = fGroup[f]; if (g < NG) gs.add(g); }
+      for (const g of gs) { let l = agentByGroup.get(g); if (!l) agentByGroup.set(g, (l = [])); l.push(af); }
+    });
     const cutOf = new Map();
     A.mutual.forEach((m, i) => cutOf.set(m.cutFrom * K + m.cutTo, i));
     const godOf = new Map();
@@ -321,11 +337,12 @@
     // ------------------------------------------------------------ Fix first list (the landing panel)
     const KIND_ORDER = Object.keys(KIND);
     const RANK_WHY = {
-      hotspot: 'Activity: how often the file changed. Badness: its complexity (and lint score). Reach: how many files depend on it.',
-      boundary: 'Activity: how often the importing files changed. Badness: this pair’s share of all rule-breaking imports. Reach: how widely the reached internal files are used.',
-      cycle: 'Activity: how often the files of the cut changed. Badness: fewer imports to cut rank higher. Reach: how widely the two modules are used.',
-      coupling: 'Activity: how many commits the two files share. Badness: how often one changes with the other. Reach: how widely the two files are used.',
-      drift: 'Activity: how often the drifting files changed (it only lifts the item). Badness: how clear and stable the drift is across clustering runs. Reach: how much code it touches.',
+      hotspot: 'Activity: how often the file changed. Badness: how much it imports times the rule-breaking imports it makes or receives (complexity and lint score in a repository without rule violations). Impact: how many files depend on it.',
+      boundary: 'Activity: how often the importing files changed. Badness: this pair’s share of all rule-breaking imports. Impact: how widely the reached internal files are used.',
+      cycle: 'Activity: how often the files of the cut changed. Badness: fewer imports to cut rank higher. Impact: how widely the two modules are used.',
+      coupling: 'Activity: how many commits the two files share. Badness: how often one changes with the other. Impact: how widely the two files are used.',
+      drift: 'Activity: how often the drifting files changed (it only lifts the item). Badness: how clear and stable the drift is across clustering runs. Impact: how much code it touches.',
+      agent: 'Activity: git changes in the cited files (it only lifts the item). Badness: arch-agent deterministic impact score. Impact: how widely the primary or target file is used.',
     };
     // a link into the code: "File.java:55" for a line, the file name when the item has no line
     function evLink(f, line, label) {
@@ -354,10 +371,11 @@
     const ruleTag = (ri) => (A.rules.length > 1 ? `<span style="color:${VIOL}">${esc(A.rules[ri].id)}</span>` : '');
     function fixCard(it, i) {
       const where = whereLink(it);
+      const sub = it.agent ? `<span class="asub">${it.agent.origin === 'rule-check' ? 'Rule' : it.agent.origin === 'agent-discovered' ? 'Beyond the metrics' : it.agent.origin === 'reference' ? 'Reference architecture' : it.agent.verdict ? 'Verdict' : 'Review'}</span> ` : '';
       return `<div class="afcard" data-act="afix" data-i="${i}">
         <span class="rk">${i + 1}</span>
-        <span class="aft"><span class="akind k-${it.kind}">${esc(KIND[it.kind] || it.kind)}</span>${esc(it.title)}</span>
-        <span class="apri" title="Priority from 0 to 1 (activity × badness × reach)">${r2(it.score)}</span>
+        <span class="aft"><span class="akind k-${it.kind}">${esc(KIND[it.kind] || it.kind)}</span>${sub}${esc(it.title)}</span>
+        <span class="apri" title="Priority from 0 to 1 (activity × badness); the impact is shown with the item">${r2(it.score)}</span>
         <span class="afw">${esc(it.why)}</span>
         ${where ? `<span class="afe">${where}</span>` : ''}
       </div>`;
@@ -549,7 +567,7 @@
     }
     function belongs(it, t) {
       if (!it || !t) return false;
-      if (t.file != null) return it.file === t.file || driftFile(it) === t.file || it.at.some((v) => v.from === t.file || (it.kind === 'coupling' && v.to === t.file));
+      if (t.file != null) return it.file === t.file || driftFile(it) === t.file || it.at.some((v) => v.from === t.file || ((it.kind === 'coupling' || it.kind === 'agent') && v.to === t.file));
       if (t.group != null) return it.group === t.group || (!!it.pair && it.pair.indexOf(t.group) >= 0 && it.kind !== 'coupling');
       if (t.edge) { const [a, b] = t.edge; return !!it.pair && ((it.pair[0] === a && it.pair[1] === b) || (it.kind === 'cycle' && it.pair[0] === b && it.pair[1] === a)); }
       return false;
@@ -591,15 +609,18 @@
       const label = st.kind && ord.length < A.fixFirst.length ? `${esc(KIND[st.kind])} ${fmt(pos + 1)} of ${fmt(ord.length)}` : `${fmt(i + 1)} of ${fmt(A.fixFirst.length)}`;
       const x = driftFinding(it), CL = clusters();
       const clLink = x && x.type !== 'misplaced' && CL && !CL.on() ? '<div class="ftcl"><button type="button" class="linkbtn" data-act="aclopen" title="The clustering behind this finding, next to the modules">Open in Compare groupings</button></div>' : '';
+      const ag = it.agent;
+      const agMeta = ag ? `<div class="ftag">${agentOriginBadge(ag)} ${ag.ruleId ? `<span class="badge">${esc(ag.ruleId)}</span> ` : ''}${ag.confidence != null ? `<span class="note" style="display:inline">confidence ${r2(ag.confidence)}</span>` : ''}</div>${ag.suggestedFix ? `<div class="ftfix"><b>Suggested fix:</b> ${esc(ag.suggestedFix)}</div>` : ''}` : '';
       return `<div class="fixtrace" data-fix="${i}">
         <div class="ftnav"><button type="button" class="linkbtn ftback" data-act="aback" title="Back to the list (Escape)">← Fix first</button><span class="ftpos">· ${label}</span>
           <span class="ftpn"><button type="button" data-act="anav" data-d="-1"${pos > 0 ? '' : ' disabled'} aria-label="Previous item" title="Previous item (←)">‹</button><button type="button" data-act="anav" data-d="1"${pos < ord.length - 1 ? '' : ' disabled'} aria-label="Next item" title="Next item (→)">›</button></span></div>
         <div class="ftt"><span class="akind k-${it.kind}">${esc(KIND[it.kind] || it.kind)}</span>${esc(it.title)}</div>
+        ${agMeta}
         <div class="ftw">${esc(it.why)}</div>
         ${t && t.edge && (it.kind === 'cycle' || it.kind === 'boundary') ? '' : evidenceHTML(it)}${clLink}
         <details class="ahow"><summary>Why this ranks</summary>
-          <div class="ftf">priority <b>${r2(it.score)}</b> = activity ${r2(it.activity)} × badness ${r2(it.badness)} × reach ${r2(it.reach)}</div>
-          <div class="note">${esc(RANK_WHY[it.kind] || '')} Each factor is a percentile within this repository, from 0 to 1. Kinds take turns in the list, so the priorities of neighbouring items are not in order.</div>
+          <div class="ftf">priority <b>${r2(it.score)}</b> = activity ${r2(it.activity)} × badness ${r2(it.badness)}; impact ${r2(it.reach)}</div>
+          <div class="note">${esc(RANK_WHY[it.kind] || '')} Each factor is a percentile within this repository, from 0 to 1. The impact says how widely the code is used; it is not part of the priority, because being widely used does not locate a problem. Kinds take turns in the list, so the priorities of neighbouring items are not in order.</div>
         </details>
       </div>`;
     }
@@ -820,9 +841,32 @@
       return '';
     }
     const fixChip = (i) => (i >= 0 ? ` <button type="button" class="linkbtn afchip" data-act="afix" data-i="${i}">Fix first #${i + 1}</button>` : '');
+    const agentOriginBadge = (af) => `<span class="badge ${af.origin === 'rule-check' ? 'agent-rule' : 'agent-rev'}">${(af.origin === 'rule-check' ? 'Agent rule' : af.origin === 'agent-discovered' ? 'Beyond the metrics' : af.origin === 'reference' ? 'Reference architecture' : af.verdict ? 'Verdict: ' + af.verdict : 'LLM review')}</span>${af.source === 'both' ? ' <span class="badge" title="arch-agent and the reference architecture both found it">+ reference</span>' : ''}${af.impact ? ` <span class="badge" title="Impact and effort as arch-reference-agent's compare agent judged them">impact ${esc(af.impact)} · effort ${esc(af.effort || '-')}</span>` : ''}${af.candidate ? ` <span class="badge" title="Candidate of the reviewer's dossier and the signals that named it">${esc(af.candidate)}${af.signals && af.signals.length ? ' · ' + esc(af.signals.join(', ')) : ''}</span>` : ''}`;
+    function agentItemsHTML(afs, showFiles) {
+      if (!afs.length) return '';
+      const renderOne = (af) => {
+        const fi = agentFixIdx.has(af.id) ? agentFixIdx.get(af.id) : -1;
+        const locs = af.at.slice(0, 3).map((v) => vrow(v.from, v.line, v.to !== v.from ? v.to : null, '', true)).join('');
+        const cross = af.confirmedBy && af.confirmedBy.length ? `<div class="note">Confirmed by review (${esc(af.confirmedBy.join(', '))})</div>`
+          : af.confirms && af.confirms.length ? `<div class="note">Confirms rule finding (${esc(af.confirms.join(', '))})</div>` : '';
+        return `<div class="agent-item">
+          <div class="agent-head">${agentOriginBadge(af)}${af.ruleId ? ` <span class="badge">${esc(af.ruleId)}</span>` : ''}${af.origin !== 'rule-check' ? ` <span class="note" style="display:inline">conf ${r2(af.confidence)}</span>` : ''}${fixChip(fi)}</div>
+          <div class="agent-title">${esc(af.title)}</div>
+          <div class="agent-why">${esc(af.explanation)}</div>
+          ${af.suggestedFix ? `<div class="agent-fix"><b>Fix:</b> ${esc(af.suggestedFix)}</div>` : ''}
+          ${cross}
+          ${showFiles && locs ? `<div class="avrows">${locs}</div>` : (!showFiles && af.file != null ? `<div class="agent-where">${navFile(af.file)}</div>` : '')}
+        </div>`;
+      };
+      const cap = showFiles ? 6 : 5;
+      const head = afs.slice(0, cap).map(renderOne).join('');
+      const rest = afs.slice(cap, 40).map(renderOne).join('');
+      return `<div class="agent-list">${head}${rest ? `<details class="amore"><summary>Show all ${fmt(afs.length)}</summary>${rest}${afs.length > 40 ? `<div class="note">+${fmt(afs.length - 40)} more in arch-agent findings.json</div>` : ''}</details>` : ''}</div>`;
+    }
     function fileSection(f) {
       if (!F.prod[f]) return `<h2>Architecture</h2><div class="note">${fTest[f] ? 'Test file' : 'Not production code'}: left out of the architecture metrics.</div>`;
       const g = godOf.get(f);
+      const afs = agentByFile.get(f) || [];
       const outs = [], ins = [];
       A.rules.forEach((r) => r.pairs.forEach((p) => p.violations.forEach((v) => { if (v.from === f) outs.push({ r, p, v }); if (v.to === f) ins.push({ r, p, v }); })));
       // the Fix-first item traced to this file: its banner already gives the changes, the users and the position (K2)
@@ -838,6 +882,7 @@
         facts.push(`${plural(F.fanIn[f], 'file')} ${F.fanIn[f] === 1 ? 'depends' : 'depend'} on it`);
       }
       if (outs.length) facts.push(`<span class="viol">${plural(outs.length, 'import')} ${outs.length === 1 ? 'breaks' : 'break'} a repo rule</span>`);
+      if (afs.length) facts.push(`<span class="agent">${plural(afs.length, 'agent finding')}</span>`);
       if (F.cycle[f] > 1) facts.push(`<span class="cyc">in an import cycle of ${fmt(F.cycle[f])} files</span>`);
       if (facts.length) facts[0] = facts[0].replace(/^(<span class="\w+">)?(\w)/, (m, sp, c) => (sp || '') + c.toUpperCase());
       // with the Churn colouring the churn block leads, so a click on a most-changed row lands on its evidence
@@ -869,6 +914,7 @@
       const capped = (rows, n) => rows.slice(0, n).join('') + (rows.length > n ? `<details class="amore"><summary>Show all ${fmt(rows.length)}</summary>${rows.slice(n, 200).join('')}${rows.length > 200 ? `<div class="note">+${fmt(rows.length - 200)} more in the full report</div>` : ''}</details>` : '');
       if (outs.length) h += `<h3 class="ah3">Imports that break a repo rule <span>${fmt(outs.length)}</span></h3><div class="avrows">${capped(outs.map(depRow), 6)}</div>`;
       if (ins.length) h += `<h3 class="ah3">Rule-breaking imports into it <span>${fmt(ins.length)}</span></h3><div class="avrows">${capped(ins.map(depRow), 4)}</div>`;
+      if (afs.length) h += `<h3 class="ah3">Agent findings <span>${fmt(afs.length)}</span></h3>${agentItemsHTML(afs, true)}`;
       if (coupled.length) h += `<h3 class="ah3">Changes together with <span>no import between them</span></h3><div class="hlist">${colHead('shared commits', 'coupling')}${coupled.slice(0, 5).map((c) => { const o = c.a === f ? c.b : c.a; return `<div class="hrow" data-act="file" data-f="${o}"><span class="nm"><span class="fn">${esc(fBase[o])}</span><span class="fp">${esc(gname(fGroup[o]))}</span></span><span class="val">${fmt(c.shared)}</span><span class="aux">${pct(c.degree)}</span></div>`; }).join('')}</div>`;
       return h;
     }
@@ -879,6 +925,7 @@
       const churnTail = noChurn || lead ? '' : churnFold('achurn', groupChurn[gi], groupChurnHTML(gi));
       if (gi >= NG) return `${churnHead}<h2>Architecture</h2><div class="note">Files outside every module have no module metrics. ${plural(groupViolOut[gi], 'rule-breaking import')} start here.</div>${churnTail}`;
       const g = A.groups[gi];
+      const ags = agentByGroup.get(gi) || [];
       const mutual = A.mutual.filter((m) => m.a === gi || m.b === gi);
       const outPairs = [];
       for (let b = 0; b < K; b++) { const x = gpViol.get(gi * K + b); if (x) outPairs.push({ b, n: x.length }); }
@@ -887,10 +934,12 @@
       const fixI = tracedFor({ group: gi }) ? -1 : A.fixFirst.findIndex((it) => it.group === gi || (it.pair && it.pair.indexOf(gi) >= 0 && it.kind !== 'coupling'));
       const facts = [];
       if (groupViolOut[gi] || groupViolIn[gi]) facts.push(`<span class="viol">${plural(groupViolOut[gi], 'rule-breaking import')} out, ${fmt(groupViolIn[gi])} in</span>`);
+      if (ags.length) facts.push(`<span class="agent">${plural(ags.length, 'agent finding')}</span>`);
       if (mutual.length) facts.push(`<span class="cyc">depends both ways with ${plural(mutual.length, 'module')}</span>`);
       if (facts.length) facts[0] = facts[0].replace(/^(<span class="\w+">)(\w)/, (m, sp, c) => sp + c.toUpperCase());
       let h = `${churnHead}<h2>Architecture</h2>${facts.length || fixI >= 0 ? `<div class="aline">${facts.join('; ')}${fixChip(fixI)}</div>` : ''}`;
       if (outPairs.length) h += `<h3 class="ah3">Rule-breaking imports out <span>by target module · imports</span></h3><div class="list">${outPairs.slice(0, 5).map((x) => `<div class="it" data-act="gedge" data-a="${gi}" data-b="${x.b}"><span class="n">${esc(gname(x.b))}</span><span class="c">${fmt(x.n)}</span></div>`).join('')}</div>`;
+      if (ags.length) h += `<h3 class="ah3">Agent findings <span>${fmt(ags.length)}</span></h3>${agentItemsHTML(ags, false)}`;
       h += `<details class="aall"><summary>All architecture metrics</summary>
         <div class="stats">
           <div><div class="v">${fmt(g.ca)}</div><div class="k">Ca · files outside using it</div></div>
@@ -906,17 +955,20 @@
     }
     function filesSection(files) {
       let viol = 0, hot = 0, best = -1, cyc = 0, lines = 0, added = 0, deleted = 0, changed = 0, prod = 0;
+      const seenAg = new Set(), afs = [];
       for (const f of files) {
         viol += F.violationsOut[f]; if (F.hotspot[f] > hot) { hot = F.hotspot[f]; best = f; } if (F.cycle[f] > 1) cyc++;
+        for (const af of agentByFile.get(f) || []) if (!seenAg.has(af.id)) { seenAg.add(af.id); afs.push(af); }
         if (churnOK(f)) { prod++; if (CH[f] > 0) { changed++; lines += CH[f]; if (SPLIT) { added += F.added[f]; deleted += F.deleted[f]; } } }
       }
       const facts = [];
       if (viol) facts.push(`<span class="viol">${plural(viol, 'rule-breaking import')}</span>`);
+      if (afs.length) facts.push(`<span class="agent">${plural(afs.length, 'agent finding')}</span>`);
       if (best >= 0) facts.push(`top hotspot ${navFile(best)} (${r2(hot)})`);
       if (cyc) facts.push(`<span class="cyc">${plural(cyc, 'file')} in import cycles</span>`);
       const churn = churnMode();
       const block = (hd) => (prod ? churnBlock(lines, added, deleted, [fmt(changed), `of ${fmt(prod)} production files changed`], seriesOf(files), '', hd) : '');
-      return `${churn ? block('h2') : ''}<h2>Architecture</h2><div class="aline">${facts.join(' · ') || 'No rule breaks, hotspots or import cycles here.'}</div>${!churn && prod ? churnFold('achurn', lines, block()) : ''}`;
+      return `${churn ? block('h2') : ''}<h2>Architecture</h2><div class="aline">${facts.join(' · ') || 'No rule breaks, hotspots or import cycles here.'}</div>${afs.length ? `<h3 class="ah3">Agent findings <span>${fmt(afs.length)}</span></h3>${agentItemsHTML(afs, false)}` : ''}${!churn && prod ? churnFold('achurn', lines, block()) : ''}`;
     }
 
     // ------------------------------------------------------------ selection, tooltips, actions
@@ -982,7 +1034,8 @@
         if (st.metric === 'churn' && H) return (groupLoc[gi] > 0 && gi < NG ? `churn score <b>${rate(groupRate[gi])}</b> per 100 lines of code · ` : '') + churnTip(groupChurn[gi], gi < NG ? `${fmt(groupChanged[gi])} of ${fmt(A.groups[gi].files)} code files changed` : plural(groupChanged[gi], 'file') + ' changed, not ranked', groupAdded[gi], groupDeleted[gi]);
         if (gi >= NG) return '';
         const g = A.groups[gi];
-        return `used by <b>${fmt(g.ca)}</b> files outside${groupFix[gi] ? ` · priority ${r2(groupFix[gi])}` : ''}${groupViolOut[gi] ? ` · <span style="color:${VIOL}">${fmt(groupViolOut[gi])} rule-breaking imports</span>` : ''}`;
+        const agn = (agentByGroup.get(gi) || []).length;
+        return `used by <b>${fmt(g.ca)}</b> files outside${groupFix[gi] ? ` · priority ${r2(groupFix[gi])}` : ''}${groupViolOut[gi] ? ` · <span style="color:${VIOL}">${fmt(groupViolOut[gi])} rule-breaking imports</span>` : ''}${agn ? ` · <span style="color:${AGENT}">${plural(agn, 'agent finding')}</span>` : ''}`;
       }
       if (t.hasClass('unit') && ctx.GV) {
         const u = ctx.GV.units[t.data('ui')];
@@ -991,7 +1044,8 @@
           const f = u.f;
           if (!F.prod[f]) return '<span class="m">not production code</span>';
           if (st.metric === 'churn' && H) return fGen[f] ? '<span class="m">generated code: left out of churn</span>' : churnTip(CH[f] || 0, plural(REV[f] || 0, 'change') + (WEIGHT != null && NEW[f] > 0 ? ` · new file, score ${fmt(CHS[f])}` : ''), SPLIT ? F.added[f] : 0, SPLIT ? F.deleted[f] : 0);
-          return `hotspot <b>${r2(F.hotspot[f])}</b> · ${fmt(F.revisions[f])} changes · used by ${fmt(F.fanIn[f])} files${F.violationsOut[f] ? ` · <span style="color:${VIOL}">${fmt(F.violationsOut[f])} rule-breaking imports</span>` : ''}`;
+          const agn = (agentByFile.get(f) || []).length;
+          return `hotspot <b>${r2(F.hotspot[f])}</b> · ${fmt(F.revisions[f])} changes · used by ${fmt(F.fanIn[f])} files${F.violationsOut[f] ? ` · <span style="color:${VIOL}">${fmt(F.violationsOut[f])} rule-breaking imports</span>` : ''}${agn ? ` · <span style="color:${AGENT}">${plural(agn, 'agent finding')}</span>` : ''}`;
         }
         const files = unitFiles(u);
         if (st.metric === 'churn' && H) {

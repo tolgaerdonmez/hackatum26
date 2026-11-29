@@ -87,6 +87,8 @@ class ScanResult:
     source_files: Dict[str, int] = field(default_factory=dict)
     # Source files the repository's ignore file left out (ignore.summarise); empty when no ignore file was used.
     ignored: Dict[str, object] = field(default_factory=dict)
+    # What a .tnil config directory changed (config.echo); empty when none was used.
+    config: Dict[str, object] = field(default_factory=dict)
     schema_version: int = SCHEMA_VERSION
 
     def dumps(self) -> str:
@@ -107,6 +109,8 @@ class ScanResult:
         ]
         if self.ignored:
             parts.append('"ignored":%s' % json.dumps(self.ignored, sort_keys=True, ensure_ascii=False, separators=(",", ":")))
+        if self.config:
+            parts.append('"config":%s' % json.dumps(self.config, sort_keys=True, ensure_ascii=False, separators=(",", ":")))
         parts += [
             block("runs", self.runs),
             block("file_metrics", self.file_metrics),
@@ -129,6 +133,7 @@ class ScanResult:
             file_metrics=[_build(FileMetric, m) for m in data.get("file_metrics", [])],
             source_files=dict(data.get("source_files", {})),
             ignored=dict(data.get("ignored", {})),
+            config=dict(data.get("config", {})),
         )
 
     @classmethod

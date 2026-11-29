@@ -10,7 +10,12 @@
  * Input and output prices per 1M tokens are the endpoint's catalogue (hackatum.check24.de/llm.md, 2026-11-28).
  * The catalogue lists no cache prices; cacheRead = 0.1 x input and cacheWrite = 1.25 x input are estimates
  * (the vendors' usual ratios), so costs with heavy caching are approximate.
+ *
+ * `openrouter-env` (registered when OPENROUTER_API_KEY is set) sends requests to OpenRouter instead, for repositories
+ * whose code must not go to the CHECK24 endpoint. Prices are OpenRouter's model list (openrouter.ai/api/v1/models,
+ * 2026-11-28); OpenRouter bills no cache writes for these models.
  */
+import { env } from 'node:process';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 
 export const CHECK24_ENV = 'CHECK24_LLM_API_KEY';
@@ -47,6 +52,24 @@ export default function check24Providers(pi: Pick<ExtensionAPI, 'registerProvide
             chat('claude-opus-5-5', 'Claude Opus 5.5', 4.0, 20.0, 200000),
         ],
     } as any);
+    // OpenRouter (chat completions; pi detects OpenRouter's reasoning and routing format from the base URL), with the
+    // key from OPENROUTER_API_KEY read at request time. Model ids are OpenRouter's, e.g. openrouter-env/openai/gpt-6-luna.
+    if (env.OPENROUTER_API_KEY) {
+        const or = (id: string, name: string, input: number, output: number, cacheRead: number) => ({
+            ...chat(id, name, input, output, 1000000, { thinkingLevelMap: EFFORT }), cost: { input, output, cacheRead, cacheWrite: 0 },
+        });
+        (pi as any).registerProvider('openrouter-env', {
+            name: 'OpenRouter',
+            baseUrl: 'https://openrouter.ai/api/v1',
+            apiKey: '$OPENROUTER_API_KEY',
+            api: 'openai-completions',
+            models: [
+                or('openai/gpt-6-luna', 'GPT-6 Luna (OpenRouter)', 0.1, 0.5, 0.01),
+                or('anthropic/claude-haiku-5.5', 'Claude Haiku 5.5 (OpenRouter)', 0.1, 0.5, 0.01),
+                or('openai/gpt-6-sol', 'GPT-6 Sol (OpenRouter)', 2.0, 10.0, 0.2),
+            ],
+        } as any);
+    }
     // Any Anthropic-compatible endpoint from the environment (for example a local gateway): ANTHROPIC_BASE_URL plus
     // ANTHROPIC_AUTH_TOKEN or ANTHROPIC_API_KEY, read at request time. Priced like the CHECK24 catalogue (an estimate).
     if (process.env.ANTHROPIC_BASE_URL) {

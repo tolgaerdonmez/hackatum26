@@ -1,0 +1,114 @@
+# Reference architecture swarm (`arch-reference-agent`)
+
+A swarm of agents reads a repository's code module by module, without any static-analysis metric, and designs its **reference architecture**: the optimal structure the codebase should have. The reference is a static view (modules and packages, responsibilities, layering, allowed static dependencies, public interfaces); runtime behaviour (request or data flow, threads, deployment) is out of scope. A final agent then compares the gaps between the code and that design with [arch-agent](../arch-agent/README.md)'s findings and curates one ranked list of fixes.
+
+It runs [pi](https://github.com/earendil-works/pi) programmatically through its SDK, with arch-agent's providers (CHECK24 hackaTUM endpoint by default, OpenRouter selectable), session factory, code-reading tools and tracing: every model call, tool call and Jev call is a span in a local [Arize Phoenix](https://github.com/Arize-ai/phoenix), project `arch-reference-agent`.
+
+## How it works
+
+```text
+depgraph out dir ─> module graph (modules, sizes, imports between modules; no metrics)          src/graph.ts
+                    deterministic partition into N = min(#modules, 15) groups
+
+1 map      orchestrator agent (tools: dispatch_mappers only) ─ checks the partition, writes a brief per group
+             └ N map subagents in parallel (list_files, read_file, search_code, ast_search; no metrics, lint, signals or rules)
+                 record_notes / record_proposal (validated) ─> notes/<group>.json
+             the orchestrator gets back only paths and acks
+2 filter   TypeSafe Jev per note item: relevant to the reference architecture? (p) and why (choice) ─> filtered/, dropped.json, log.md
+3 reduce   a fresh architect agent: filtered notes + paradigm and rules of analysis/rules/<repo>.yml + module graph
+             record_reference (validated) ─> reference.json, reference.md
+4 compare  a fresh agent: arch-agent findings.json/verdicts.json + reference gaps
+             record_ranking (validated); origin, locations, score and rank computed ─> ranked.json (depgraph --agent-findings), ranked.md
+eval       golden-set location match (analysis/goldens/<repo>)              score   documented architecture (dataset) match
+```
+
+- **Module graph and partition** (`src/graph.ts`): modules are depgraph's declared modules (its modules file) when the build has them, else its feature groups. The partition merges, until N groups remain, the two groups with the strongest coupling (imports both ways / sqrt(LOC x LOC)) whose merged size stays below 1.5 x the mean group size; with no coupled pair that fits, the two smallest. Ties by name, so a graph always gives the same groups. Each group's reading allowance is `--reads` scaled by sqrt(group LOC / mean LOC) within [0.6, 2].
+- **Orchestrator isolation, in code**: each session has a role (`src/state.ts` ROLE_TOOLS). The orchestrator's only tool is `dispatch_mappers`, a `tool_call` hook blocks any other call, and the tool returns group ids, note paths and statuses, never note content or the mappers' replies (`tests/isolation.test.ts`).
+- **Notes** (`src/notes.ts`): items of category responsibility, dependency (from, to, intended: needed / remove / invert / via_api / unclear, actual use), misplaced_responsibility (should_be_in), interface_contract, duplication (other modules) or other, and one proposal per module (purpose, responsibilities, what it should not own, public interface, allowed dependencies, moves). Every item cites file:line evidence that a reading tool showed that session (at most 80 lines), in the scope; invalid items are rejected one by one with the reason.
+- **Filter** (`src/filter.ts`): one `jev-axi ask` per item with two questions in one call (Noul "relevant to designing the reference architecture" and a choice of why: structure, dependency direction, interface, local code detail, unsupported, restates the obvious); kept when p >= `--keep-min` (0.5). jev-axi caches answers, so a rerun gives the same split. Needs `TYPESAFE_API_KEY` (the same Jev setup the git co-change work used).
+- **Reference** (`src/reference.ts`): paradigm, principles, layering inside a module, target modules (kind, responsibility, owned concepts, public interface, allowed dependencies, current modules), external systems with the modules that use them, rules, a mapping of every current module (keep, split, merge, move-parts, rename, extract, dissolve) and the gaps. `record_reference` rejects a target dependency cycle, a mapping that misses or repeats a current module, and a gap whose note ids do not exist or whose locations are not in those notes' evidence. `reference.md` adds a deterministic check: the current module dependencies the target forbids.
+- **Compare** (`src/compare.ts`): the agent sees the 60 best review findings and the 40 best rule-check findings of the arch-agent run (by arch-agent's rank), the reference gaps and the candidates arch-agent's reviewers rejected. Each curated item cites the arch-agent ids and gap ids it merges, the best fix, impact, effort and confidence; every gap and each of the 30 best shown findings must be in an item or dropped with a reason. The code then sets the source (arch-agent, reference, both), the locations (from the sources), and the rank:
+
+  ```text
+  score = impact (high 3, medium 2, low 1) x (0.5 + 0.5 x confidence) x (1.25 when both sides found it) / effort (small 1, medium 1.25, large 1.6)
+  ```
+
+  Ties by the best arch-agent rank, then gap severity, then id. Item ids hash their sources, so the same sources keep the same id.
+- **ranked.json** is read by `depgraph --agent-findings`: reference-only findings have origin `reference`, the others keep the origin of their best arch-agent finding; `source`, `impact` and `effort` are shown in the viewer.
+
+## Usage
+
+Build the graph with depgraph and, for the compare phase, run arch-agent first. Under a cylinder grant (as for arch-agent):
+
+```sh
+cd apps/arch-reference-agent && npm ci     # apps/arch-agent needs npm ci too (shared code and node_modules)
+G=$(cy grant arch-reference --profile hackatum26-llm --max-ttl 8h --json | python3 -c 'import json,sys;print(json.load(sys.stdin)["grant"])')
+cy run --grant "$G" -- npm run arch-reference -- run --graph ../depgraph/out/artemis --arch-run ../arch-agent/out/artemis/<run> --out out/artemis/ref-1
+npm run arch-reference -- eval --out out/artemis/ref-1                              # golden-set location match, no LLM
+npm run arch-reference -- score --out <run> --truth <truth.json> --matches <judge.json>  # dataset score, no LLM
+```
+
+Each phase also runs alone (`map`, `filter`, `reduce`, `compare`) on the same `--out` directory; `run` does all four (compare only with `--arch-run`).
+
+| Option | Meaning |
+| --- | --- |
+| `--graph <dir>` | depgraph output (also read from `run.json` of an existing run directory) |
+| `--out <dir>` | run directory (default `out/<repo>/ref-<timestamp>`, git-ignored) |
+| `--arch-run <dir>` | arch-agent run directory (compare, eval) |
+| `--scope <part>` | part of the declared modules (default `server`; ignored without a modules file) |
+| `--max-groups <n>`, `--reads <n>`, `--searches <n>`, `--concurrency <n>` | at most n map groups (15), base reading allowance in files (20, scaled per group), searches per mapper (12), mappers at a time (15) |
+| `--no-orchestrator` | dispatch the deterministic partition without the orchestrator agent |
+| `--keep-min <p>`, `--jev-concurrency <n>` | Jev keep threshold (0.5), parallel Jev calls (8) |
+| `--model`, `--map-model`, `--reduce-model`, `--compare-model` | pi models (default `hackatum/gpt-6-luna` for all; `openrouter-env/...` for code that must not go to CHECK24) |
+| `--budget-usd <n>` | cap for all phases of the run directory together (default 5; earlier phases' `cost-<phase>.json` count) |
+| `--registry <file>`, `--goldens <dir>`, `--truth`, `--matches` | rule registry, golden set, dataset ground truth and judge matching |
+
+Output per run directory: `groups.json`, `notes/`, `filtered/` (with `dropped.json`, `log.md`, `jev-states/`), `reference.json`, `reference.md`, `ranked.json`, `ranked.md`, `ranking-input.json`, `cost-<phase>.json` (every model and Jev call with tokens and cost), `rejected-<phase>.json` (every rejected record with the reasons), `run.json` (status, time, cost, trace id and counts per phase), `eval.json`, `score.json`.
+
+## Evaluation
+
+- **Golden set** (`eval`): the location match of arch-agent's eval (same file, lines within 10 of a golden item) for the ranked list (all, by source, top 15), the reference gaps, the notes before and after the filter, the arch-agent run and the part of it the compare agent was shown.
+- **Documented architectures** (`score`): a judge matches each ground-truth component to the target modules or external systems that implement it (at most one component per module, with a reason and a naming grade); `src/score.ts` then computes component recall, precision (over the non-peripheral modules) and F1, naming (exact 1, synonym 0.5), edge precision, recall and F1 over the matched components, and layer direction (pairs of documented layers, or layer groups, whose lower layer the target never lets depend on the upper one). A ground truth without edges scores no edges. Documented architectures are what the developers intend, a proxy for "optimal", not the same thing.
+
+## Measured
+
+### Static rework (2026-11-29, current prompts)
+
+The prompts were narrowed to a static view (no runtime flow, threads or pipelines; see above), and the evaluation now uses static ground truths only. One run per repository:
+
+| Repository | Ground truth (static) | Component recall | Component F1 | Naming | Edge F1 | Layer direction | Target modules | Cost |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| TEAMMATES (ArDoCo) | 6 components, 7 usage edges, 4 layers | 1.00 | 0.95 | 0.17 | 0.75 | 1.00 | 79 | $0.26 |
+| ZooKeeper (ArchEval) | 3 components; the diagram's arrows are runtime flow and are not scored | 1.00 | 0.24 | 0.00 | – | – | 48 | $0.24 |
+| Spring Framework (ArchEval) | 14 in-repository components in 3 layer groups; no arrows | 1.00 | 0.71 | 0.57 | – | 0.92 | 46 | $0.27 |
+
+Kafka Streams was dropped: its ArchEval picture is a runtime view (threads, consumers, producers). Spring Framework (its Gradle subprojects as the declared modules) replaced it; boxes for projects outside the repository (Spring Data, Security, Integration, Batch, Cloud, Portlet, Struts) are out of scope. Three of Spring's four wrong layer pairs have spring-context depending on AOP, transactions and JDBC, and spring-context does depend on spring-aop in the code; the diagram puts AOP above the core container.
+
+Artemis (golden set) with the static prompts: 246 notes (Jev kept all), 53 target modules, 25 gaps, 33 ranked findings (16 both / 10 arch-agent only / 7 reference only); golden items in the ranked list 8 of 19, in its top 15 6, in the reference gaps alone 4 (the best of all runs), in reference-only findings 0. $0.37, 10 min.
+
+### Earlier runs (2026-11-28, prompts that also modelled runtime components)
+
+Artemis server (33 declared modules, 15 subagents, gpt-6-luna for every phase), compared with a full arch-agent dossier run (1,083 findings). One run per row; the golden set has 19 items (quiz, lecture, plagiarism), matched by location.
+
+| Run | Notes kept / before | Target modules | Gaps | Ranked (both / arch-agent / reference) | Golden: ranked / top 15 / gaps | Cost | Time |
+| --- | ---: | ---: | ---: | --- | --- | ---: | ---: |
+| Baseline | 228 / 228 | 41 | 27 | 55 (15 / 31 / 9) | 7 / 4 / 1 | $0.39 | 13 min |
+| Iteration 1 | 258 / 258 | 56 | 25 | 33 (16 / 13 / 4) | 9 / 8 / 3 | $0.41 | 11 min |
+| Iteration 2 | 267 / 267 | 59 | 29 | 40 (18 / 12 / 10) | 8 / 7 / 3 | $0.41 | 16 min |
+
+The arch-agent run alone hits all 19 golden items, and the 100 findings the compare agent is shown hit 8. The reference side added no golden item arch-agent had not found; it adds design gaps across modules and the target each fix moves toward.
+
+| Repository | Component F1 (baseline / it1 / it2) | Edge F1 (baseline / it1 / it2) |
+| --- | --- | --- |
+| TEAMMATES | 0.91 / 0.91 / 0.93 | 0.50 / 0.67 / 0.67 |
+| ZooKeeper (components only, edges not scored now) | 0.29 / 0.51 / 0.42 | – |
+
+Iteration 1 made mappers name the components inside large modules (including runtime parts, since removed) and the reducer decompose and name modules by responsibility; iteration 2 added external systems and the softer effort weight. A per-module quota for the arch-agent findings shown to the compare agent was measured (golden items shown 8 to 7) and not kept.
+
+## Known limits
+
+- The swarm sees code only through its reading allowance: a 40,000-line module gets one subagent with at most 40 files.
+- Jev judged every note relevant in every run (13 runs, 101 to 267 items each, lowest p 0.53, Artemis p >= 0.89), so the filter removed nothing at the default threshold: the mapper prompt and the evidence validation already keep notes about structure. It stays as a cheap guard (about $0.01 per run) and logs its judgments.
+- The reference is one model's design from filtered notes; two runs differ in module names and splits. Gap locations come from note evidence, so every gap is traceable, but a gap is not checked against the code beyond that.
+- The compare agent sees 100 of arch-agent's findings (the best by rank); the golden recall of the ranked list is bounded by what it is shown.
+- Dataset ground truths are documented, conceptual architectures transcribed by hand from images (ArchEval) and scored only on their static content; matching them to code modules needs a judge, here Claude Sonnet, whose grades vary. ZooKeeper's three boxes against 30 non-peripheral target modules keep its precision low.

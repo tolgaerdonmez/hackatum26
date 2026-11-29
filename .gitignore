@@ -43,5 +43,8 @@ apps/depgraph/out/
 .references
 references/
 
-# Arch doctor output
-archdoctor/report/
+# Output of the one-command analysis
+apps/pipeline/out/
+
+# Replay pages packed from the committed pipeline traces
+apps/pipeline-replay/traces/*/replay/

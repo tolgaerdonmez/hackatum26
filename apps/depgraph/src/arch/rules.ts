@@ -5,6 +5,7 @@
 import picomatch from 'picomatch';
 import type { Graph } from '../types.js';
 import type { ForbiddenRule, ModuleAccessRule, RuleResult, RuleSpec, RulesFile, Violation, ViolationPair } from './types.js';
+import { tr } from '../trace.js';
 
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -117,5 +118,11 @@ function checkForbidden(graph: Graph, rule: ForbiddenRule): RuleResult {
 }
 
 export function checkRules(graph: Graph, rules: RulesFile): RuleResult[] {
-    return rules.rules.map((r) => (r.kind === 'module-access' ? checkModuleAccess(graph, r) : checkForbidden(graph, r)));
+    return rules.rules.map((r) => tr.span('architecture', 'rule.check', { target: r.id, targetKind: 'rule', args: { kind: r.kind } }, () => {
+        const res = r.kind === 'module-access' ? checkModuleAccess(graph, r) : checkForbidden(graph, r);
+        if (tr.enabled) for (const p of res.pairs) for (const v of p.violations) {
+            tr.point('architecture', 'rule.violation', { target: graph.files[v.from].id, targetKind: 'file', args: { rule: r.id, to: graph.files[v.to].id, line: v.line, from_module: p.from, to_module: p.to } });
+        }
+        return res;
+    }, (res) => ({ files: res.files, imports: res.imports, filePairs: res.filePairs, pairs: res.pairs.length })));
 }

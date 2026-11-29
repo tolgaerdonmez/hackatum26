@@ -2,6 +2,9 @@
  * The review step: split the scope into units (a module, or slices of a large module by layer), then run one reviewer
  * session per unit, several at a time. A reviewer reads the unit's most important code until its weighted coverage
  * reaches the target; when it stops short, it is asked once more with the files still to read.
+ *
+ * With the dossier interface a reviewer starts from its unit's dossier instead (src/dossier.ts) and is done when every
+ * candidate has a verdict; candidates left open are named once more.
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -9,8 +12,10 @@ import { context, trace } from '@opentelemetry/api';
 import type { Analysis, FileRec } from './analysis.ts';
 import { fileWeight } from './coverage.ts';
 import type { RunState, Unit } from './run-state.ts';
-import { REVIEW_TOOLS } from './extension.ts';
+import { DOSSIER_TOOLS, REVIEW_TOOLS } from './extension.ts';
+import { dossierText, explorePrompt, openCandidates, statusLine } from './dossier.ts';
 import { APP, newSession, type CompactionOptions } from './session.ts';
+import { emit, spanId } from './pipeline-trace.ts';
 
 /** Units of at most `maxLines` code lines: whole modules, large modules split by layer (and a large layer by path). */
 export function planUnits(a: Analysis, part: string, modules: string[] | null, maxLines = 12000): Unit[] {
@@ -76,22 +81,40 @@ function unitPrompt(run: RunState, u: Unit): string {
 export async function runReview(run: RunState, units: Unit[], opts: { runtime: any; model: any; thinking: string; concurrency: number; systemPrompt: string; compaction?: CompactionOptions }) {
     const tracer = trace.getTracer('arch-agent');
     const phase = tracer.startSpan('phase:review', { attributes: { 'openinference.span.kind': 'CHAIN', 'session.id': run.runId, 'input.value': `${units.length} units, coverage target ${run.coverageTarget}` } }, trace.setSpan(context.active(), run.rootSpan));
+    const phaseT0 = performance.now();
+    emit({ kind: 'start', phase: 'review', action: 'review.run', span_id: spanId(phase), parent_id: spanId(run.rootSpan) ?? null, args: { units: units.length, concurrency: opts.concurrency, interface: run.interface } });
     const queue = [...units];
     const results: { unit: string; status: string; followUps: number }[] = [];
     const worker = async () => {
         for (let u = queue.shift(); u; u = queue.shift()) {
             if (run.budgetExceeded) { results.push({ unit: u.id, status: `skipped: ${run.budgetExceeded}`, followUps: 0 }); continue; }
-            const session = await newSession({ runtime: opts.runtime, model: opts.model, thinking: opts.thinking, systemPrompt: opts.systemPrompt, tools: REVIEW_TOOLS, compaction: opts.compaction });
+            const dossier = run.interface === 'dossier' ? run.dossiers?.get(u.id) : undefined;
+            const session = await newSession({ runtime: opts.runtime, model: opts.model, thinking: opts.thinking, systemPrompt: opts.systemPrompt, tools: dossier ? DOSSIER_TOOLS : REVIEW_TOOLS, compaction: opts.compaction });
             const id = session.sessionId;
             run.units.set(id, u);
             run.sessions.set(id, { agent: `reviewer:${u.id}` });
             run.parentSpans.set(id, phase);
-            const log = (e: any) => { if (e.type === 'tool_execution_start' && ['record_finding'].includes(e.toolName)) console.log(`  [reviewer:${u!.id}] ${e.toolName} ${String(e.args?.title ?? '').slice(0, 100)}`); };
+            const log = (e: any) => { if (e.type === 'tool_execution_start' && ['record_finding', 'record_verdict'].includes(e.toolName)) console.log(`  [reviewer:${u!.id}] ${e.toolName} ${e.args?.candidate ? `${e.args.candidate} ${e.args.verdict}: ` : ''}${String(e.args?.title ?? e.args?.reason ?? '').slice(0, 100)}`); };
             session.subscribe(log);
             let status = 'done', followUps = 0;
             try {
-                await session.prompt(unitPrompt(run, u));
-                while (followUps < 2 && !run.budgetExceeded && run.coverage!.of(u.files).weighted < run.coverageTarget) {
+                if (dossier) {
+                    // The dossier is evidence like a tool result: its lines can be cited.
+                    const asEvidence = (o: { text(): string; paths: Set<string>; locs: Set<string> }, what: string) => {
+                        const eid = `E${run.evidence.size + 1}`, text = o.text();
+                        run.evidence.set(eid, { id: eid, tool: 'dossier', args: { unit: u!.id, part: what }, sessionId: id, paths: o.paths, lines: o.locs, chars: text.length });
+                        return `evidence_id: ${eid}\n${text}`;
+                    };
+                    await session.prompt(asEvidence(dossierText(run, u, dossier), 'candidates'));
+                    while (followUps < 2 && !run.budgetExceeded && openCandidates(dossier).length) {
+                        followUps++;
+                        await session.prompt(`${statusLine(dossier)} Give each of them a verdict with record_verdict (confirmed with the lines, or rejected with the reason), then reply.`);
+                    }
+                    // The stop rule's second half: one exploration round over files no signal named.
+                    dossier.phase = 'explore';
+                    if (!run.budgetExceeded && dossier.freeReads > dossier.other.size) await session.prompt(asEvidence(explorePrompt(run, dossier), 'exploration'));
+                } else await session.prompt(unitPrompt(run, u));
+                while (!dossier && followUps < 2 && !run.budgetExceeded && run.coverage!.of(u.files).weighted < run.coverageTarget) {
                     followUps++;
                     const next = run.coverage!.nextToRead(u.files, 10).map((x) => `- ${x.f.path} (${(x.w * 100).toFixed(1)}% of the weight)`).join('\n');
                     const c = run.coverage!.of(u.files);
@@ -100,14 +123,17 @@ export async function runReview(run: RunState, units: Unit[], opts: { runtime: a
             } catch (e) { status = `error: ${(e as Error).message}`; console.error(`reviewer ${u.id}:`, e); }
             if (run.budgetExceeded) status = `stopped: ${run.budgetExceeded}`;
             const c = run.coverage!.of(u.files);
-            console.log(`  unit ${u.id}: ${status}, weighted ${(c.weighted * 100).toFixed(0)}%, lines ${(c.lineShare * 100).toFixed(0)}%, ${run.findings.filter((f) => f.unit === u!.id).length} findings`);
+            const verdicts = dossier ? `, candidates ${dossier.candidates.filter((x) => x.verdict === 'confirmed').length} confirmed / ${dossier.candidates.filter((x) => x.verdict === 'rejected').length} rejected / ${openCandidates(dossier).length} open, ${dossier.other.size} other files read` : '';
+            console.log(`  unit ${u.id}: ${status}${verdicts}, weighted ${(c.weighted * 100).toFixed(0)}%, lines ${(c.lineShare * 100).toFixed(0)}%, ${run.findings.filter((f) => f.unit === u!.id).length} findings`);
             results.push({ unit: u.id, status, followUps });
+            emit({ kind: 'point', phase: 'review', action: 'unit.done', parent_id: spanId(phase), target: u.id, target_kind: 'unit', status: status === 'done' ? 'ok' : 'error', result: { status, followUps, findings: run.findings.filter((f) => f.unit === u!.id).length, confirmed: dossier?.candidates.filter((x) => x.verdict === 'confirmed').length, rejected: dossier?.candidates.filter((x) => x.verdict === 'rejected').length, open: dossier ? openCandidates(dossier).length : undefined } });
             session.dispose();
         }
     };
     await Promise.all(Array.from({ length: Math.max(1, opts.concurrency) }, worker));
     phase.setAttribute('output.value', `${results.filter((r) => r.status === 'done').length}/${units.length} units done`);
     phase.end();
+    emit({ kind: 'end', phase: 'review', action: 'review.run', span_id: spanId(phase), parent_id: spanId(run.rootSpan) ?? null, duration_ms: Math.round(performance.now() - phaseT0), result: { done: results.filter((r) => r.status === 'done').length, units: units.length } });
     return results;
 }
 

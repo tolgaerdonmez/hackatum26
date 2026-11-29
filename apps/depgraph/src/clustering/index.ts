@@ -36,6 +36,7 @@ import louvainModule from 'graphology-communities-louvain';
 import createGraph from 'ngraph.graph';
 import { detectClusters } from 'ngraph.leiden';
 import { mulberry32 } from '../groups/util.js';
+import { tr } from '../trace.js';
 import type { ClusteringAlgorithm, ClusteringResult, Edge, Graph, GroupingPair, GroupingSummary } from '../types.js';
 import { ari, composition, modularity, nmi, numberClusters, round, spread, stability, type WEdge } from './partitions.js';
 
@@ -115,19 +116,19 @@ export function detect(algorithm: Algorithm, cg: ClusterGraph, seeds: number[]):
         const g = new UndirectedGraph({ multi: false, allowSelfLoops: false });
         for (const n of cg.nodes) g.addNode(n);
         for (const [u, v, w] of cg.edges) g.addEdge(cg.nodes[u], cg.nodes[v], { weight: w });
-        return seeds.map((seed) => {
+        return seeds.map((seed) => tr.span('clustering', 'cluster.seed', { target: `louvain#${seed}`, targetKind: 'run' }, () => {
             const comm = louvain(g, { rng: mulberry32(seed), getEdgeWeight: 'weight', resolution: 1 });
             return cg.nodes.map((n) => comm[n]);
-        });
+        }, (labels) => ({ clusters: new Set(labels).size })));
     }
     const g = createGraph();
     cg.nodes.forEach((_, i) => g.addNode(i));
     for (const [u, v, w] of cg.edges) g.addLink(u, v, { weight: w });
-    return seeds.map((seed) => {
+    return seeds.map((seed) => tr.span('clustering', 'cluster.seed', { target: `leiden#${seed}`, targetKind: 'run' }, () => {
         // Refinement off: see the header comment.
         const res = detectClusters(g, { quality: 'modularity', randomSeed: seed, refine: false });
         return cg.nodes.map((_, i) => res.getClass(i));
-    });
+    }, (labels) => ({ clusters: new Set(labels).size })));
 }
 
 function evaluate(algorithm: Algorithm, cg: ClusterGraph, seeds: number[], labellings: number[][], fileIndex: Map<string, number>, nFiles: number): ClusteringAlgorithm {

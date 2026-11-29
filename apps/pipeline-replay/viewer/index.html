@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pipeline replay</title>
+<link rel="stylesheet" href="replay.css">
+</head>
+<body>
+<header id="top">
+  <div class="brand"><span class="logo"></span>Pipeline replay</div>
+  <div id="runinfo">no run loaded</div>
+  <div class="spacer"></div>
+  <div id="legend-top"></div>
+  <label class="btn" title="Load a trace.jsonl (and optionally depgraph's graph.json), plain or .gz">Load trace…<input type="file" id="file" multiple accept=".jsonl,.json,.js,.gz"></label>
+</header>
+<main>
+  <section id="stage">
+    <canvas id="world"></canvas>
+    <div id="banner"><div id="banner-phase"></div><div class="banner-row"><span id="banner-comp"></span><span id="banner-detail"></span></div></div>
+    <div id="panels">
+      <div id="fixfirst" class="panel" hidden><div class="side-title">Fix first (depgraph)</div><ol></ol></div>
+      <div id="ranked" class="panel" hidden><div class="side-title">Ranked fixes (arch-reference)</div><ol></ol></div>
+    </div>
+    <div id="legend"></div>
+    <div id="tooltip" hidden></div>
+    <div id="drop" hidden>
+      <div class="drop-box">
+        <div class="drop-title">Drop a pipeline trace here</div>
+        <div>trace.jsonl from <code>npm run pipeline -- run &lt;repo&gt;</code>, and depgraph's <code>graph.json</code> for the module graph</div>
+        <div class="dim">or use “Load trace…”. Without graph.json the files are grouped by folder.</div>
+      </div>
+    </div>
+  </section>
+  <aside id="side">
+    <div id="counters"></div>
+    <div id="logwrap"><div class="side-title">Actions <span id="logcount" class="dim"></span></div><ol id="log"></ol></div>
+  </aside>
+</main>
+<footer id="transport">
+  <div class="controls">
+    <button id="restart" title="Back to the start (Home)" aria-label="Back to the start"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M3 3h2v10H3zM13 3v10L6 8z"/></svg></button>
+    <button id="play" title="Play / pause (space)" aria-label="Play"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M4.5 2.5v11l9-5.5z"/></svg></button>
+    <div id="speeds"></div>
+    <label class="check" title="Compress gaps without events (a tool running for minutes takes a second or two)"><input type="checkbox" id="compress" checked> skip idle time</label>
+    <div class="spacer"></div>
+    <span id="clock"></span>
+  </div>
+  <canvas id="timeline"></canvas>
+</footer>
+<script src="model.js"></script>
+<script src="replay-data.js"></script>
+<script src="replay.js"></script>
+</body>
+</html>

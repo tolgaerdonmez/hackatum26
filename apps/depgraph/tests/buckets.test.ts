@@ -68,6 +68,9 @@ test('bucket rules: first matching rule wins, fixed paths and languages', () => 
         [file('documentation/src/pages/index.ts'), 'docs'],
         [file('config/eslint/rules/no-foo.js'), 'config'],
         [file('.idea/runConfigurations/Server.xml'), 'config'],
+        [file('.agents/skills/elysiajs/examples/basic.ts'), 'scripts'], // coding-agent skills are tooling, not product code
+        [file('.claude/commands/review.ts'), 'scripts'],
+        [file('.storybook/main.ts'), 'config'], // any other hidden top-level directory
         [file('core/templates/vector.h'), 'templates'],
         [file('src/main/resources/config/liquibase/changelog/1.xml'), 'config'],
         [file('src/test/resources/fixtures/sample.java'), 'config'],

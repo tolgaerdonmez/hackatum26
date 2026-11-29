@@ -12,6 +12,7 @@ import type { GroupArch, MutualPair, Violation } from './types.js';
 
 export const CODE_LANGS = new Set([
     'Java', 'Kotlin', 'Groovy', 'Scala', 'TypeScript', 'JavaScript', 'C', 'C++', 'C#', 'Go', 'Rust', 'Swift', 'PHP', 'Dart', 'Python', 'Ruby',
+    'Astro', 'Vue', 'Svelte', 'Objective-C',
 ]);
 
 export function productionCode(graph: Graph): boolean[] {
@@ -95,24 +96,46 @@ export function propagationCost(adj: number[][], include: (v: number) => boolean
 
 const JAVA_DECL = /^(?:(?:public|protected|private|static|final|sealed|non-sealed|abstract|strictfp)\s+)*(class|interface|enum|record|@interface)\s+[A-Za-z_$]/;
 const TS_DECL = /^(?:export\s+)?(?:default\s+)?(?:declare\s+)?(abstract\s+)?(class|interface|enum|function|const|let|var|type)\b/;
+/** Python top-level class (with its bases) or function. */
+const PY_DECL = /^(?:class\s+[A-Za-z_]\w*\s*(?:\(([^)]*)\))?\s*:|(?:async\s+)?def\s)/;
+const PY_ABSTRACT_BASE = /\b(ABC|ABCMeta|Protocol)\b/;
+/** Dart top-level class-like declaration with its modifiers (Dart 3 class modifiers included). */
+const DART_DECL = /^((?:(?:abstract|base|final|interface|sealed|mixin)\s+)*)(class|mixin|enum|extension(?:\s+type)?)\b/;
 
 /**
  * Declaration scan for abstractness. Only unindented (top-level) declarations count.
  * Java: abstract when every top-level type is an interface, annotation or abstract class.
  * TypeScript / JavaScript: abstract when the file declares at least one interface or abstract class and no concrete
  * class, function, enum or value; `type` aliases are neutral.
+ * Python: a top-level class is abstract when its bases name ABC, ABCMeta or Protocol; top-level functions and other
+ * classes are concrete. Dart: abstract, interface and sealed classes and mixins are abstract; other classes, enums and
+ * extensions concrete (top-level functions are not counted).
  * `typed` = the file has at least one counted declaration (the denominator of A).
  */
 export function declarationKind(lang: string, text: string): { typed: boolean; abstract: boolean } {
     let abstract = 0, concrete = 0;
     const java = lang === 'Java' || lang === 'Kotlin' || lang === 'Groovy' || lang === 'Scala';
+    if (lang === 'Python') {
+        for (const line of text.split('\n')) {
+            const m = PY_DECL.exec(line);
+            if (!m) continue;
+            if (line.startsWith('class') && PY_ABSTRACT_BASE.test(m[1] ?? '')) abstract++;
+            else concrete++;
+        }
+        return { typed: abstract + concrete > 0, abstract: abstract > 0 && concrete === 0 };
+    }
     let inBlock = false;
     for (const raw of text.split('\n')) {
         let line = raw;
         if (inBlock) { const e = line.indexOf('*/'); if (e < 0) continue; line = line.slice(e + 2); inBlock = false; }
         if (line.startsWith('/*')) { if (line.indexOf('*/', 2) < 0) inBlock = true; continue; }
         if (!line || line[0] === ' ' || line[0] === '\t' || line.startsWith('//') || line.startsWith('@') && !line.startsWith('@interface')) continue;
-        if (java) {
+        if (lang === 'Dart') {
+            const m = DART_DECL.exec(line);
+            if (!m) continue;
+            if (m[2] === 'mixin' || /\b(abstract|interface|sealed)\b/.test(m[1]) || /^mixin\s/.test(m[1])) abstract++;
+            else concrete++;
+        } else if (java) {
             const m = JAVA_DECL.exec(line);
             if (!m) continue;
             if (m[1] === 'interface' || m[1] === '@interface' || (m[1] === 'class' && /\babstract\s/.test(line.slice(0, m.index + m[0].length)))) abstract++;

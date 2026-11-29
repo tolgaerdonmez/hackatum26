@@ -165,14 +165,72 @@ export interface GodClass {
     tcc: number | null;
 }
 
-export type FixKind = 'hotspot' | 'boundary' | 'cycle' | 'coupling' | 'drift';
+export type FixKind = 'hotspot' | 'boundary' | 'cycle' | 'coupling' | 'drift' | 'agent';
+
+/** rule-check: a registry rule violation (no model); review: a reviewer's finding on code a signal or rule pointed at;
+ *  agent-discovered: a reviewer's finding no signal candidate and no rule violation pointed at; reference: a gap between
+ *  the code and the reference architecture of arch-reference-agent that no arch-agent finding covers. */
+export type AgentFindingOrigin = 'rule-check' | 'review' | 'agent-discovered' | 'reference';
+
+/** Which side of arch-reference-agent's compare phase a ranked finding comes from. */
+export type AgentFindingSource = 'arch-agent' | 'reference' | 'both';
+
+export interface AgentFinding {
+    id: string;
+    origin: AgentFindingOrigin;
+    kind: string;
+    ruleId?: string;
+    ruleOrigin?: string;
+    title: string;
+    explanation: string;
+    suggestedFix: string;
+    confidence: number;
+    score: number;
+    rank: number;
+    file?: number;
+    group?: number;
+    pair?: [number, number];
+    at: Violation[];
+    confirmedBy?: string[];
+    confirms?: string[];
+    moreLocations?: number;
+    /** Dossier candidate the reviewer answered with this finding, its verdict and the signals that named the candidate. */
+    candidate?: string;
+    verdict?: string;
+    signals?: string[];
+    /** arch-reference-agent ranked findings: the side it comes from, impact and effort as the compare agent judged them. */
+    source?: AgentFindingSource;
+    impact?: string;
+    effort?: string;
+}
+
+export interface AgentSummary {
+    findings: AgentFinding[];
+    counts: {
+        total: number;
+        ruleCheck: number;
+        /** Reviewer findings, agent-discovered ones included. */
+        review: number;
+        /** Reviewer findings no signal candidate and no rule violation pointed at. */
+        discovered: number;
+        /** Reviewer findings that answer a dossier candidate. */
+        verdicts: number;
+        files: number;
+        unmatched: number;
+        commentOnly: number;
+        ignored: number;
+        /** Ranked findings of arch-reference-agent that only the reference architecture raised. */
+        reference?: number;
+    };
+}
 
 export interface FixItem {
     kind: FixKind;
-    /** activity x badness x reach, each in 0..1. */
+    /** activity x badness, each in 0..1: where the problem sits. */
     score: number;
     activity: number;
     badness: number;
+    /** Impact, 0..1: how widely the code is used (fan-in, module Ca or size). Shown next to the score, not part of it. */
     reach: number;
     title: string;
     /** Why it is ranked here, in one line. */
@@ -185,6 +243,25 @@ export interface FixItem {
     at: Violation[];
     /** Drift items: the kind of drift and its index into the primary grouping's drift findings. */
     drift?: { type: DriftType; index: number };
+    /** Agent items: details from arch-agent's findings.json. */
+    agent?: {
+        id: string;
+        origin: AgentFindingOrigin;
+        kind: string;
+        ruleId?: string;
+        rank: number;
+        confidence?: number;
+        explanation: string;
+        suggestedFix: string;
+        confirmedBy?: string[];
+        confirms?: string[];
+        candidate?: string;
+        verdict?: string;
+        signals?: string[];
+        source?: AgentFindingSource;
+        impact?: string;
+        effort?: string;
+    };
 }
 
 /** Everything the architecture layer computed; written to architecture.json and (column-oriented) to the viewer. */
@@ -249,4 +326,8 @@ export interface ArchResult {
     modules: { names: string[]; groups: GroupArch[]; mutual: MutualPair[]; cutImports: number } | null;
     /** Grouping drift (src/drift/); null without clustering. */
     drift: DriftResult | null;
+    /** Findings imported from arch-agent's findings.json (--agent-findings); null when omitted. */
+    agent: AgentSummary | null;
+    /** Fix first items removed by `.tnil/config.yml` suppressions, by reason (most first, then reason); only present when any. */
+    suppressed?: { count: number; byReason: { reason: string; count: number }[] };
 }

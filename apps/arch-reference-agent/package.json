@@ -1,0 +1,22 @@
+{
+  "name": "arch-reference-agent",
+  "version": "0.1.0",
+  "description": "Reference architecture swarm: map-reduce agents read a repository's modules (no metrics), Jev filters their notes, a clean agent designs the optimal target architecture and a final agent ranks fixes against arch-agent's findings (pi SDK, traced in Phoenix)",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "arch-reference": "tsx src/cli.ts",
+    "typecheck": "tsc -p .",
+    "test": "tsx --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "@opentelemetry/api": "1.10.0",
+    "typebox": "1.4.7",
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2"
+  }
+}

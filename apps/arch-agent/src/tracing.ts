@@ -7,12 +7,12 @@ import { SEMRESATTRS_PROJECT_NAME } from '@arizeai/openinference-semantic-conven
 
 export interface TracingHandle { shutdown(): Promise<void>; endpoint: string; project: string }
 
-export function initTracing(opts: { endpoint?: string; project?: string } = {}): TracingHandle {
+export function initTracing(opts: { endpoint?: string; project?: string; service?: string } = {}): TracingHandle {
     const base = (opts.endpoint ?? process.env.PHOENIX_COLLECTOR_ENDPOINT ?? 'http://localhost:6006').replace(/\/+$/, '');
     const endpoint = base.endsWith('/v1/traces') ? base : `${base}/v1/traces`;
     const project = opts.project ?? process.env.PHOENIX_PROJECT_NAME ?? 'arch-agent';
     const provider = new TracerProvider({
-        resource: resourceFromAttributes({ 'service.name': 'arch-agent', [SEMRESATTRS_PROJECT_NAME]: project }),
+        resource: resourceFromAttributes({ 'service.name': opts.service ?? 'arch-agent', [SEMRESATTRS_PROJECT_NAME]: project }),
         spanProcessors: [new BatchSpanProcessor({ exporter: new OTLPTraceExporter({ url: endpoint }), scheduledDelayMillis: 1000 } as any)],
     });
     trace.setGlobalTracerProvider(provider);

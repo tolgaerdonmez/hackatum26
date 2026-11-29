@@ -1,0 +1,17 @@
+# Baseline ruleset of the lint aggregator's ruff backend (backends/ruff.py), the same for every repository.
+# Correctness, security and performance rules only: no formatting, naming, import order or docstrings.
+[lint]
+select = ["F", "E7", "E9", "B", "S", "PLE", "PLW", "BLE", "PERF"]
+ignore = [
+  "S101",   # assert: normal in tests and in internal invariants
+  "S311",   # pseudo-random generators: flags every use of random, not only security-relevant ones
+  "E741",   # ambiguous variable names (l, O, I): naming, not correctness
+  "PLW2901", # loop variable overwritten: style
+  "PLW0603", # global statement: reported separately by reviewers when it matters
+]
+
+[lint.per-file-ignores]
+"**/{test,tests}/**" = ["S", "ARG", "B011", "PLW"]
+"**/test_*.py" = ["S", "ARG", "B011", "PLW"]
+"**/*_test.py" = ["S", "ARG", "B011", "PLW"]
+"**/conftest.py" = ["S", "ARG", "F401", "F403", "PLW"]

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ViewerFindings } from '../findings.js';
 import type { ArchResult } from '../arch/types.js';
-import { BUCKETS, type ClusteringResult, type DeclaredModules, type Graph } from '../types.js';
+import { BUCKETS, type ClusteringResult, type ConfigEcho, type DeclaredModules, type Graph } from '../types.js';
 
 const KINDS = ['import', 'template', 'http'] as const;
 
@@ -22,6 +22,7 @@ const KINDS = ['import', 'template', 'http'] as const;
  * Also in v3: `files.generated` (0/1, generated-code marker) and `files.bucket` (index into `buckets`, the non-feature
  * bucket of an unassigned file; -1 for files with a feature group), `buckets` (= BUCKETS), `bucketTotals` (files and
  * LOC per non-empty bucket) and `largestCycle` (as in graph.json). Group metrics are production-only (see GroupMetrics).
+ * The optional `config` block (graph.config) echoes the `.tnil/` configuration of the build; absent without one.
  */
 export interface ViewerData {
     v: 3;
@@ -32,7 +33,7 @@ export interface ViewerData {
     buckets: readonly string[];
     bucketTotals: Graph['buckets'];
     unresolved: { internal: number; external: number };
-    groups: { id: string; name: string; source: 'declared' | 'inferred'; evidence: string[]; metrics: Graph['groups'][number]['metrics'] }[];
+    groups: { id: string; name: string; source: Graph['groups'][number]['source']; evidence: string[]; metrics: Graph['groups'][number]['metrics'] }[];
     langs: string[];
     files: { path: string[]; lang: number[]; code: number[]; comment: number[]; blank: number[]; test: number[]; group: number[]; generated: number[]; bucket: number[] };
     kinds: readonly string[];
@@ -44,6 +45,7 @@ export interface ViewerData {
     /** The developers' declared modules: names, and per file the index into names (-1 = none). Absent without a modules file. */
     modules?: { file: string; source: DeclaredModules['source']; note: string | null; names: string[]; file_module: number[] };
     ignored?: Graph['ignored'];
+    config?: ConfigEcho;
 }
 
 export type ViewerArch = Omit<ArchResult, 'files'> & { files: Omit<ArchResult['files'], 'prod' | 'abstract'> & { prod: number[]; abstract: number[] } };
@@ -125,6 +127,7 @@ export function toViewerData(graph: Graph, findings?: ViewerFindings, arch?: Arc
         ...(graph.clustering ? { clustering: graph.clustering } : {}),
         ...(graph.modules ? { modules: viewerModules(graph.modules) } : {}),
         ...(graph.ignored ? { ignored: graph.ignored } : {}),
+        ...(graph.config ? { config: graph.config } : {}),
     };
 }
 

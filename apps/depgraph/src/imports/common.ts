@@ -45,6 +45,11 @@ export class Collector {
         if (!this.unresolved.has(key)) this.unresolved.set(key, u);
     }
 
+    /** Edges collected so far (pipeline trace: edges per resolver step). */
+    get edgeCount(): number {
+        return this.edges.size;
+    }
+
     fail(id: string, reason: string): void {
         this.failures.push({ id, reason });
     }

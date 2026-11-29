@@ -8,6 +8,8 @@ Promoted from the dependency-graph spike; planned in the OpenSpec change [add-qu
 
 ## Usage
 
+[`apps/pipeline`](../pipeline/README.md) runs the linters, depgraph and the rule checks with one command; this page describes depgraph on its own.
+
 Needs Node.js with npm.
 
 ```sh
@@ -22,22 +24,179 @@ npm run depgraph -- --help
 | Option | Meaning |
 | --- | --- |
 | `<repo>` | Git checkout to analyse (default: current directory) |
+| `--name <name>` | Repository name, which picks the default config files and is stored in `graph.json` (default: the checkout's directory name) |
 | `--out <dir>` | Output directory (default `out/<repo name>/`, git-ignored) |
 | `--features <file>` | Declared feature groups as YAML (default `features/<repo name>.yml` when it exists) |
 | `--modules <file>` | The developers' declared modules as YAML ([format](modules/README.md); default `modules/<repo name>.yml` when it exists); adds them to the [groupings comparison](#clustering-cross-check) |
 | `--findings <file>` | `findings.json` of the [lint aggregator](../lint-aggregator/README.md); adds the findings layer |
+| `--agent-findings <file>` | `findings.json` of [arch-agent](../arch-agent/README.md); adds rule-check and reviewer findings to Fix first and node panels. A reviewer finding that answers a candidate of the reviewer's dossier shows as "Verdict" with the candidate and the signals that named it; one that no signal and no rule violation pointed at shows as "Beyond the metrics". The `ranked.json` of [arch-reference-agent](../arch-reference-agent/README.md) is read the same way: a finding only the reference architecture raised shows as "Reference architecture", one both sides found as "+ reference", with the compare agent's impact and effort |
 | `--rules <file>` | Repo-declared architecture rules as YAML (default `rules/<repo name>.yml` when it exists); format in [rules/README.md](rules/README.md) |
 | `--ignore <file>` | Files to leave out as YAML (default `analysis/ignore/<repo name>.yml` of this repository when it exists); [format](../../analysis/ignore/README.md) |
 | `--no-ignore` | Use no ignore file |
 | `--history-months <n>` | Git history window for churn, hotspots, ownership and change coupling (default 12; `0` turns history off) |
 | `--seeds <n>` | Runs per algorithm for the [clustering cross-check](#clustering-cross-check) (default 10) |
 | `--no-clustering` | Skip the clustering cross-check (and the grouping drift) |
+| `--no-viewer` | Write only the JSON files and `features.suggested.yml`, no viewer (no `index.html`, JavaScript or CSS) |
 | `--drift-baseline <file>` | `drift.json` of an earlier build, for example of an older commit, to compare the [grouping drift](#grouping-drift) with |
+| `--config <dir>` | [`.tnil` configuration directory](#tnil-configuration) to use instead of `<repo>/.tnil` |
+| `--no-config` | Use no `.tnil` directory (neither `--config` nor `<repo>/.tnil`); the built-ins and by-name defaults apply |
+| `--trust-config` | Run the group loader found in the configuration directory; it is code from the analysed repository and runs without a sandbox |
+| `--group-loader <file>` | [Group loader](#group-loader) to run; naming it is explicit consent, `--trust-config` is not needed |
+| `--print-config` | Print the resolved configuration as YAML (with the files it came from as comments) and exit; runs no loader and scans nothing |
+| `init [<repo>]` | Subcommand: write a starter `<repo>/.tnil/`, see [init](#init) |
 
-The output directory gets `graph.json`, `architecture.json`, `drift.json` (with clustering), `features.suggested.yml` and the viewer (`index.html`, `app.js`, `quality.js`, `lenses.js`, `arch.js`, `groupings.js`, `clusters.js`, `boxes.js`, `metrics.js`, `styles.css`, `cytoscape.min.js`, `graph-data.js`).
+The output directory gets `graph.json`, `architecture.json`, `signals.json` (the [combined signals](#combined-signals-signalsjson)), `drift.json` (with clustering), `features.suggested.yml` and the viewer (`index.html`, `app.js`, `quality.js`, `lenses.js`, `arch.js`, `groupings.js`, `clusters.js`, `boxes.js`, `metrics.js`, `styles.css`, `cytoscape.min.js`, `graph-data.js`).
 Open `index.html` directly from disk; it needs no server or network.
 The output is deterministic: the same checkout, findings file and rules file give byte-identical files (the history window ends at the HEAD commit, not at the time of the run).
 History needs the commits of the window: a shallow clone (`--depth 1`, the default in [REFERENCE.md](../../REFERENCE.md)) has none, so clone with `--shallow-since` or full history; the build warns when the window is truncated.
+
+## .tnil configuration
+
+A repository can carry its own configuration for depgraph, the [lint aggregator](../lint-aggregator/README.md) and [arch-agent](../arch-agent/README.md) in a `.tnil/` directory at its root, or in any directory passed with `--config <dir>`:
+
+```text
+.tnil/
+  config.yml        # knobs for all three apps (below)
+  features.yml      # declared feature groups, same format as features/<repo>.yml
+  rules.yml         # repo-declared architecture rules, same format as rules/<repo>.yml
+  modules.yml       # the developers' declared modules, same format as modules/<repo>.yml
+  ignore.yml        # files to leave out, same format as analysis/ignore/<repo>.yml
+  registry.yml      # arch-agent rule registry
+  group-loader.js   # ESM hook that assigns feature groups (below)
+```
+
+Every file is optional. The `.tnil/` directory itself is never analysed: its files are not nodes of the graph.
+
+**Precedence, per list file** (`features`, `rules`, `modules`, `ignore`, `group-loader`); list files are never merged, the first one found is used whole:
+
+1. the explicit flag (`--features`, `--rules`, `--modules`, `--ignore`, `--group-loader`);
+2. the file in the `--config <dir>`;
+3. the file in `<repo>/.tnil/` (not consulted when `--config` is given);
+4. today's default by repository name (`features/<repo>.yml`, `rules/<repo>.yml`, `modules/<repo>.yml`, `analysis/ignore/<repo>.yml`);
+5. the built-ins (no file).
+
+`--no-config` skips steps 2 and 3. `config.yml` is deep-merged key by key over the built-in defaults, so a file that sets one key keeps every other built-in.
+An explicit `--history-months` or `--seeds` still wins over `config.yml`.
+
+**Errors.** An unknown key, a wrong type, `version` other than 1, an unknown Fix-first kind or a `rules.<id>` that names no rule of the loaded rules file stops the build with exit code 2 and the message `<file>: <key path>: <message>`, for example `.tnil/config.yml: histroy: unknown key (allowed: ...)`. A typo never silently does nothing.
+
+**Echo.** When a configuration directory, a group loader or an override is in play, `graph.json` (and the viewer data) carries a `config` block: the directory, each file used with its origin (`flag`, `config-dir`, `repo`, `builtin-by-name`) and SHA-256, the group loader's status (`none`, `ran` with assigned and excluded counts, `skipped-untrusted`), the dotted `config.yml` keys whose value differs from the built-in (`overrides`) and the number of Fix-first items the configuration suppressed.
+Without any of them the output is byte-identical to a build without `.tnil` support.
+
+### config.yml
+
+Every key is optional; the values shown for `history`, `clustering`, `groups.minShare`, `groups.minAffinity`, `drift` and `fixFirst.limit` are the built-ins.
+The lint aggregator reads the file with its own small YAML parser, so keep to plain YAML: block mappings and sequences, flow lists and mappings, and quoted keys when a key holds characters other than letters, digits, `_`, `.` and `-` (such as the `/` of a lint rule id).
+
+```yaml
+version: 1
+history:                  # git history window and change-coupling thresholds
+  months: 12              # --history-months overrides it; 0 turns history off
+  maxCommitFiles: 50      # commits touching more files are left out of coupling
+  minShared: 5
+  minDegree: 0.3
+clustering:
+  seeds: 10               # --seeds overrides it
+groups:                   # feature group inference
+  genericNames:           # folder names that match only within one package
+    add: [platform]
+    remove: [app]
+  structuralNames:
+    add: []
+    remove: []
+  minShare: 0.6
+  minAffinity: 2
+drift:                    # grouping drift thresholds
+  minDegree: 4
+  minStable: 0.6
+  splitShare: 0.6
+  mixShare: 0.15
+  minGroupFiles: 20
+  minClusterFiles: 20
+signals:                  # folder names of the entry and data-access layers (combined signals)
+  entryLayers: [web, rest, controller]
+  dataLayers: [repository, dao]
+fixFirst:
+  limit: 100
+  kinds:                  # hotspot, boundary, cycle, coupling, drift, agent; a kind left out keeps its default
+    hotspot:
+      enabled: true
+      max: 30             # most items of this kind; null = no cap
+      minScore: 0
+    coupling:
+      enabled: false
+  suppress:               # removes matching items; their count is echoed
+    - kind: boundary                          # optional
+      rule: module-access                     # optional
+      paths: ["src/main/java/**/legacy/**"]   # picomatch globs, required
+      reason: "Legacy package is being deleted in Q1"   # required
+rules:                    # ids of rules in the rules file
+  module-access:
+    enabled: false        # leaves the rules check
+lint:                     # read by the lint aggregator, see its README
+  backends: [eslint, pmd, lizard]
+  rulesets: [baseline]
+  tests: true
+  exclude: ["**/migrations/**"]
+  rules:
+    "pmd/GodClass":
+      severity: error
+    "eslint/no-console":
+      enabled: false
+  toolsByLanguage:        # a listed language runs exactly these tools; [] runs none
+    java: [pmd, lizard]
+    typescript: [eslint]
+    python: []
+  tools:                  # per-tool settings; a name that is no built-in backend defines a custom SARIF tool
+    eslint:
+      timeout: 600
+      include: ["apps/web/**"]
+    semgrep:
+      command: [semgrep, scan, --sarif, --quiet, --config, p/default, "."]
+      output: sarif
+      languages: [python, typescript]
+      rootMarkers: [".semgrep.yml"]
+agent:                    # read by arch-agent, see its README
+  scope: server
+  candidates: 6
+  pairs: 3
+  freeReads: 6
+  budgetUsd: 2
+```
+
+Fix first has no per-kind weight: it interleaves the kinds round-robin because their scores are not on one scale.
+depgraph checks only the shape of `lint` (types and unknown keys); which tools and languages exist, how `toolsByLanguage` and `tools` select tools, and the trust rule for custom tools are described in the [lint aggregator README](../lint-aggregator/README.md).
+
+### Group loader
+
+`group-loader.js` is an ES module whose default export decides a file's feature group before the features file and the inference see it:
+
+```js
+// ESM, synchronous, pure
+export default function groupOf(file, ctx) {
+  // file: { path, lang, test, loc, package }   (frozen)
+  // ctx:  { repo, packages: string[] }         (frozen)
+  const m = /^services\/([^/]+)\//.exec(file.path);
+  if (m) return { group: `svc/${m[1]}`, reason: 'services/<name>/ convention' };
+  if (file.path.startsWith('tools/')) return false; // never a feature group: lands in a bucket
+  return null; // undecided: features.yml, then inference
+}
+```
+
+- A string or `{ group, reason }` assigns the file; `false` keeps it out of every feature group; `null` or `undefined` leaves it to the features file and the inference, which only see the files the loader left undecided.
+- Groups it creates have `source: "loader"` and the evidence `assigned by <file> (sha256 <first 8>): <n> files` with the three most common reasons.
+- The build fails (exit code 2, naming the file that triggered it) when the default export is no function, the loader returns a Promise, a group name is not a string, empty or longer than 80 characters, the loader throws, a loader group's id equals a features file key, or two passes over all files give different answers ("group-loader is not deterministic").
+
+**Trust.** A group loader is code from the analysed repository (or the `--config` directory), and depgraph runs it in its own process with full access to the file system and network: **there is no sandbox**.
+A loader found in the configuration directory therefore runs only with `--trust-config`; without it the build warns on stderr, skips the loader and records `loader.status: "skipped-untrusted"`.
+Passing a file with `--group-loader <file>` is explicit consent and needs no `--trust-config`.
+
+### init
+
+`npm run depgraph -- init [<repo>] [--out <dir>]` writes `<repo>/.tnil/` with a `config.yml` that lists every knob with its built-in value (commented out), an example `group-loader.js` and, when the output directory (default `out/<repo name>/`) holds the `features.suggested.yml` of an earlier build, a `features.yml` copied from it to start from.
+It refuses to overwrite: when any of these files exists, it writes nothing and exits with code 2.
+
+`--print-config` shows what a build would use: the merged `config.yml` (with `--history-months` and `--seeds` applied) as YAML, preceded by comments naming the configuration directory, every resolved file with its origin and hash, whether the group loader would run, and the overrides.
 
 ## Data flow
 
@@ -47,7 +206,13 @@ checkout ──depgraph: scan, imports, groups ┴─> graph.json + graph-data.j
                                                                   quality.js (analytics in the browser) ┘
 ```
 
-1. `src/scan.ts` lists tracked source files with line counts, `src/imports/` resolves Java, TypeScript, Angular template and HTTP dependencies, `src/groups/` builds feature groups.
+1. `src/scan.ts` lists tracked source files with line counts, `src/imports/` resolves Java, TypeScript, Angular template, HTTP, Python, Dart and [C-family include](#c-and-c-includes) dependencies, `src/groups/` builds feature groups.
+   TypeScript and JavaScript specifiers resolve relative paths, tsconfig `baseUrl` and `paths`, and workspace packages (`@scope/pkg/sub`) through the package's `exports` map (conditions in order, `*` patterns, a `.d.ts` target maps to its `.ts` source), then its entry fields and `src/` conventions.
+   Bundler suffixes (`./guide.md?raw`) are stripped, a directory specifier (`./`) means its index file, and a root-relative `/src/x.ts` is tried from the repository root, then from the importing file's package (Vite).
+   An import of a repo file that is no scanned source file (JSON, Markdown, images) is an asset import and does not count as unresolved.
+   The script parts of Astro, Vue and Svelte components (Astro frontmatter, `<script>` blocks) are parsed as TypeScript with their original line numbers.
+   This took unresolved internal imports on dernek-monorepo from 279 to 1 (a test importing the library's build output) and added its 47 Astro pages to the graph; on Artemis from 196 to 85 (110 JSON imports are asset imports, `@tumaet/ui-angular/set-inputs` resolves through the exports map) and on webpack from 3,610 to 1,973 (`?query` suffixes and asset files in test cases), measured 2026-11-28.
+   Python (`src/imports/python.ts`): `import` and `from ... import` statements anywhere in a file, read by a small tokenizer that skips strings and comments; every directory holding the first package of a dotted name is a candidate source root (repository root, `src/` layouts, an application folder run from its own directory such as a Firebase `functions/`), the root containing the importer wins, `from a import b` resolves to the submodule `a/b` when it exists, relative imports resolve against the importer's package; a dotted name below a plain module (`langfuse.callback` next to a repository file `config/langfuse.py`) and a name that only resolves to the importer itself are third-party, not unresolved. Dart (`src/imports/dart.ts`): `import`, `export` (with `if (dart.library.x)` alternatives), `part` and `part of` directives; `package:<name>/...` resolves through every tracked `pubspec.yaml`'s `name` to `<package>/lib/...`, other packages and `dart:` libraries are external; a part and its library get one edge from the library to the part, never a two-file cycle.
    `src/ignore.ts` reads the repository's [ignore file](../../analysis/ignore/README.md): imports are resolved over every scanned file, then the ignored files and every edge touching them leave the graph, so nothing downstream (findings, metrics, history, clustering, groupings) sees them and an import of an ignored file is not counted as unresolved.
    `graph.ignored` (and the viewer data's `ignored` block) holds per category the tracked files matched, the source files and lines left out, the reasons and a few examples; the repository summary in the viewer shows it under "Left out".
 2. `src/findings.ts` reads `findings.json` (`schema_version` 1), attaches each finding to the graph file with the same repository-relative path and records per file which lint aggregator runs analysed it.
@@ -56,13 +221,36 @@ checkout ──depgraph: scan, imports, groups ┴─> graph.json + graph-data.j
 3. `src/clustering/` compares the feature groups with Louvain and Leiden groupings of the file graph and stores the result as `graph.clustering` (see below).
 4. `src/viewer/emit.ts` writes the viewer data (`v: 3`): column-oriented files and edges, plus the optional `clustering` block (as in `graph.json`) and the optional `findings` block (interned rule, backend, category and message tables, one column per finding field, a coverage bitmask per file, the runs and unmatched counts).
    `graph.json` does not contain findings.
-5. `src/arch/` computes the architecture layer and writes it to `architecture.json` and the viewer data (`arch` block): `rules.ts` checks the repo-declared rules, `metrics.ts` the graph metrics (with a declaration scan for abstractness) for the feature groups and the developer modules, `history.ts` reads `git log --numstat` for the window, `classlevel.ts` reuses lizard metrics and PMD GodClass findings from `findings.json`, `src/drift/` the grouping drift over every clustering run, and `fixfirst.ts` ranks the root causes. `src/viewer/assets/arch.js` presents it in the Fix first view (the Architecture lens), `metrics.js` on the Full report page.
+5. `src/arch/` computes the architecture layer and writes it to `architecture.json` and the viewer data (`arch` block): `rules.ts` checks the repo-declared rules, `metrics.ts` the graph metrics (with a declaration scan for abstractness) for the feature groups and the developer modules, `history.ts` reads `git log --numstat` for the window, `classlevel.ts` reuses lizard metrics and PMD GodClass findings from `findings.json`, `src/drift/` the grouping drift over every clustering run, `fixfirst.ts` ranks the root causes, and `signals.ts` combines the metrics into the per-file and per-module-pair signals of `signals.json`. `src/viewer/assets/arch.js` presents it in the Fix first view (the Architecture lens), `metrics.js` on the Full report page.
 6. `src/viewer/assets/quality.js` computes every number the lenses show from the viewer data and the active filters (pure functions, no DOM; its header comment documents the API). `app.js` draws the graph and `lenses.js` the lens switch, filters, legends and lens panels.
+
+### C and C++ includes
+
+`src/imports/cpp.ts` reads `#include` and `#import` of C, C++ and Objective-C files, outside comments and raw strings.
+Compiler include paths are not known, so a quoted include is looked up next to the including file, then from the repository root, then as a file whose path ends in it (the closest to the includer; a bare file name with several equally close candidates stays unresolved).
+An angled include resolves only from the repository root (a path with a directory) or below an `include/` directory; anything else is a system or third-party header.
+Every branch of a preprocessor conditional is read, includes written as macros are skipped, and an implementation file is not linked to the files that include its header.
+On Godot (2026-11-28, without an ignore file) this finds 18,896 dependencies where there were 799; of 420 unresolved internal includes, 300 name generated `.gen.*` headers that are not tracked and 92 `.inc` files, which are not scanned.
+
+### Third-party code
+
+The scan leaves out `node_modules/`, `vendor/`, `third_party/`, `third-party/`, `thirdparty/` and `3rdparty/`.
+The last four names do not count inside a JVM source root (`src/main/java/.../thirdparty/` is a package of the product).
 
 ### Feature groups
 
 Groups come from three sources, in this order of trust: a declared features file (`--features`, picomatch globs per group), directory names that recur across feature roots (for example `src/main/java/.../exam/` and `src/main/webapp/app/exam/`), and import-graph placement of leftovers.
 Leftover files are never grouped across feature roots, and the files of a separate package (a feature root no directory group reaches, such as a UI library) join only that package's group, so a library's component is not filed under the app feature that uses it most.
+
+Workspace packages (the package roots of the [bucket rules](#non-feature-buckets): directories with a `package.json`, `pom.xml` or `build.gradle(.kts)`, such as `apps/*` and `libs/*` of a bun, pnpm or turbo monorepo) shape the inference in four ways:
+
+- Generic and structural folder names (`utils`, `components`, `pages`, `layout`, `state`, `modules`, ...; `GENERIC_NAMES` and `STRUCTURAL_NAMES` in `src/groups/util.ts`) match only within one package: `apps/admin/src/components/layout/` and `libs/editor/src/editor/layout/` share a name, not a feature. Feature names (`announcements` under `apps/api/src/modules/` and `apps/web/src/components/`) still join across packages.
+- A leftover file of a package joins only groups that already hold files of that package; a Louvain cluster that spans packages is decided per package, so a UI kit's components do not ride along into the app feature that imports them.
+- Leftover clusters are merged per package and named after it (`ui`, `api`, `canva-editor`), never after a container folder such as `components/` or `modules/`; when one folder of the package holds at least 90% of the cluster, its last meaningful name is added (`editor/apksig` for the signing library vendored into Godot's Android editor module).
+- An inferred group with at least 90% of its files in one package carries the package in its name (`canva-editor/text`, id `canva-editor-text`), so the many small features of a monorepo say where they live; a group spanning packages keeps its plain name.
+
+On dernek-monorepo (a bun monorepo with `apps/*` and `libs/*`, 2026-11-28) this turned 30 groups named after folders (`modules`, `components`, `features`, `pages` and `pages-2`, one `layout` group joining an admin app and an editor library) into 28 groups named after packages and their features (`api`, `api/facebook`, `ui`, `rich-text`, `canva-editor/text`, `announcements` across API, web and admin).
+On the challenge repositories (same commits, 2026-11-28) the change is small: Artemis keeps the same 41 groups with the same files and the same top 10 of Fix first; webpack keeps its 86 groups and top 5, with 55 of 52,553 files moving (the HMR runtime in `hot/` and a wasm example package no longer ride along into the `hot-cases` and `examples` test groups, `.changeset/` goes to `config`); on Godot the vendored `apksig` library, split before into `apksig` and `apksig-2`, becomes one group `editor/apksig` (102 instead of 103 groups).
 A file matched by several declared groups goes to the first one in the features file; the groups keep the order of the YAML file, also for integer-like keys such as `"2024"` (which a plain JavaScript object would list first).
 Each run writes `features.suggested.yml` with the groups it found; copy it to `features/<repo>.yml` and edit it to fix the grouping.
 For Artemis there is no declared file yet, so all 41 groups are inferred (41 without the ignore file too).
@@ -79,7 +267,7 @@ Every file without a feature group gets a bucket from fixed path and language ru
 
 1. `generated`: the scan found a generated-code marker in the file's leading comment block (the first 15 lines and 2 KB, comments only, never code or strings): `auto-generated`, `@generated`, upper-case `DO NOT EDIT`, `This file was generated`, or a comment line starting with `Generated by`.
 2. `templates`: a `${...}` or `{{...}}` placeholder in a directory or file name, or a `template(s)/` directory below `resources/`.
-3. `ci`, `scripts`, `docs`, `config`: the top-level directory (`.github/`, `deployment/`, `docker/`, `helm/` / `scripts/`, `supporting_scripts/`, `tools/`, `gradle/` / `docs/`, `documentation/` / `config/`, `.idea/`, `.vscode/`, ...), then the directory directly below a package root (`packages/ui/scripts/`), or a CI file name anywhere (`Dockerfile*`, `docker-compose*.yml`, `.gitlab-ci*.yml`, ...).
+3. `ci`, `scripts`, `docs`, `config`: the top-level directory (`.github/`, `deployment/`, `docker/`, `helm/` / `scripts/`, `supporting_scripts/`, `tools/`, `gradle/`, and the coding-agent folders `.agents/`, `.claude/`, `.cursor/`, ... whose skills ship example code / `docs/`, `documentation/` / `config/`, `.idea/`, `.vscode/`, and any other hidden top-level directory such as `.storybook/`), then the directory directly below a package root (`packages/ui/scripts/`), or a CI file name anywhere (`Dockerfile*`, `docker-compose*.yml`, `.gitlab-ci*.yml`, ...).
    A package root is a directory other than the repository root with a `package.json`, `pom.xml` or `build.gradle(.kts)` among the tracked files, outside test, template and `node_modules/` or `vendor/` directories. Directories deeper down never count, so a Java `config` package (`src/main/java/.../config/`) or a webapp `charts/` folder stays in its feature group.
 4. Fallbacks for files no group claimed: a test file (a test directory such as `test/` or `__tests__/`, or a test file name such as `*.spec.ts` or `*Test.java`) goes to `tests`; then a `template(s)/` directory anywhere (`templates`), a `resources/` or `liquibase/` directory (`config`), shell, batch and Gradle scripts and Python, Ruby or Perl outside the feature roots (`scripts`), YAML, XML, TOML, properties, `*.config.*` and top-level dotfiles (`config`), and `other` for the rest.
 
@@ -96,7 +284,7 @@ The package-root rule moves no Artemis or webpack file; on Godot it moves one Gr
 `findings.json` has no list of analysed files per backend, so coverage is derived and recorded per run (backend + ruleset):
 
 - The discovered files are the `file_metrics` paths when they account for every discovered file (`sum(source_files)`, true whenever lizard ran); otherwise the lint aggregator's discovery rules (language by extension, excluded directories and globs) are applied.
-- A run with status `ok` analysed a discovered file when the file's language is one of the backend's languages: ESLint TypeScript and JavaScript, PMD and Checkstyle Java, lizard 14 languages (complexity and size only).
+- A run with status `ok` analysed a discovered file when the file's language is one of the backend's languages: ESLint TypeScript and JavaScript, PMD and Checkstyle Java, ruff Python, dart (the Dart analyzer) Dart, lizard 15 languages including Python and Dart (complexity and size only).
 - A run that analysed fewer files than were discovered in its languages is marked partial (for example a repository ruleset with its own scope); the viewer cannot tell which files it skipped.
 
 A file no selected run analysed is shown as "not analysed", never as clean, and is left out of densities and rankings.
@@ -200,7 +388,25 @@ Population: production code files (not tests; code languages such as Java, TypeS
 | Hotspot | percentile of revisions × percentile of complexity, over production code files (0 for files not changed in the window) |
 | Change coupling | File pairs from commits with at most 50 files that changed together in at least 5 commits with degree shared / mean(revisions) of at least 30%, in different groups and with no import either way; tests, translations and generated folders left out |
 | God class, duplication | PMD GodClass findings (WMC, ATFD, TCC from the message); duplication from CPD-style findings when a backend reports them (the lint aggregator has none yet) |
-| Fix first | priority = activity × badness × reach, each a repo-relative percentile (share at or below; changes and finding scores use 0 for 0). Hotspot: changes, mean of the complexity and finding-score percentiles, fan-in. Rule (one item per rule and module pair): mean changes of the importing files, imports of the pair among all pairs, mean fan-in of the reached files. Cycle (one item per mutual pair): changes of the cut's importing files, 1 / (1 + log2 imports to cut), mean Ca percentile of the two groups. Coupling: shared commits, coupling degree, mean fan-in. Drift (one item per [drift finding](#grouping-drift)): activity 0.5 + 0.5 × mean changes percentile (a static problem, so activity only lifts it), badness × stability of the finding, reach = fan-in (misplaced file), Ca among the modules (split module) or size among the clusters (fused cluster); misplaced, split and fused items take turns inside the kind. The kinds are interleaved (best of each kind, then second best of each, ...) so one kind cannot crowd out the others; top 100 |
+| Fix first | priority = activity × badness, each a repo-relative percentile (share at or below; changes and finding scores use 0 for 0). The impact (how widely the code is used: fan-in of a file, Ca of a module, size of a cluster) is shown with every item and is not part of the priority, because being widely used does not locate a problem ([metrics study](../../docs/research/2026-11-28-metrics-study.md)). Hotspot: changes; fan-out percentile × percentile of the rule-breaking imports the file makes or receives (in a repository without rule violations: mean of the complexity and finding-score percentiles); impact fan-in. Rule (one item per rule and module pair): mean changes of the importing files; imports of the pair among all pairs; impact mean fan-in of the reached files. Cycle (one item per mutual pair): changes of the cut's importing files; 1 / (1 + log2 imports to cut); impact mean Ca percentile of the two groups. Coupling: shared commits; coupling degree; impact mean fan-in. Drift (one item per [drift finding](#grouping-drift)): activity 0.5 + 0.5 × mean changes percentile (a static problem, so activity only lifts it); badness × stability of the finding; impact fan-in (misplaced file), Ca among the modules (split module) or size among the clusters (fused cluster); misplaced, split and fused items take turns inside the kind. Agent (one item per arch-agent finding): activity of the cited files; arch-agent's deterministic score; impact fan-in of the primary or target file. The kinds are interleaved (best of each kind, then second best of each, ...) so one kind cannot crowd out the others; top 100 |
+
+## Combined signals (`signals.json`)
+
+Every build writes `signals.json` next to `architecture.json`: the metrics combined into the four signals that located real architecture problems in the [metrics study](../../docs/research/2026-11-28-metrics-study.md). It is the input of arch-agent's reviewer dossiers. `src/arch/signals.ts` computes it from the graph and the architecture layer; it is pure and deterministic.
+
+| Signal | Per | Score (0..1) |
+| --- | --- | --- |
+| `hotspot` (architectural hotspot) | file | P+(changes) × P(fan-out) × P+(rule-breaking imports the file makes or receives) |
+| `godClass` | file | P(complexity) × P(fan-out) × P+(other modules imported) |
+| `fatController` | file of an entry layer (`web`, `rest`, `controller`, `resource`, `handler`, `endpoint`, `routes`, `views`) | P(complexity) × P(fan-out), both among the entry-layer files of the part |
+| `boundary` (boundary erosion) | pair of modules with an import between them | mean of P+(rule-breaking imports between the two), P+(the smaller of the import counts each way), P+(file pairs that change together without an import), P+(files the drift analysis places in the other module), percentiles among the pairs |
+
+P is the share of the population with a value at or below, P+ the same with 0 for 0; the population is the production code of the file's part (the entry of the modules file, such as server or client; the whole production code without a modules file). No factor has a tuned weight.
+A "module" is a declared module, or a feature group when the repository has no modules file (`grouping` says which). The layer of a file is the folder directly below its module root; without declared modules no file has a layer, so `fatController` is 0 everywhere.
+
+Each file entry carries its role (`entry`, `data` or `other`), the three scores, the raw numbers behind them (`profile`: lines, changes, complexity, fan-out, other modules imported, data-access files imported, rule-breaking imports made and received), its `impact` (fan-in and importing modules, never part of a score) and the evidence lines (its rule-breaking imports, the god class declaration). Each pair entry carries the four counts, how many of them are non-zero (`kinds`) and the evidence (import lines, co-changing file pairs, misplaced files). Files are listed when they have a score or a rule violation, best score first; pairs by score.
+
+What the study did not validate: the signals were designed after reading the 19-item golden set of Artemis they are scored on, and no other repository has been checked.
 
 ## Windowed change coupling and ripple
 
@@ -253,7 +459,7 @@ The thresholds are constants (`DRIFT_DEFAULTS` in `src/drift/index.ts`) and are 
 
 **Full report** (in the More menu, key `M`) opens a page over the graph with the Fix-first list and every number of the architecture layer and the drift in tables; Escape, `M` or "Back to graph" closes it. The graph controls (Hide tests, edge kinds, findings filters) are hidden while it is open, because they do not apply to it. Tabs:
 
-- **Fix first**: the ranked list across all kinds, in the landing card's format: rank, kind, title, the priority as a plain number (hovering it shows the formula, activity × badness × reach), the full "why", and one line with the evidence as `User.java:55 → ExamUser.java` (the first name opens the code at that line; a change-coupling pair reads `A.java ↔ B.java`) and "Show on graph", which switches to the Fix first view and opens that item. Those are the card's only two links. Kind chips filter the list (alt-click for one kind).
+- **Fix first**: the ranked list across all kinds, in the landing card's format: rank, kind, title, the priority as a plain number (hovering it shows the formula, activity × badness; the impact is shown with the item), the full "why", and one line with the evidence as `User.java:55 → ExamUser.java` (the first name opens the code at that line; a change-coupling pair reads `A.java ↔ B.java`); titles and drift findings name a file by its file name, or by the shortest unique path suffix when the name repeats (`announcements/repository.ts`, `src/arch/names.ts`) and "Show on graph", which switches to the Fix first view and opens that item. Those are the card's only two links. Kind chips filter the list (alt-click for one kind).
 - **Repository**: size and what the ignore file left out, propagation cost, cycles, module pairs that depend on each other, rule violations, history, god classes, the drift summary and the drift since the baseline.
 - **Modules**: one row per module of the Map, counted the same way: Files are production files (tests are a More column), Uses and Used by are the other modules connected through production code, so a row shows the figures of that module's Map panel. Modules with test files only (Playwright page objects) are not listed, as on the Map. When the drift has a developer-module grouping that is not the same as the feature groups by construction, a Grouping switch offers it (on Artemis the two are the same, so there is no switch). By default the columns are Module, Files, LOC, Uses, Used by, In cycles, Changes, Rule breaks, Hotspots and Priority, so the table fits the page; **More columns** adds coupling and design (Ca, Ce, I, A, D, hub, mutual pairs and cut, churn, broken into, god classes), the drift metrics and, with a baseline, effective clusters then and the change of the per-part main share.
 - **Files**: the production code files of the header (the population of the per-file metrics) and the other production files of the dependency graph (templates, styles, configuration), which have only module and drift figures; the intro gives both counts. Searchable by path and module, sortable by every column (the top files by any metric), "Only misplaced" as a switch; 100 rows at first. By default File, Module, LOC, Used by, Changes, Complexity, Hotspot, Rule breaks, Priority and Misplaced; **More columns** adds the other file metrics and the drift metrics.
@@ -301,21 +507,27 @@ Every filter change recomputes colours, counts and rankings and keeps the select
 Lens, filters, opened group, selection, picked rule and depth are kept in the URL hash, so a view can be linked and reloaded, for example `index.html#lens=blast&open=exam&sel=f:src/main/java/.../ExamService.java&depth=2`.
 When `findings.target.commit` differs from the checkout, a warning stays in the toolbar.
 
+## Pipeline trace
+
+With `PIPELINE_TRACE_FILE` set, a build appends its steps to that JSONL event log (the [pipeline trace](../pipeline-replay/README.md#event-log), written by every component of a run; `src/trace.ts`): the build, the scan with one event per scanned file, each import resolver step with the edges it added, the feature groups, every clustering seed and run, the findings join, history, the architecture layer (declarations, metrics, each rule with one event per violating import, history metrics, class level, drift, the agent-findings join with one event per finding, Fix first with its top 25), the signals with the strongest files and pairs, the viewer and every output file.
+[`analyze.py --trace`](../pipeline/README.md) sets it for each stage; `PIPELINE_TRACE=0` turns it off. Tracing only appends to the log, so the outputs stay byte-identical with tracing on (`tests/trace.test.ts` builds a fixture repository both ways and compares every file).
+
 ## Known limits
 
 - Java is covered by three backends and TypeScript by two, and several backends report complexity, so densities are not comparable across languages; use the backend filter. The lint aggregator README states the same limit.
 - Coverage is derived, not reported by the tools (see above); partial runs mark all files of their languages as covered.
 - Large import cycles flatten transitive dependents: on Artemis 1,051 Java files form one cycle, so every file in it has the same transitive count (about 6,400). Reach therefore also counts direct dependents, which still separate heavily used files inside the cycle, and the viewer marks files in a cycle ("in a cycle of N files").
-- Files the lint aggregator excludes (directories named `generated`, `gen`, `vendor` or `node_modules`, and minified, declaration and `*.generated.*` files) are not analysed even when they are first-party code. Tracked files in build-output directories such as `build` are analysed (on Artemis the Java package `programming/domain/build`).
+- Files the lint aggregator excludes (directories named `generated`, `gen`, `vendor` or `node_modules`, [third-party code](#third-party-code), and minified, declaration and `*.generated.*` files) are not analysed even when they are first-party code. Tracked files in build-output directories such as `build` are analysed (on Artemis the Java package `programming/domain/build`).
 - Ignoring a file drops its dependencies too: on Artemis the 621 imports of the generated OpenAPI client (and 9 HTTP calls it makes to Spring controllers) leave the graph with it, so client code that reaches the server only through the generated services shows no dependency on the server.
 - Dependencies come from static imports, Angular templates and matched HTTP calls only; reflection, dependency injection by type and dynamic imports are not seen.
+- Python resolution needs no interpreter and reads no `sys.path`: when two source roots hold the same dotted name, the root containing the importer and then the nearest file win, which can differ from the interpreter's choice; `importlib`, `__import__` and names re-exported through `__init__.py` are attributed to the package's `__init__.py`. Dart dependency injection (`get_it`, `injectable`), GetX `Get.find()` lookups and route tables are not dependencies, so a Flutter app's controllers often look less connected than they are; generated parts (`*.g.dart`, `*.freezed.dart`) belong in the ignore file.
 - Architecture metrics are file-level on the import graph; the research measured classes with jdeps on bytecode. On Artemis the module rule matches the research (2,107 file pairs in 248 module pairs against 2,106 in 247), but propagation cost is higher on the file graph (Java 0.23 against 0.109 on the class graph).
 - Repo rules do not apply a repository's own exemptions (for Artemis the per-module `getIgnoredClasses()`), so modules with a check can still show violations their check tolerates.
 - Abstractness comes from a line-based scan of top-level declarations, not a parser; change coupling and ownership follow paths as they are at HEAD (a rename is credited to the new path, the old path's earlier history is not followed); duplication needs a CPD-style backend the lint aggregator does not run yet.
 - `ngraph.leiden` 0.3.0 is the only maintained JavaScript Leiden library found, and its refinement step is mis-scaled: it picks merges with probability exp(gain / theta) with theta 0.01, but its gains are normalised modularity (about 1 / total edge weight), so every allowed merge is about equally likely whatever its gain. With refinement on it reached modularity 0.47 to 0.57 on Artemis (10 seeds) against Louvain's 0.63, and seed-to-seed ARI 0.29; with refinement off 0.62 to 0.63 and ARI 0.52, so depgraph runs it with refinement off (`src/clustering/index.ts` explains this). Without refinement the "Leiden" row is a second, independently implemented modularity optimiser (Louvain with Leiden's fast local moving), not full Leiden: it does not guarantee well-connected clusters. The reference Leiden implementation (Python igraph 1.0.0) reaches 0.64 on the same graph. The library also ignores the resolution parameter for modularity.
 - The grouping drift sees only the static dependencies above, and its clusters are a cross-check rather than a truth: a misplaced file or split module is a candidate to look at (move the file, or add the missing API), not a verdict. On Artemis the feature groups equal the developer modules wherever both apply, so both drift views mostly agree.
 - Generated files are recognised only by a marker in their leading comment block; generated code without one (or with the marker after a long licence header) counts as hand-written. On Artemis the Liquibase baseline changelog says "Generated by" only after its root element and stays in `config`.
-- The bucket rules look at the top-level directory and the directory directly below a package root. Package roots come only from npm, Maven and Gradle manifests, whose packages keep their code below `src/`: Python (`pyproject.toml`, often a flat layout with code folders next to the manifest), Go and C# packages are not package roots, so their `scripts/` or `docs/` folders can still join inferred groups, and an npm package that keeps code directly in a `config/` or `tools/` folder loses it to a bucket. Python, Ruby or Perl files fall into `scripts` whenever the repository has no feature roots.
+- The bucket rules look at the top-level directory and the directory directly below a package root. Package roots come only from npm, Maven and Gradle manifests, whose packages keep their code below `src/`: Python (`pyproject.toml`, often a flat layout with code folders next to the manifest), Go and C# packages are not package roots, so their `scripts/` or `docs/` folders can still join inferred groups, and an npm package that keeps code directly in a `config/` or `tools/` folder loses it to a bucket. Python, Ruby or Perl files fall into `scripts` whenever the repository has no feature roots. A Python file inside a package (a directory with `__init__.py`) is never a loose script.
 - Inferred feature groups partly come from Louvain clusters of leftover files (`src/groups/attach.ts`), so for those files the comparison is not fully independent.
 
 ## Tests
@@ -325,7 +537,9 @@ npm run typecheck
 npm test
 ```
 
-`tests/findings.test.ts` covers the join, coverage, commit check and validation; `tests/quality.test.ts` covers the analytics and `tests/arch.test.ts` the architecture layer (rules, graph metrics, history, class level, Fix first, determinism) on small hand-built fixtures in `tests/fixtures/`; `tests/clustering.test.ts` covers NMI, ARI, modularity, stability and composition on synthetic partitions and graphs, and both algorithms on two joined cliques; `tests/ignore.test.ts` covers the ignore file (the shared glob cases, validation, the summary, findings on ignored files); `tests/groups.test.ts` the leftover grouping across feature roots; `tests/groupings.test.ts` covers the declared-module mapping, the pairwise comparison of groupings, the viewer's cross table and the regrouping transforms (`groupings.js`: boxes per grouping, cluster names, edges between boxes, non-feature bucket rows under the test filter); `tests/drift.test.ts` covers the drift on small graphs with hand-made seed runs: misplaced files with their evidence, shared kernels, stability across runs, split modules with and without parts, fused and unstable clusters, the snapshot comparison, the intended groupings from a modules file, the kept seed runs and the drift items in Fix first.
+`tests/findings.test.ts` covers the join, coverage, commit check and validation; `tests/quality.test.ts` covers the analytics and `tests/arch.test.ts` the architecture layer (rules, graph metrics, history, class level, Fix first, determinism) on small hand-built fixtures in `tests/fixtures/`; `tests/clustering.test.ts` covers NMI, ARI, modularity, stability and composition on synthetic partitions and graphs, and both algorithms on two joined cliques; `tests/ignore.test.ts` covers the ignore file (the shared glob cases, validation, the summary, findings on ignored files); `tests/groups.test.ts` the leftover grouping across feature roots; `tests/groupings.test.ts` covers the declared-module mapping, the pairwise comparison of groupings, the viewer's cross table and the regrouping transforms (`groupings.js`: boxes per grouping, cluster names, edges between boxes, non-feature bucket rows under the test filter); `tests/drift.test.ts` covers the drift on small graphs with hand-made seed runs: misplaced files with their evidence, shared kernels, stability across runs, split modules with and without parts, fused and unstable clusters, the snapshot comparison, the intended groupings from a modules file, the kept seed runs and the drift items in Fix first; `tests/signals.test.ts` covers the combined signals (scores, roles, both-sided violations, module pairs, determinism).
 `tests/buckets.test.ts` covers generated-file detection, the non-feature bucket rules, template paths in Java resolution, production-only group metrics and the largest group cycle; `tests/clustering-pairs.test.ts` covers the "same by construction" rule for pairs of groupings.
 `tests/cochange.test.ts` covers the windowed co-change: the detailed log format, file kinds and commit preparation, every windowing, the association statistics with weights, static links, ripple per author and over the repository, the convergence of both cascades (a known spectral radius, divergence above it), the ranking overlaps, the incidental-change classification and filter, and the Jev state and answer parsing.
+`tests/languages.test.ts` covers the Python and Dart import extraction and resolution (logical lines, source roots, relative imports, `package:` URIs, configurations, parts), the Python and Dart test-path and generated-code rules, their abstractness scan and the Python package rule of the buckets.
+`tests/config.test.ts` covers the `.tnil` configuration (`src/config.ts`) on the fixtures in `tests/fixtures/tnil/`: the directory and per-file precedence, the defaults, the deep merge, the overrides list, every error class with its `<file>: <key path>: <message>` format, the `lint` keys and the files `init` writes.
 `tests/groups-inference.test.ts` covers the feature-group stage (`src/groups/`) on a small repository with mirrored server and client trees (`tests/fixtures/groups.ts`): declared globs and first-match ownership, feature roots and directory-name matching, import-graph placement of leftovers, the `features.suggested.yml` round trip and determinism under shuffled input.

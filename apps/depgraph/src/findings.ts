@@ -27,18 +27,24 @@ export const WEIGHTS: readonly number[] = [5, 2, 0.5];
 const LINT_LANGUAGE_BY_EXT: Record<string, string> = {
     '.java': 'java', '.kt': 'kotlin', '.ts': 'typescript', '.tsx': 'typescript', '.mts': 'typescript', '.cts': 'typescript',
     '.js': 'javascript', '.jsx': 'javascript', '.mjs': 'javascript', '.cjs': 'javascript', '.py': 'python', '.go': 'go',
-    '.rs': 'rust', '.c': 'c', '.h': 'c', '.cc': 'cpp', '.cpp': 'cpp', '.hpp': 'cpp', '.cs': 'csharp', '.rb': 'ruby',
-    '.php': 'php', '.swift': 'swift', '.scala': 'scala',
+    '.rs': 'rust', '.c': 'c', '.h': 'c', '.cc': 'cpp', '.cpp': 'cpp', '.hpp': 'cpp', '.cxx': 'cpp', '.hh': 'cpp', '.hxx': 'cpp',
+    '.inl': 'cpp', '.cs': 'csharp', '.rb': 'ruby',
+    '.php': 'php', '.swift': 'swift', '.scala': 'scala', '.dart': 'dart',
 };
 /** files.py EXCLUDED_DIRS and EXCLUDED_GLOBS. Graph files are tracked, so files.py BUILD_OUTPUT_DIRS (applied only outside a git checkout) do not apply. */
-const LINT_EXCLUDED_DIRS = new Set(['.git', 'node_modules', 'bower_components', 'vendor', 'third_party', 'third-party', 'generated', 'gen']);
+const LINT_EXCLUDED_DIRS = new Set(['.git', 'node_modules', 'bower_components', 'vendor', 'generated', 'gen']);
+/** files.py THIRD_PARTY_DIRS, which do not count inside a JVM source root. */
+const LINT_THIRD_PARTY_DIRS = new Set(['third_party', 'third-party', 'thirdparty', '3rdparty']);
+const LINT_JVM_ROOTS = new Set(['java', 'kotlin', 'scala', 'groovy']);
 const LINT_EXCLUDED_NAME = /\.min\.js$|\.min\.mjs$|\.d\.ts$|\.bundle\.js$|_pb2\.py$|\.generated\./;
 /** backends/*.py `languages`. */
 export const BACKEND_LANGUAGES: Record<string, readonly string[]> = {
     eslint: ['typescript', 'javascript'],
     pmd: ['java'],
     checkstyle: ['java'],
-    lizard: ['c', 'cpp', 'csharp', 'go', 'java', 'javascript', 'kotlin', 'php', 'python', 'ruby', 'rust', 'scala', 'swift', 'typescript'],
+    lizard: ['c', 'cpp', 'csharp', 'dart', 'go', 'java', 'javascript', 'kotlin', 'php', 'python', 'ruby', 'rust', 'scala', 'swift', 'typescript'],
+    ruff: ['python'],
+    dart: ['dart'],
 };
 
 export function lintLanguageOf(p: string): string | undefined {
@@ -47,7 +53,11 @@ export function lintLanguageOf(p: string): string | undefined {
 
 export function lintExcluded(p: string): boolean {
     const parts = p.split('/');
-    for (let i = 0; i < parts.length - 1; i++) if (LINT_EXCLUDED_DIRS.has(parts[i])) return true;
+    let jvm = false;
+    for (let i = 0; i < parts.length - 1; i++) {
+        if (LINT_EXCLUDED_DIRS.has(parts[i]) || (!jvm && LINT_THIRD_PARTY_DIRS.has(parts[i]))) return true;
+        jvm ||= LINT_JVM_ROOTS.has(parts[i]);
+    }
     return LINT_EXCLUDED_NAME.test(parts[parts.length - 1]);
 }
 

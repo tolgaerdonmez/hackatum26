@@ -15,7 +15,7 @@
     { id: 'files', name: 'Files' },
     { id: 'clusters', name: 'Clusters (advanced)' },
   ];
-  const KIND = { hotspot: 'Hotspot', boundary: 'Rule', cycle: 'Cycle', coupling: 'Coupling', drift: 'Drift' };
+  const KIND = { hotspot: 'Hotspot', boundary: 'Rule', cycle: 'Cycle', coupling: 'Coupling', drift: 'Drift', agent: 'Agent' };
   const DRIFT = { misplaced: 'misplaced file', split: 'split module', fused: 'fused cluster' };
 
   function create(ctx) {
@@ -194,18 +194,20 @@
       for (const it of A.fixFirst) counts[it.kind] = (counts[it.kind] || 0) + 1;
       const chips = Object.keys(KIND).filter((k) => counts[k]).map((k) => `<button type="button" class="mchip k-${k}${st.kinds.indexOf(k) >= 0 ? ' on' : ''}" data-mact="kind" data-k="${k}" title="Show or hide ${KIND[k].toLowerCase()} items (alt-click: only this kind)">${KIND[k]} <small>${counts[k]}</small></button>`).join('');
       const rows = items.slice(0, st.limit.problems).map(({ it, i }) => {
-        const sub = it.drift ? ` <span class="msub">${DRIFT[it.drift.type]}</span>` : '';
-        const how = `priority ${r2(it.score)} = activity ${r2(it.activity)} × badness ${r2(it.badness)} × reach ${r2(it.reach)}, each a percentile within the repository`;
+        const sub = it.drift ? ` <span class="msub">${DRIFT[it.drift.type]}</span>`
+          : it.agent ? ` <span class="msub">${(it.agent.origin === 'rule-check' ? 'Agent rule' : it.agent.origin === 'agent-discovered' ? 'Beyond the metrics' : it.agent.origin === 'reference' ? 'Reference architecture' : it.agent.verdict ? 'Verdict: ' + it.agent.verdict : 'LLM review')}${it.agent.ruleId ? ' · ' + esc(it.agent.ruleId) : ''}</span>` : '';
+        const how = `priority ${r2(it.score)} = activity ${r2(it.activity)} × badness ${r2(it.badness)}, each a percentile within the repository; impact ${r2(it.reach)} (how widely the code is used) is not part of the priority`;
+        const fix = it.agent && it.agent.suggestedFix ? `<div class="why"><b>Fix:</b> ${esc(it.agent.suggestedFix)}</div>` : '';
         return `<li class="mprob">
           <span class="rk">${i + 1}</span>
           <div class="body">
             <div class="t"><span class="akind k-${it.kind}">${KIND[it.kind]}</span>${sub}<b>${esc(it.title)}</b><span class="score" title="${esc(how)}">${r2(it.score)}</span></div>
-            <div class="why">${esc(it.why)}</div>
+            <div class="why">${esc(it.why)}</div>${fix}
             <div class="acts">${evidenceHTML(it)}<a class="mbtn" data-mact="fix" data-i="${i}">Show on graph</a></div>
           </div>
         </li>`;
       }).join('');
-      return `<div class="mintro"><p>${plural(A.fixFirst.length, 'item')} ranked by priority (activity × badness × reach); kinds alternate.</p></div>
+      return `<div class="mintro"><p>${plural(A.fixFirst.length, 'item')} ranked by priority (activity × badness × reach); kinds alternate.${A.agent ? ' Includes arch-agent findings (rules + LLM review).' : ''}${A.suppressed ? ` ${fmt(A.suppressed.count)} ${A.suppressed.count === 1 ? 'item is' : 'items are'} suppressed by the repository's configuration (see Configuration on the Repository tab).` : ''}</p></div>
         <div class="mbar"><span class="mlabel">Kinds:</span>${chips}</div>
         <ol class="mprobs">${rows || '<li class="empty">No item of the selected kinds.</li>'}</ol>
         ${items.length > st.limit.problems ? `<button type="button" class="btn showmore" data-mact="more" data-k="problems">Show more (${fmt(items.length - st.limit.problems)} left)</button>` : ''}`;
@@ -232,6 +234,7 @@
       if (pickGrouping && A.modules && A.modules.mutual.length !== rp.mutualPairs) h += card(fmt(A.modules.mutual.length), 'declared-module pairs that depend on each other', `cheapest cuts total ${fmt(A.modules.mutual.reduce((s, m) => s + m.cut.length, 0))} imports`);
       for (const r of A.rules) h += card(fmt(r.imports), `imports break ${r.id}`, `${esc(r.name)}: ${fmt(r.filePairs)} file pairs in ${fmt(r.pairs.length)} module pairs${r.unenforcedImports != null ? `; ${fmt(r.unenforcedImports)} into modules the repository's own check does not cover` : ''}`, 'viol');
       h += card(fmt(A.godClasses.length), 'god classes', 'classes that are large, complex and use much data of other classes (PMD GodClass)');
+      if (A.agent) h += card(fmt(A.agent.counts.total), 'agent findings (arch-agent)', `${fmt(A.agent.counts.ruleCheck)} from rules, ${fmt(A.agent.counts.review)} from LLM review across ${fmt(A.agent.counts.files)} files`, 'agent');
       h += '</div><h2>History</h2><div class="mcards">';
       if (A.history) {
         const hi = A.history;
@@ -255,7 +258,23 @@
         h += '</div>';
         if (DR.history) h += historyHTML(DR.history);
       }
+      if (D.config) h += configHTML(D.config);
       return h;
+    }
+    // the .tnil/ configuration the build used (graph.config); only present when one was in play
+    function configHTML(c) {
+      const sha = (x) => (x ? String(x).slice(0, 8) : '');
+      const names = Object.keys(c.files).sort();
+      let h = `<h2>Configuration</h2><div class="mintro"><p>This build was shaped by ${c.dir ? `the configuration directory <span class="mono">${esc(c.dir)}</span>` : 'configuration flags'}; the numbers above follow it.</p></div><div class="mcards">`;
+      h += card(fmt(names.length), names.length === 1 ? 'configuration file' : 'configuration files', names.map((k) => { const f = c.files[k]; return `${esc(k)}: ${esc(f.path)} (${esc(f.origin)}${f.sha256 ? `, sha256 ${esc(sha(f.sha256))}` : ''})`; }).join('<br>') || 'none');
+      const L = c.loader || { status: 'none' };
+      if (L.status === 'ran') h += card(fmt(L.assigned || 0), 'files assigned by the group loader', `${fmt(L.excluded || 0)} kept out of every module${L.sha256 ? `; sha256 ${esc(sha(L.sha256))}` : ''}`);
+      else if (L.status === 'skipped-untrusted') h += card('skipped', 'group loader', `found in the configuration but not run: pass --trust-config to run it${L.sha256 ? `; sha256 ${esc(sha(L.sha256))}` : ''}`);
+      else h += card('–', 'no group loader', 'modules come from the features file and inference');
+      h += card(fmt(c.overrides.length), 'config.yml keys overridden', c.overrides.length ? c.overrides.map(esc).join(', ') : 'every knob at its built-in value');
+      const by = A.suppressed ? A.suppressed.byReason : [];
+      h += card(fmt(c.suppressed), 'Fix-first items suppressed', by.length ? by.map((r) => `${fmt(r.count)}: ${esc(r.reason)}`).join('<br>') : 'no suppression matched');
+      return h + '</div>';
     }
     function agreementHTML() {
       const C = D.clustering;

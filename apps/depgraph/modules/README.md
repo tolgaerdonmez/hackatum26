@@ -31,3 +31,5 @@ The regex follows the `module` convention of the `module-access` rule kind in `r
 | File | Repository | Modules |
 | --- | --- | --- |
 | [artemis.yml](artemis.yml) | ls1intum/Artemis | Server packages below `de.tum.cit.aet.artemis` (the module architecture tests' modules) and the client folders below `src/main/webapp/app`, matched by name |
+| [godot.yml](godot.yml) | godotengine/godot | The build's top-level directories (`core`, `servers`, `scene`, `editor`, `drivers`, `main`) and every directory below `modules/` and `platform/` |
+| [webpack.yml](webpack.yml) | webpack/webpack | The directories below `lib/` of its repository map, the root of `lib/` as `core`, and `hot`, `bin`, `tooling`, `setup`, `assembly` |

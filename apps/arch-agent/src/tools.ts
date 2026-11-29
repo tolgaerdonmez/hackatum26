@@ -278,12 +278,12 @@ export function searchCode(a: Analysis, pattern: string, opts: { path_glob?: str
 // ---- review tools (coverage-tracked reading, structural search, Layer 1 lint data, registry hits) ----------------
 
 /** A whole file (or a page of it), recorded as read for coverage. Rule sources (architecture tests) are readable too. */
-export function readFile(a: Analysis, p: string, start = 1, maxLines = 400, onRead?: (p: string, s: number, e: number) => void): Out {
+export function readFile(a: Analysis, p: string, start = 1, maxLines = 400, onRead?: (p: string, s: number, e: number) => void, cap = 600): Out {
     const o = new Out();
     const rel = normalise(p);
     const n = a.lineCount(rel);
     if (n === undefined) { o.push(`${rel}: not readable (missing, ignored, or outside the agent scope)`); return o; }
-    const s = Math.max(1, start), e = Math.min(n, s + Math.min(600, Math.max(20, maxLines)) - 1);
+    const s = Math.max(1, start), e = Math.min(n, s + Math.min(cap, Math.max(20, maxLines)) - 1);
     const lines = a.readLines(rel, s, e)!;
     const f = a.file(rel);
     o.push(`${o.ref(rel)} lines ${s}-${e} of ${n}${f ? `; module ${f.module ?? '-'}, layer ${f.layer ?? '-'}` : a.isRuleSource(rel) ? '; rule source (test code, read for the rules it states)' : ''}${e < n ? `; continue with start ${e + 1}` : ''}`);
@@ -293,7 +293,7 @@ export function readFile(a: Analysis, p: string, start = 1, maxLines = 400, onRe
 }
 
 const AST_GREP = new URL('../node_modules/.bin/ast-grep', import.meta.url).pathname;
-const AST_LANG: Record<string, string> = { java: 'java', ts: 'typescript', typescript: 'typescript', html: 'html', kotlin: 'kotlin', python: 'python' };
+const AST_LANG: Record<string, string> = { java: 'java', ts: 'typescript', typescript: 'typescript', html: 'html', kotlin: 'kotlin', python: 'python', py: 'python', dart: 'dart' };
 
 /** Structural search with ast-grep (pattern with $VAR / $$$ wildcards), restricted to files the agent scope shows. */
 export function astSearch(a: Analysis, pattern: string, lang: string, opts: { path_glob?: string; limit?: number }): Out {

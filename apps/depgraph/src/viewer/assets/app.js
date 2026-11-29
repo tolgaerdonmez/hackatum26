@@ -235,6 +235,8 @@
     { selector: 'node.lbl', style: { 'z-index': 7 } },
     { selector: 'node.grp.declared', style: { 'background-color': '#1f3b5c', 'border-color': '#5b9cf0' } },
     { selector: 'node.grp.inferred', style: { 'background-color': '#283039', 'border-color': '#9aa8ba', 'border-style': 'dashed', 'border-width': 2 } },
+    // assigned by the repository's .tnil/group-loader.js
+    { selector: 'node.grp.loader', style: { 'background-color': '#1f3a38', 'border-color': '#5cc0b0', 'border-style': 'double', 'border-width': 3 } },
     { selector: 'node.grp.unassigned', style: { 'background-color': '#1d2126', 'border-color': '#5f6873', 'border-style': 'dotted', 'border-width': 2, color: '#98a1ac' } },
     { selector: 'node.ring', style: { color: '#aab3bd' } },
     // Map: share of a module's lines on the server and the client side (sideShares), Structure view only
@@ -254,6 +256,7 @@
       color: '#e3e6ea', 'corner-radius': 18, 'z-index': 0, 'min-zoomed-font-size': 0,
     } },
     { selector: 'node.frame.inferred', style: { 'border-style': 'dashed', 'border-color': '#5c6878' } },
+    { selector: 'node.frame.loader', style: { 'border-color': '#3f8f84' } },
     { selector: 'node.frame.unassigned', style: { 'border-style': 'dotted', 'border-color': '#5f6873' } },
     { selector: 'node.unit.dir', style: { shape: 'round-rectangle', 'background-color': '#1a2f4a', 'border-color': '#4f7fbf', 'corner-radius': 5 } },
     { selector: 'node.unit.more', style: { shape: 'round-rectangle', 'background-color': '#1a1e24', 'border-color': '#5f6873', 'border-style': 'dashed', color: '#98a1ac' } },
@@ -1183,7 +1186,7 @@
     const tests = m.tests && m.tests.files ? ` · ${plural(m.tests.files, 'test file')}` : '';
     setPanel(`
       ${banner({ group: gi })}
-      <div class="head"><span class="sw ${g.source}"></span><div><h1>${esc(g.name)}</h1><div class="sub">${gi === UN ? 'files outside every module' : 'module'} · ${plural(m.files, 'file')} · ${short(m.loc)} lines of code${tests}</div></div></div>
+      <div class="head"><span class="sw ${g.source}"></span><div><h1>${esc(g.name)}</h1><div class="sub">${gi === UN ? 'files outside every module' : 'module'}${g.source === 'loader' ? ' · <span class="badge loader" title="Assigned by the repository\'s group loader (.tnil/group-loader.js); see Why this module exists">group loader</span>' : ''} · ${plural(m.files, 'file')} · ${short(m.loc)} lines of code${tests}</div></div></div>
       <div class="actions">${expanded ? '<button class="btn" data-act="overview">← All modules</button>' : `<button class="btn" data-act="expand" data-g="${gi}">Open module</button>`}</div>
       ${gi === UN ? `<h2>Buckets <span>files outside every module</span></h2>${bucketListHTML()}` : ''}
       <h2>Depends on <span>${out.length > 5 ? `top 5 of ${fmt(out.length)} · ` : ''}imports</span></h2>${depList(out, 'out', 5)}
