@@ -5,7 +5,7 @@ It runs the team's [one-command analysis](../pipeline/README.md) (`apps/pipeline
 The pipeline picks the configuration files and an ignore file for the repository, builds the graph with [depgraph](../depgraph/README.md) and runs [arch-agent](../arch-agent/README.md)'s deterministic rule checks when the repository has a rule registry.
 The default run uses no LLM, no key and no network; `--lint` adds the linters of the detected languages ([lint aggregator](../lint-aggregator/README.md)), `--llm` adds arch-agent's reviewers, and `--reference` (with `--llm`) adds the [arch-reference-agent](../arch-reference-agent/README.md) swarm, whose ranked fixes then make up Fix first's agent findings.
 `tnil agent-skill` prints or installs a `SKILL.md` that teaches a coding agent to use `tnil`.
-Designed in the working note [tnil-cli-spec.md](../../notes/tnil-cli-spec.md).
+Designed in the working note [tnil-cli-spec.md](../../hackathon/notes/tnil-cli-spec.md).
 
 ## Install
 

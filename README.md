@@ -2,12 +2,12 @@
 
 Team repository for HackaTUM 2026, working on the CHECK24 challenge: judging the code quality of large repositories.
 We analyze three of them and deliver an interactive visualization and a quality report for each.
-The [challenge brief](docs/project/check24-challenge.md) is the source of truth for the task and the judging criteria.
+The [challenge brief](hackathon/project/check24-challenge.md) is the source of truth for the task and the judging criteria.
 This repository holds everything for the project: documentation, team notes, and later the code.
 
 ## How we'll be judged
 
-From the [challenge brief](docs/project/check24-challenge.md):
+From the [challenge brief](hackathon/project/check24-challenge.md):
 
 - **Actionability:** Your report opens with the most important findings to fix first, not a list of 500 warnings.
 - **Traceability:** Click any finding and land on the part of the graph and the lines of code behind it.
@@ -20,15 +20,15 @@ From the [challenge brief](docs/project/check24-challenge.md):
 | Path | What |
 | --- | --- |
 | [docs/](docs/README.md) | Documentation and wiki: challenge brief, architecture, decisions, research, meetings |
-| [presentations/](presentations/README.md) | Slide generators and design references |
-| [notes/](notes/README.md) | Free-form team notes |
-| [openspec/](openspec/config.yaml) | Specs and change proposals, used for code work only when a developer asks for it |
+| [presentations/](hackathon/presentations/README.md) | Slide generators and design references |
+| [notes/](hackathon/notes/README.md) | Free-form team notes |
+| [openspec/](hackathon/openspec/config.yaml) | Specs and change proposals, used for code work only when a developer asks for it |
 | [AGENTS.md](AGENTS.md) | Instructions for AI coding agents and how we work |
 
 ## Getting started
 
 1. Clone the repository, using the clone URL shown on its GitHub page.
-2. Read the [challenge brief](docs/project/check24-challenge.md), then [docs/README.md](docs/README.md).
+2. Read the [challenge brief](hackathon/project/check24-challenge.md), then [docs/README.md](docs/README.md).
 3. Code work starts directly while we prototype; OpenSpec is opt-in. If a developer asks for an OpenSpec change, run `npm install` to get the pinned OpenSpec CLI, then use it as `npx openspec ...`.
 4. Optional: open the repository folder as an Obsidian vault. In Obsidian's settings, turn off `Use [[Wikilinks]]` and set `New link format` to `Relative path to file` so links also work on GitHub.
 

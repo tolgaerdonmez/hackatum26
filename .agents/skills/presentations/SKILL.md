@@ -9,14 +9,14 @@ Build slides with code when that makes the work reproducible, but edit a shared 
 
 ## 1. Read before changing
 
-1. Identify the deck and the requested slide or text change. Check [presentations](../../../presentations/README.md) for existing generators and deck links.
+1. Identify the deck and the requested slide or text change. Check [presentations](../../../hackathon/presentations/README.md) for existing generators and deck links.
 2. Read the live slides first. A generator can be stale after manual edits.
 3. Preserve unrelated slides, manual edits, speaker notes and the existing sharing link.
 4. Do not paste secrets or private team material into a third-party design or AI service the team has not agreed on.
 
 ## 2. Generate slides
 
-Keep each deck in its own folder under `presentations/`, with the generator, a short design reference (canvas, fonts, colours, layout rules) and a `README.md` saying how to run it. With **python-pptx**, run from that folder:
+Keep each deck in its own folder under `hackathon/presentations/`, with the generator, a short design reference (canvas, fonts, colours, layout rules) and a `README.md` saying how to run it. With **python-pptx**, run from that folder:
 
 ```bash
 uv run --with python-pptx python -I build_deck.py out/deck.pptx
@@ -36,4 +36,4 @@ Export the deck as PDF from the tool the team presents with, and inspect every c
 
 ## 5. Repository updates
 
-When deck structure, design, generator usage or the live link changes, update the deck folder's `README.md` and [presentations](../../../presentations/README.md) in the same change.
+When deck structure, design, generator usage or the live link changes, update the deck folder's `README.md` and [presentations](../../../hackathon/presentations/README.md) in the same change.

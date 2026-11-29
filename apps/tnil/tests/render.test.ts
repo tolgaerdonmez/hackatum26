@@ -11,7 +11,7 @@ const report = (a: Analysis, previewUrl: string | null, o: Partial<CheckReport['
     return buildReport(a, select(a.recommendations, { top: options.top, minScore: options.minScore, scope: a.target.scope }), options, previewUrl);
 };
 
-// The spec's example output (notes/tnil-cli-spec.md, "Output of check"), Artemis d8fc451 with the preview on.
+// The spec's example output (hackathon/notes/tnil-cli-spec.md, "Output of check"), Artemis d8fc451 with the preview on.
 const ARTEMIS_TEXT = `Artemis @ d8fc4519 · 12,237 files, 1,413,288 lines of code · 41 modules, 38 of them in one dependency cycle
 73 findings score 0.50 or more (100 ranked). Fix first:
 

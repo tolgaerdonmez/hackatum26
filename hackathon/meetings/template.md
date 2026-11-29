@@ -15,7 +15,7 @@ What was said, grouped by topic. Mark interpretations as such.
 
 ## Decisions
 
-- Decision, and who made it. Record architecture decisions as ADRs in [decisions](../architecture/decisions/README.md).
+- Decision, and who made it. Record architecture decisions as ADRs in [decisions](../../docs/architecture/decisions/README.md).
 
 ## Action items
 

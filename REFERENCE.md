@@ -1,6 +1,6 @@
 # Reference repositories
 
-These are the repositories we analyze for the [CHECK24 challenge](docs/project/check24-challenge.md).
+These are the repositories we analyze for the [CHECK24 challenge](hackathon/project/check24-challenge.md).
 They are not part of this repository: each developer keeps local clones, and the git-ignored `.references` file says where they are.
 
 | Name | Repository | Branch | Main languages |

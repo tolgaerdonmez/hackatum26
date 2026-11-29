@@ -2,7 +2,7 @@
 
 A rules file states the architecture rules a repository declares itself (in its architecture tests, lint config or contributor docs), so depgraph can check them over the whole scope the rule states, not only where the repository's own check looks.
 depgraph reads `rules/<repo name>.yml` when it exists, or the file given with `--rules`.
-Background: [repository-specific rules](../../../docs/research/2026-11-27-architecture-analysis/repository-specific-rules.md).
+Background: [repository-specific rules](../../../hackathon/research/2026-11-27-architecture-analysis/repository-specific-rules.md).
 
 Each violation is one import line (`file:line`), counted per pair of modules, in `architecture.json` and in the viewer's Architecture lens.
 

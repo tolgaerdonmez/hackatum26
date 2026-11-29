@@ -19,7 +19,7 @@ The proposal from the board review: build a tool that finds each codebase's own 
 | `skills/*/SKILL.md`, `documentation/docs/developer/guidelines/*.mdx` | procedures, reasons, exceptions | 8 skills, 22 guideline pages | guideline | nothing |
 | `.coderabbit.yaml` path instructions | per-path review instructions | 6 path blocks | guideline | the AI reviewer, advisory |
 
-Inventory from the pinned clone; the tool and rule counts come from the team's static-analysis research on main (`docs/research/2026-11-27-artemis-static-analysis/01-artemis-current-state.md`).
+Inventory from the pinned clone; the tool and rule counts come from the team's static-analysis research on main (`hackathon/research/2026-11-27-artemis-static-analysis/01-artemis-current-state.md`).
 
 ## Prototype: are the stated rules enforced, and are they followed?
 

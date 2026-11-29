@@ -111,7 +111,7 @@ The reviewers do not start from an empty context. depgraph combines its metrics 
 - **Beyond the metrics**: a finding recorded with `record_finding` gets origin `agent-discovered` only when no cited file reaches the threshold of any signal and the finding does not land on a recorded rule violation. A finding in a candidate's file counts as a confirmed verdict on that candidate; one in a file a signal names below the dossier's cut stays origin `review` with `pointed_by: signal`; one that lands on a recorded rule violation gets `pointed_by: rule-check`. Each carries `static_gap`: what a deterministic check would have to look at to catch it.
 - **Output**: `dossiers.md` (what each reviewer started from; also written with `--no-review`), `verdicts.json` (every candidate with its verdict, and per signal how many candidates were confirmed and rejected: the measured precision of a signal) and the "Candidates and verdicts" section of `findings.md`. `depgraph --agent-findings` shows a verdict with its candidate and signals.
 
-Measured on the three golden modules of Artemis (quiz, lecture, plagiarism; `hackatum/gpt-6-luna`, concurrency 4, 2026-11-28), three runs each on the same build ([metrics study](../../docs/research/2026-11-28-metrics-study.md)):
+Measured on the three golden modules of Artemis (quiz, lecture, plagiarism; `hackatum/gpt-6-luna`, concurrency 4, 2026-11-28), three runs each on the same build ([metrics study](../../hackathon/research/2026-11-28-metrics-study.md)):
 
 | Per run | `--interface tools` | `--interface dossier` |
 | --- | --- | --- |

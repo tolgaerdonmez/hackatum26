@@ -1,5 +1,5 @@
 # Architecture rules Artemis (ls1intum/Artemis) states itself; checked by depgraph over the whole scope the rule states.
-# Format: rules/README.md. Research: docs/research/2026-11-27-architecture-analysis/repository-specific-rules.md
+# Format: rules/README.md. Research: hackathon/research/2026-11-27-architecture-analysis/repository-specific-rules.md
 rules:
   - id: module-access
     kind: module-access

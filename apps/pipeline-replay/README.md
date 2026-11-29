@@ -1,7 +1,7 @@
 # Pipeline trace and replay (`pipeline-replay`)
 
 Traces every step of the pipeline (static analysis, dependency graph, the architecture agent and its subagents) into one event log under one run id, sends the same steps to Phoenix as one OpenTelemetry trace, and replays the run as an animation on the module graph: files lighting up as tools scan them, dependencies forming, feature groups and clusters coalescing, rule violations flashing, reviewers moving through the code and their verdicts appearing, with counters of tool calls, tokens, cost and time per component.
-It is a demo and debugging aid for the [CHECK24 challenge](../../docs/project/check24-challenge.md): it shows, start to end, what every component does and where the AI is used (only in arch-agent's reviewers).
+It is a demo and debugging aid for the [CHECK24 challenge](../../hackathon/project/check24-challenge.md): it shows, start to end, what every component does and where the AI is used (only in arch-agent's reviewers).
 
 ## Usage
 

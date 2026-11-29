@@ -1,6 +1,6 @@
 # 7. Candidate repositories
 
-> **Correction (2026-11-28):** ThingsBoard's `LICENSE` is now the Business Source License (checked in the clone), so it is not FOSS. The team's note on main (`docs/research/2026-11-27-reference-repository-candidates.md`) recommends Keycloak (Java + TS) and Zulip (Python + TS) instead; see "New on main and how it connects". The ThingsBoard rows below stay for the record.
+> **Correction (2026-11-28):** ThingsBoard's `LICENSE` is now the Business Source License (checked in the clone), so it is not FOSS. The team's note on main (`hackathon/research/2026-11-27-reference-repository-candidates.md`) recommends Keycloak (Java + TS) and Zulip (Python + TS) instead; see "New on main and how it connects". The ThingsBoard rows below stay for the record.
 
 **How the numbers were gathered (2026-11-27):**
 - Repo facts and languages come from the GitHub API.

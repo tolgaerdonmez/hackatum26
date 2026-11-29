@@ -1,7 +1,7 @@
 # `tnil` CLI: build report
 
 Working note, 2026-11-28. What was built for the `tnil` command, how it was built and what was checked.
-The design is in the [spec](tnil-cli-spec.md); usage is in the [tnil README](../apps/tnil/README.md).
+The design is in the [spec](tnil-cli-spec.md); usage is in the [tnil README](../../apps/tnil/README.md).
 
 ## What exists now
 
