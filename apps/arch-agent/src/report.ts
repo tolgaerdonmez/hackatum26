@@ -270,10 +270,11 @@ function moduleRows(run: RunState) {
 }
 
 /**
- * Fix first: half from the rule checks (deterministic, at most three per rule), half from the review (one per primary
- * file, so the same problem area keeps its slot when a reviewer words it differently). A run without review findings
- * fills every slot from the rule checks. Comment-only findings are left out; with --modules only findings that involve
- * those modules count.
+ * The run's ten leading findings, kept as `top10` in run.json so that `eval` can measure how stable two runs are; it is
+ * not shown as a list (depgraph's Fix first is the one list of what to fix first). Half from the rule checks
+ * (deterministic, at most three per rule), half from the review (one per primary file, so the same problem area keeps
+ * its slot when a reviewer words it differently). A run without review findings fills every slot from the rule checks.
+ * Comment-only findings are left out; with --modules only findings that involve those modules count.
  */
 export function fixFirst(findings: any[], modules: string[] | null, owners: (f: any) => string[] = () => [], n = 10) {
     const scope = modules ? new Set(modules) : null;
@@ -319,24 +320,9 @@ function markdown(run: RunState, cov: ReturnType<typeof coverageSummary>, extra:
     const failed = ((extra.review ?? []) as any[]).filter((r) => r.status !== 'done');
     if (failed.length) L.push('', `**Units not reviewed completely:** ${failed.map((r) => `${r.unit} (${r.status})`).join(', ')}.`);
 
-    const { picked, rules: ruleRows, review: reviewRows, capped } = fixFirst(run.findings, run.modules, (f) => ownerModules(run, f));
-    const pos = new Map(picked.map((f, k) => [f.id, k + 1]));
-    const row = (f: any) => {
-        // A forbidden dependency is fixed at its target; everything else at its primary location.
-        const l0 = f.locations?.[0];
-        const dep = f.kind === 'forbidden_dependency' && l0?.target_path;
-        const l = dep ? { path: l0.target_path, ...links(a, run.outDir, { path: l0.target_path }) } : l0;
-        const label = l ? `${l.path.split('/').pop()}${dep ? '' : `:${l.start_line}`}` : '';
-        const badge = f.confirmed_by?.length ? ' ✔ confirmed by review' : f.confirms?.length ? ` (confirms ${f.confirms.map((x: string) => `\`${x}\``).join(', ')})` : '';
-        return `| ${pos.get(f.id)} | ${esc(f.title)} (\`${f.id}\`)${badge} | ${f.kind} | ${esc(impactText(f))}${isReview(f) ? `; confidence ${f.confidence}` : ''} | ${l ? `[${esc(label)}](${l.code_url ?? l.graph_url}) · [graph](${l.graph_url})` : '-'} |`;
-    };
-    const head = ['| # | Finding | Kind | Impact | Where |', '| ---: | --- | --- | --- | --- |'];
-    L.push('', '## Fix first', '', `${picked.length} findings${run.modules ? ` that involve ${run.modules.join(', ')}` : ''}: the highest-ranked rule-check findings (at most three per rule)${reviewRows.length ? ', then the highest-ranked review findings (one per file)' : ''}. Entries are ordered by the deterministic score; the overall rank among all ${run.findings.length} findings is in each entry below.`);
-    L.push('', '### From the rule checks (deterministic)', '', ...head, ...ruleRows.map(row));
-    for (const [rule, k] of capped) L.push(`| | … ${plural(k, 'more finding')} of \`${rule}\` ranked in between, see its section below | | | |`);
-    if (reviewRows.length) L.push('', '### From the code review (confirmed by reading the code)', '', ...head, ...reviewRows.map(row));
-    L.push('');
-    for (const f of picked) L.push(...findingBlock(run, f, 5, pos.get(f.id)));
+    // One list of what to fix first: depgraph's. This run's findings join it through `depgraph --agent-findings`, next to
+    // the graph's hotspots, cycles, rule breaks and drift; this report lists them by kind and rank, not as a second list.
+    L.push('', '## Where to start', '', `The ranked list of what to fix first is depgraph's **Fix first** (the viewer's landing view and \`architecture.json\`). Build depgraph with \`--agent-findings ${path.join(run.outDir, 'findings.json')}\` and these ${run.findings.length} findings join it, next to the graph's hotspots, cycles, rule breaks and drift; a finding on the same line as another item is merged into it. The sections below list this run's findings by kind and rank.`, '');
 
     const rows = moduleRows(run);
     if (rows.length) {
@@ -346,13 +332,9 @@ function markdown(run: RunState, cov: ReturnType<typeof coverageSummary>, extra:
         L.push('');
     }
 
-    if (reviewed) {
-        const shown = new Set(picked.map((f) => f.id));
-        L.push('## Review findings, ranked', '', `${review.length} problems reviewers confirmed in the code, ranked by the same deterministic score. Headings and bullets give the overall rank; findings already in Fix first are listed in one line.`, '');
-        for (const f of review.slice(0, 40)) {
-            if (shown.has(f.id)) L.push(`- **${f.rank}.** ${esc(f.title)} (\`${f.id}\`): in Fix first above`, '');
-            else L.push(...findingBlock(run, f, 6));
-        }
+    if (review.length) {
+        L.push('## Review findings, ranked', '', `${review.length} problems reviewers confirmed in the code, ranked by the same deterministic score. Headings and bullets give the overall rank.`, '');
+        for (const f of review.slice(0, 40)) L.push(...findingBlock(run, f, 6));
         if (review.length > 40) L.push(`… ${review.length - 40} more in findings.json.`, '');
     }
 
