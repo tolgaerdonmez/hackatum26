@@ -597,8 +597,8 @@ footer.foot { color: var(--faint); font-size: 12px; margin-top: 28px; }
       .filter(function (i) { return !FILES[i][2] && FILES[i][7] > 0; })
       .sort(function (a, b) { return FILES[b][7] - FILES[a][7] || (FILES[a][0] < FILES[b][0] ? -1 : 1); }).slice(0, 10);
     var maxS = Math.max.apply(null, [1].concat(items.map(function (i) { return FILES[i][7]; })));
-    var p1 = el("section", { class: "panel" }, el("header", null, el("h2", { text: "Fix first: production files" }),
-      el("p", { text: usingHot ? "High on findings and complexity together. Bars show the score by severity." : "Highest score. No complexity metrics in this scan." })));
+    var p1 = el("section", { class: "panel" }, el("header", null, el("h2", { text: "Production files with the most findings" }),
+      el("p", { text: (usingHot ? "High on findings and complexity together. Bars show the score by severity." : "Highest score. No complexity metrics in this scan.") + " What to fix first, across lint, architecture and history, is the Fix first list of the dependency graph viewer." })));
     var list = el("ol", { class: "rank" });
     items.forEach(function (fi, n) {
       var f = FILES[fi];

@@ -72,7 +72,7 @@
     const evidenceHTML = (it) => {
       const v = it.at[0];
       if (!v) return '';
-      const f = v.from, label = esc(fBase[f]) + (v.line > 1 ? ':' + v.line : '');
+      const f = v.from, label = esc(fBase[f]) + (v.line > 1 ? ':' + v.line + (v.end > v.line ? '–' + v.end : '') : '');
       const head = codeLink(f, v.line, label) || `<span class="mevf">${label}</span>`;
       const tail = v.to == null || v.to === f ? '' : ` <span class="arr">${it.kind === 'coupling' ? '↔' : '→'}</span> ${esc(fBase[v.to])}`;
       return `<span class="mev" title="${esc(fPath[f])}${v.line > 1 ? ':' + v.line : ''}${tail ? ' → ' + esc(fPath[v.to]) : ''}">${head}${tail}</span>`;
@@ -197,7 +197,8 @@
         const sub = it.drift ? ` <span class="msub">${DRIFT[it.drift.type]}</span>`
           : it.agent ? ` <span class="msub">${(it.agent.origin === 'rule-check' ? 'Agent rule' : it.agent.origin === 'agent-discovered' ? 'Beyond the metrics' : it.agent.origin === 'reference' ? 'Reference architecture' : it.agent.verdict ? 'Verdict: ' + it.agent.verdict : 'LLM review')}${it.agent.ruleId ? ' · ' + esc(it.agent.ruleId) : ''}</span>` : '';
         const how = `priority ${r2(it.score)} = activity ${r2(it.activity)} × badness ${r2(it.badness)}, each a percentile within the repository; impact ${r2(it.reach)} (how widely the code is used) is not part of the priority`;
-        const fix = it.agent && it.agent.suggestedFix ? `<div class="why"><b>Fix:</b> ${esc(it.agent.suggestedFix)}</div>` : '';
+        const todo = (it.agent && it.agent.suggestedFix) || it.action;
+        const fix = todo ? `<div class="why"><b>What to do:</b> ${esc(todo)}</div>` : '';
         return `<li class="mprob">
           <span class="rk">${i + 1}</span>
           <div class="body">
@@ -207,7 +208,7 @@
           </div>
         </li>`;
       }).join('');
-      return `<div class="mintro"><p>${plural(A.fixFirst.length, 'item')} ranked by priority (activity × badness × reach); kinds alternate.${A.agent ? ' Includes arch-agent findings (rules + LLM review).' : ''}${A.suppressed ? ` ${fmt(A.suppressed.count)} ${A.suppressed.count === 1 ? 'item is' : 'items are'} suppressed by the repository's configuration (see Configuration on the Repository tab).` : ''}</p></div>
+      return `<div class="mintro"><p>${plural(A.fixFirst.length, 'item')} ranked by priority (activity × badness), at most two of one kind in any five places; a problem several analyses found is one item.${A.agent ? ' Includes arch-agent findings (rules + LLM review).' : ''}${A.suppressed ? ` ${fmt(A.suppressed.count)} ${A.suppressed.count === 1 ? 'item is' : 'items are'} suppressed by the repository's configuration (see Configuration on the Repository tab).` : ''}</p></div>
         <div class="mbar"><span class="mlabel">Kinds:</span>${chips}</div>
         <ol class="mprobs">${rows || '<li class="empty">No item of the selected kinds.</li>'}</ol>
         ${items.length > st.limit.problems ? `<button type="button" class="btn showmore" data-mact="more" data-k="problems">Show more (${fmt(items.length - st.limit.problems)} left)</button>` : ''}`;

@@ -10,7 +10,7 @@
  */
 import picomatch from 'picomatch';
 import type { Graph } from '../types.js';
-import type { AgentSummary, CouplingPair, FixItem, FixKind, MutualPair, RuleResult, Violation } from './types.js';
+import type { AgentSummary, CouplingPair, FixItem, FixKind, Location, MutualPair, RuleResult } from './types.js';
 import type { GroupingDrift } from '../drift/index.js';
 import { shortNames } from './names.js';
 import type { ArchTuning } from './tuning.js';
@@ -26,6 +26,9 @@ export function percentiles(values: number[], include: (i: number) => boolean, p
 const mean = (xs: number[]): number => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : 0);
 const r4 = (x: number): number => Math.round(x * 10000) / 10000;
 const uniq = (xs: number[]): number[] => [...new Set(xs)];
+const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+/** At most KIND_CAP items of one kind in any KIND_WINDOW consecutive places of Fix first. */
+export const KIND_CAP = 2, KIND_WINDOW = 5;
 
 export interface FixInputs {
     prod: boolean[];
@@ -42,7 +45,7 @@ export interface FixInputs {
     complexityLabel: string;
     findingsScore: number[] | null;
     /** Most complex function per file (lizard), named in the hotspot item. */
-    worst: ({ line: number; name: string; ccn: number } | null)[];
+    worst: ({ line: number; end?: number; name: string; ccn: number } | null)[];
     /** God class findings (PMD), whose line is the hotspot's evidence when no function is reported. */
     godClasses?: { file: number; line: number; wmc: number | null }[];
     groupCa: number[];
@@ -103,11 +106,17 @@ export function fixFirst(graph: Graph, x: FixInputs): FixItem[] {
         // the line to open: the most complex function when lizard reports one, else the god class declaration
         const w = x.worst[f], gc = godAt.get(f);
         const where = w ? `; most complex: ${w.name}, line ${w.line}` : gc ? `; god class${gc.wmc !== null ? ` (weighted method count ${gc.wmc})` : ''}, line ${gc.line}` : '';
+        const loc: Location = w
+            ? { from: f, to: f, line: w.line, ...(w.end ? { end: w.end } : {}), note: `most complex function \`${w.name}\`, complexity ${w.ccn}` }
+            : gc ? { from: f, to: f, line: gc.line, note: `class declaration${gc.wmc !== null ? `, weighted method count ${gc.wmc}` : ''}` }
+            : { from: f, to: f, line: 1 };
+        const start = w ? ` Start with \`${w.name}\` (line ${w.line}, complexity ${w.ccn}).` : gc ? ` Start at the class declaration, line ${gc.line}.` : '';
         items.push({
             kind: 'hotspot', score: r4(score), activity: r4(activity), badness: r4(badness), reach: r4(reach), file: f,
             title: base(graph, f),
             why: `${x.revisions[f]} changes in ${window}${architectural ? `, imports ${x.fanOut![f]} files, ${viol[f]} rule-breaking ${viol[f] === 1 ? 'import' : 'imports'} (${x.violationsOut![f]} made, ${x.violationsIn![f]} received)` : ''}, ${x.complexityLabel} ${x.complexity[f]}${pScore && x.findingsScore![f] ? `, lint score ${x.findingsScore![f]}` : ''}; impact: ${x.fanIn[f]} files depend on it${where}`,
-            at: [{ from: f, to: f, line: w ? w.line : gc ? gc.line : 1 }],
+            action: `Split ${base(graph, f)}: move one responsibility into its own class or module${x.violationsOut?.[f] ? `, and drop the ${plural(x.violationsOut[f], 'rule-breaking import')} it makes` : ''}. It changed ${plural(x.revisions[f], 'time')} in ${window}${x.fanIn[f] ? ` and ${plural(x.fanIn[f], 'file')} depend on it, so every change reaches far` : ''}.${start}`,
+            at: [loc],
         });
     });
 
@@ -129,6 +138,7 @@ export function fixFirst(graph: Graph, x: FixInputs): FixItem[] {
                 ...(fromG >= 0 && toG >= 0 && fromG !== toG ? { pair: [fromG, toG] as [number, number] } : { file: p.violations[0].from }),
                 title: `${p.from} → ${p.to}: ${p.imports} ${p.imports === 1 ? 'import breaks' : 'imports break'} ${r.id}`,
                 why: `${p.filePairs} file pairs reach into ${targets.length} internal ${targets.length === 1 ? 'file' : 'files'} of ${p.to}${p.enforced === false ? '; no enforcing check covers ' + p.to : ''}`,
+                action: `Route the ${plural(p.imports, 'import')} from ${p.from} into ${p.to}'s internals through ${p.to}'s public API, or move the code they need into ${p.to}; the first is ${base(graph, p.violations[0].from)}:${p.violations[0].line}.`,
                 at: p.violations.slice(0, 5),
             };
             ruleOf.set(item, r.id);
@@ -147,26 +157,53 @@ export function fixFirst(graph: Graph, x: FixInputs): FixItem[] {
             kind: 'cycle', score: r4(score), activity: r4(activity), badness: r4(badness), reach: r4(reach), pair: [m.cutFrom, m.cutTo],
             title: `Cut ${m.cut.length} ${m.cut.length === 1 ? 'import' : 'imports'} ${gname(m.cutFrom)} → ${gname(m.cutTo)}`,
             why: `${gname(m.a)} and ${gname(m.b)} depend on each other (${m.cutFrom === m.a ? m.ab : m.ba} vs ${m.cutFrom === m.a ? m.ba : m.ab} imports); the weaker direction is the cheapest cut`,
+            action: (() => {
+                const from = gname(m.cutFrom), to = gname(m.cutTo), back = m.cutFrom === m.a ? m.ba : m.ab, v = m.cut[0];
+                return `Remove or invert ${m.cut.length === 1 ? 'the import' : `the ${m.cut.length} imports`} of ${to} in ${from} (${m.cut.length === 1 ? '' : 'first: '}${base(graph, v.from)}:${v.line}), so ${from} no longer depends on ${to}; the ${plural(back, 'import')} the other way stay.`;
+            })(),
             at: m.cut.slice(0, 5),
         });
     }
 
-    // change coupling across groups without a static dependency: a hidden dependency
+    // change coupling across groups without a static dependency: a hidden dependency. Pairs that share a file are one
+    // item (five runtime modules that change together are one problem, not ten pairs), scored by its strongest pair.
     const pShared = percentiles(x.coupling.map((c) => c.shared), () => true, false);
-    x.coupling.forEach((c, ci) => {
-        const activity = pShared[ci];
-        const badness = Math.min(1, c.degree);
-        const reach = (pFan[c.a] + pFan[c.b]) / 2;
-        const score = activity * badness;
-        if (score <= 0) return;
+    const strong = x.coupling.map((c, ci) => ({ c, activity: pShared[ci], badness: Math.min(1, c.degree) })).filter((p) => p.activity * p.badness > 0);
+    const parent = new Map<number, number>();
+    const find = (f: number): number => { let r = f; while (parent.get(r) !== r) r = parent.get(r)!; parent.set(f, r); return r; };
+    for (const { c } of strong) for (const f of [c.a, c.b]) if (!parent.has(f)) parent.set(f, f);
+    for (const { c } of strong) { const a = find(c.a), b = find(c.b); if (a !== b) parent.set(Math.max(a, b), Math.min(a, b)); }
+    const clusters = new Map<number, typeof strong>();
+    for (const p of strong) { const r = find(p.c.a); (clusters.get(r) ?? clusters.set(r, []).get(r)!).push(p); }
+    for (const pairs of clusters.values()) {
+        pairs.sort((p, q) => q.activity * q.badness - p.activity * p.badness || p.c.a - q.c.a || p.c.b - q.c.b);
+        const best = pairs[0], c = best.c;
+        // files by how much they share with the others, each with the partner it shares most with
+        const shared = new Map<number, { total: number; partner: number; most: number }>();
+        for (const { c: q } of pairs) for (const [f, o] of [[q.a, q.b], [q.b, q.a]]) {
+            const s = shared.get(f) ?? { total: 0, partner: o, most: -1 };
+            s.total += q.shared;
+            if (q.shared > s.most) { s.most = q.shared; s.partner = o; }
+            shared.set(f, s);
+        }
+        const files = [...shared].sort((p, q) => q[1].total - p[1].total || p[0] - q[0]).map(([f]) => f);
+        const groups = uniq(files.map((f) => x.fileGroup[f]));
+        const names = groups.map(gname);
+        const score = best.activity * best.badness;
+        const title = files.length === 2
+            ? `${base(graph, c.a)} ↔ ${base(graph, c.b)} change together`
+            : `${files.length} files change together: ${files.slice(0, 2).map((f) => base(graph, f)).join(', ')} and ${plural(files.length - 2, 'more', 'more')}`;
         items.push({
-            kind: 'coupling', score: r4(score), activity: r4(activity), badness: r4(badness), reach: r4(reach), file: c.a,
+            kind: 'coupling', score: r4(score), activity: r4(best.activity), badness: r4(best.badness), reach: r4(mean(files.map((f) => pFan[f]))), file: files[0],
             ...(x.fileGroup[c.a] >= 0 && x.fileGroup[c.b] >= 0 ? { pair: [x.fileGroup[c.a], x.fileGroup[c.b]] as [number, number] } : {}),
-            title: `${base(graph, c.a)} ↔ ${base(graph, c.b)} change together`,
-            why: `${c.shared} shared commits (${Math.round(c.degree * 100)}% of their changes) across modules ${gname(x.fileGroup[c.a])} and ${gname(x.fileGroup[c.b])}, no import between them`,
-            at: [{ from: c.a, to: c.b, line: 1 } as Violation, { from: c.b, to: c.a, line: 1 } as Violation],
+            title,
+            why: files.length === 2
+                ? `${c.shared} shared commits (${Math.round(c.degree * 100)}% of their changes) across modules ${gname(x.fileGroup[c.a])} and ${gname(x.fileGroup[c.b])}, no import between them`
+                : `${plural(pairs.length, 'pair')} of them change together, the strongest ${base(graph, c.a)} and ${base(graph, c.b)} in ${c.shared} shared commits (${Math.round(c.degree * 100)}% of their changes), across ${names.length === 1 ? `module ${names[0]}` : `modules ${names.join(', ')}`}; no import between them`,
+            action: `They change together without importing each other, so they share a concept nobody owns: put that logic in one place${files.length > 2 ? ' the others call' : ''}, or make the dependency explicit. Start with the lines they last changed together.`,
+            at: files.slice(0, 8).map((f) => ({ from: f, to: shared.get(f)!.partner, line: 1 })),
         });
-    });
+    }
 
     // grouping drift: a static disagreement between the intended and the actual structure, so activity only lifts it
     // (0.5 + 0.5 x changes percentile) and never removes it
@@ -198,6 +235,11 @@ export function fixFirst(graph: Graph, x: FixInputs): FixItem[] {
                 ...(it.type === 'split' && a >= 0 ? { group: a } : {}),
                 ...(it.type !== 'split' && a >= 0 && b >= 0 && a !== b ? { pair: [a, b] as [number, number] } : {}),
                 title: it.title, why: it.why, at: it.at.slice(0, 5), drift: { type: it.type, index },
+                action: it.type === 'misplaced'
+                    ? `Move ${base(graph, it.file!)} to ${b >= 0 ? gname(b) : 'the module it depends on'}, or give that module an API it can use from where it is.`
+                    : it.type === 'split'
+                        ? `Split ${a >= 0 ? gname(a) : 'the module'} along the parts it falls apart into, or tie them together through one API.`
+                        : `Merge ${a >= 0 && b >= 0 ? `${gname(a)} and ${gname(b)}` : 'the two modules'}, or cut the dependencies between them${it.at[0] ? ` (first: ${base(graph, it.at[0].from)}:${it.at[0].line})` : ''}.`,
             });
         });
     }
@@ -209,7 +251,8 @@ export function fixFirst(graph: Graph, x: FixInputs): FixItem[] {
         const pAgent = percentiles(afs.map((af) => af.score), () => true, false);
         afs.forEach((af, index) => {
             const locs = uniq([af.file, ...af.at.map((v) => v.from)].filter((f): f is number => f !== undefined && x.prod[f]));
-            const activity = 0.5 + 0.5 * mean(locs.map((f) => pRev[f]));
+            // the most active cited file: a finding that spans hundreds of files is not diluted by the quiet ones
+            const activity = 0.5 + 0.5 * Math.max(0, ...locs.map((f) => pRev[f]));
             const badness = af.score > 0 ? pAgent[index] : 1 / (1 + Math.log2(Math.max(1, af.rank || index + 1)));
             const reachRaw = af.file !== undefined && x.prod[af.file] ? pFan[af.file] : mean(locs.map((f) => pFan[f]));
             const reach = 0.2 + 0.8 * reachRaw;
@@ -222,6 +265,7 @@ export function fixFirst(graph: Graph, x: FixInputs): FixItem[] {
                 ...(af.pair ? { pair: af.pair } : {}),
                 title: af.title,
                 why: af.explanation,
+                action: af.suggestedFix.trim() || 'Fix what the finding describes, at the locations below.',
                 at: af.at.slice(0, 5),
                 agent: {
                     id: af.id, origin: af.origin, kind: af.kind,
@@ -260,30 +304,43 @@ export function fixFirst(graph: Graph, x: FixInputs): FixItem[] {
         });
     }
 
-    // Interleave the kinds so that one kind cannot crowd out the others: the best item of every kind first (in score
-    // order), then the second best of every kind, and so on. Scores of different kinds are not on one scale.
+    // One problem, one item: items whose first location is the same line of the same file (a depgraph cycle, the rule
+    // check and arch-agent's rule checks on one import) are merged into the best-scored one, which lists the others in
+    // `also`. Then one ranking on the priority, at two decimals; on a tie, the item more analyses agree on goes first. At
+    // most KIND_CAP items of one kind stand in any KIND_WINDOW consecutive places, so one kind cannot crowd out the
+    // others (a later item of another kind moves up instead). Measured on the Artemis golden set (2026-11-29), this
+    // puts as many or more golden problems in the first 5, 10, 20 and 50 places than the kinds taking turns.
     const byScore = (a: FixItem, b: FixItem): number => b.score - a.score || a.kind.localeCompare(b.kind) || a.title.localeCompare(b.title);
-    const byKind = new Map<string, FixItem[]>();
-    for (const it of items.sort(byScore)) (byKind.get(it.kind) ?? byKind.set(it.kind, []).get(it.kind)!).push(it);
-    const interleaveSub = (kind: string, keyOf: (it: FixItem) => string) => {
-        const list = byKind.get(kind);
-        if (!list) return;
-        const sub = new Map<string, FixItem[]>();
-        for (const it of list) { const k = keyOf(it); (sub.get(k) ?? sub.set(k, []).get(k)!).push(it); }
-        const mixed: FixItem[] = [];
-        for (let r = 0; mixed.length < list.length; r++) mixed.push(...[...sub.values()].filter((l) => l.length > r).map((l) => l[r]).sort(byScore));
-        byKind.set(kind, mixed);
-    };
-    // the same inside drift (misplaced, split, fused) and agent (review, rule-check)
-    interleaveSub('drift', (it) => it.drift!.type);
-    interleaveSub('agent', (it) => it.agent!.origin);
-    if (t) for (const [kind, list] of byKind) { const max = t.kinds[kind as FixKind]?.max; if (max !== null && max !== undefined) byKind.set(kind, list.slice(0, Math.max(0, max))); }
+    items.sort(byScore);
+    if (t) {
+        const seen = new Map<FixKind, number>();
+        items = items.filter((it) => { const max = t.kinds[it.kind]?.max, n = seen.get(it.kind) ?? 0; seen.set(it.kind, n + 1); return max === null || max === undefined || n < max; });
+    }
+    const analysis = (kind: FixKind, origin?: string): string => (kind === 'agent' ? `agent:${origin}` : kind);
+    const merged: FixItem[] = [];
+    const atLine = new Map<string, FixItem>();
+    for (const it of items) {
+        const v = it.at[0];
+        const key = v && v.line > 1 ? `${v.from}:${v.line}` : null;
+        const into = key !== null ? atLine.get(key) : undefined;
+        if (into) {
+            (into.also ??= []).push({ kind: it.kind, title: it.title, score: it.score, ...(it.agent ? { agentId: it.agent.id, origin: it.agent.origin } : {}) });
+            continue;
+        }
+        if (key !== null) atLine.set(key, it);
+        merged.push(it);
+    }
+    const analyses = (it: FixItem): number => new Set([analysis(it.kind, it.agent?.origin), ...(it.also ?? []).map((a) => analysis(a.kind, a.origin))]).size;
+    const cents = (s: number): number => Math.round(s * 100);
+    merged.sort((a, b) => cents(b.score) - cents(a.score) || analyses(b) - analyses(a) || byScore(a, b));
     const limit = x.limit ?? t?.limit ?? 100;
     const out: FixItem[] = [];
-    for (let r = 0; out.length < limit; r++) {
-        const round = [...byKind.values()].filter((l) => l.length > r).map((l) => l[r]);
-        if (!round.length) break;
-        out.push(...round.sort(byScore));
+    const rest = merged;
+    while (out.length < limit && rest.length) {
+        const recent = new Map<FixKind, number>();
+        for (const it of out.slice(-(KIND_WINDOW - 1))) recent.set(it.kind, (recent.get(it.kind) ?? 0) + 1);
+        const k = rest.findIndex((it) => (recent.get(it.kind) ?? 0) < KIND_CAP);
+        out.push(rest.splice(k < 0 ? 0 : k, 1)[0]);
     }
     return out.slice(0, limit);
 }
