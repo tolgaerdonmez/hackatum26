@@ -18,6 +18,8 @@ export function evalRun(a: Analysis, outDir: string, archRun: string | undefined
     const moduleOf = (p: string) => a.file(p)?.module ?? null;
     const j = (f: string) => (existsSync(path.join(outDir, f)) ? JSON.parse(readFileSync(path.join(outDir, f), 'utf8')) : null);
     const ranked: any[] = j('ranked.json') ?? [];
+    // synthesis's ranked.json also carries the arch-agent findings no curated item cites (for depgraph's Fix first)
+    const curated = ranked.some((f) => f.synthesis_score !== undefined) ? ranked.filter((f) => f.synthesis_score !== undefined) : ranked;
     const ref = j('reference.json');
     const sets: Record<string, EvalFinding[]> = {
         ranked: fromFindings(ranked),
@@ -25,7 +27,9 @@ export function evalRun(a: Analysis, outDir: string, archRun: string | undefined
         rankedWithReference: fromFindings(ranked.filter((f) => f.source !== 'arch-agent')),
         rankedArchOnly: fromFindings(ranked.filter((f) => f.source === 'arch-agent')),
         rankedTop15: fromFindings(ranked.filter((f) => f.rank <= 15)),
+        curated: fromFindings(curated),
         referenceGaps: fromFindings(ref?.gaps ?? []),
+        referenceFindings: fromFindings(j('findings-reference.json') ?? []),
         notes: fromNotes(path.join(outDir, 'notes')),
         notesFiltered: fromNotes(path.join(outDir, 'filtered')),
     };
