@@ -56,13 +56,13 @@
     { selector: 'node.bpie', style: {
       'pie-size': '100%', 'pie-1-background-color': AFFECT, 'pie-1-background-size': 'data(pie)', 'pie-1-background-opacity': 1,
       'border-color': AFFECT, 'border-width': 2.5, width: 'data(bsize)', height: 'data(bsize)', color: '#e6f2ff',
-      'underlay-color': AFFECT, 'underlay-opacity': 0.2, 'underlay-padding': 5, 'z-index': 8,
+      'z-index': 8,
     } },
     { selector: 'node.bpie.lbl', style: { 'z-index': 9 } },
     { selector: 'node.bseed', style: {
       'background-color': '#f2f4f7', 'border-color': '#ffffff', 'border-width': 3, 'border-style': 'solid', width: 'data(bsize)', height: 'data(bsize)',
       'outline-color': '#ffffff', 'outline-width': 2.5, 'outline-offset': 5, 'outline-opacity': 1,
-      'underlay-color': '#ffffff', 'underlay-opacity': 0.14, 'underlay-padding': 16, color: '#ffffff', 'font-weight': 'bold', 'z-index': 12,
+      'underlay-color': '#ffffff', 'underlay-opacity': 0.14, 'underlay-padding': 16, 'underlay-shape': 'ellipse', color: '#ffffff', 'font-weight': 'bold', 'z-index': 12,
     } },
     { selector: 'node.ldim', style: { opacity: 0.28, 'text-opacity': 0.45 } },
     { selector: 'edge.ldim', style: { opacity: 0.05 } },
@@ -73,7 +73,7 @@
     { selector: 'edge.flag:selected', style: { 'line-color': '#ffb27a', 'target-arrow-color': '#ffb27a', opacity: 1 } },
     { selector: 'edge.flag.faded', style: { opacity: 0.1 } },
     { selector: 'edge.flag.hl', style: { opacity: 1, 'z-index': 8 } },
-    { selector: 'node.hover', style: { 'border-color': '#ffffff', 'border-width': 3, 'underlay-color': '#ffffff', 'underlay-opacity': 0.16, 'underlay-padding': 8, opacity: 1, 'text-opacity': 1, 'z-index': 20 } },
+    { selector: 'node.hover', style: { 'border-color': '#ffffff', 'border-width': 3, 'underlay-color': '#ffffff', 'underlay-opacity': 0.16, 'underlay-padding': 8, 'underlay-shape': 'ellipse', opacity: 1, 'text-opacity': 1, 'z-index': 20 } },
   ];
 
   function create(ctx) {
@@ -180,8 +180,9 @@
       });
     }
     bar.addEventListener('click', (ev) => {
+      // <body data-lens> matches too: only a lens button inside the bar switches the lens
       const lb = ev.target.closest('[data-lens]');
-      if (lb) { setLens(lb.dataset.lens); return; }
+      if (lb && bar.contains(lb)) { setLens(lb.dataset.lens); return; }
       const sb = ev.target.closest('[data-sev]');
       if (sb) {
         const s = sb.dataset.sev, i = st.sev.indexOf(s);
@@ -460,7 +461,7 @@
       const title = (ruleName ? L.detail.spread.kind + ' ' : 'lint ') + 'score per 1k lines';
       const na = `<span class="li"><span class="sw na"></span>${st.lens === 'rules' && st.rule && L.detail && L.detail.spread.kind === 'rule' ? 'not checked by ' + esc(L.detail.spread.backend) : 'not analysed'}</span>`;
       const quiet = S.view === 'group' && st.lens !== 'bounds' ? '<span class="li"><span class="sw" style="background:#1b1f25;border-color:#3a424c"></span>other modules</span>' : '';
-      const flag = st.lens === 'bounds' ? '<span class="li"><span class="ln-sw" style="border-color:' + ACCENT + ';border-top-width:3px"></span>flagged: into a finding-heavy module</span>' : '';
+      const flag = st.lens === 'bounds' ? '<span class="li"><span class="ln-sw" style="border-color:' + ACCENT + ';border-top-width:3px"></span>flagged dependency</span>' : '';
       return `<span class="lg-t" title="Colour scale of the ${groupScale ? 'modules' : 'files and folders'}">${title}</span>${rampHTML(steps, groupScale ? 'module' : 'file')}${na}${quiet}${flag}${how}`;
     }
     function howHTML() {
@@ -523,8 +524,7 @@
     const sectOpen = (key, def) => (S.sects && S.sects.has(key) ? S.sects.get(key) : !!def);
     const lintLens = () => st.lens === 'heat' || st.lens === 'rules' || st.lens === 'bounds';
     const empty = (msg) => `<div class="emptyst">${msg || 'No findings match the filters.'}${findingsFiltered() ? ' <button type="button" class="linkbtn" data-act="lreset">Reset filters</button>' : ''}</div>`;
-    const fileName = (f, max) => `<span class="fn">${esc(fBase[f])}</span><span class="fp">${esc(ctx.shortDir(fDir[f], max || 52))}</span>`;
-    const kicker = (t) => `<div class="kicker">${esc(t)}</div>`;
+    const fileName = (f, max) => `<span class="fn">${esc(fBase[f])}</span><span class="fp mono">${esc(ctx.shortDir(fDir[f], max || 52))}</span>`;
     // column header for a ranked list (.hlist): names the bold value and the grey value at the right of each row
     const colHead = (val, aux, name) => `<div class="hhead" aria-hidden="true"><span class="nm">${name || ''}</span><span class="val">${val || ''}</span><span class="aux">${aux || ''}</span></div>`;
     // a size floor on a density ranking, shown as a removable chip with what it hides
@@ -543,7 +543,7 @@
       if (!cov.length) return `<div class="na-box"><span class="sw na"></span><div><b>Not analysed.</b> No lint backend checks ${esc(langName(f))} files, so this file has no findings because nobody looked, not because it is clean.</div></div>`;
       const sel = new Set(filter().rulesets);
       const other = cov.filter((c) => !sel.has(c.ruleset));
-      const names = cov.filter((c) => sel.has(c.ruleset)).map((c) => `<span class="cov${sel.has(c.ruleset) && st.backends.indexOf(c.backend) >= 0 ? '' : ' off'}" title="${esc(c.tool || c.backend)} · ${esc(c.ruleset)}${c.partial ? ' · partial run: may have skipped this file' : ''}">${esc(c.backend)}${c.ruleset !== scoring ? '<small>' + esc(c.ruleset) + '</small>' : ''}${c.partial ? '<small>partial</small>' : ''}</span>`).join('');
+      const names = cov.filter((c) => sel.has(c.ruleset)).map((c) => `<span class="cov${sel.has(c.ruleset) && st.backends.indexOf(c.backend) >= 0 ? '' : ' off'}" title="${esc(c.tool || c.backend)} · ${esc(c.ruleset)}${c.partial ? ' · partial run: may have skipped this file' : ''}">${esc(c.backend)}${c.ruleset !== scoring ? '<small>' + esc(c.ruleset) + '</small>' : ''}${c.partial ? '<small>partial</small>' : ''}</span>`).join(', ');
       return `<div class="covline"><span class="k">Checked by</span>${names || '<span class="cov off">no run of this ruleset</span>'}${other.length ? `<span class="covother" title="Runs of other rulesets; not part of these numbers">${esc(other[0].ruleset)}: ${esc([...new Set(other.map((c) => c.backend + (c.partial ? ' (partial)' : '')))].join(', '))}</span>` : ''}</div>`;
     }
     function statsRow(s, scaleNote) {
@@ -633,7 +633,7 @@
       top.sort((a, b) => L.fileScore[b] - L.fileScore[a] || a - b);
       if (!top.length) return h + (s.analysedFiles ? empty() : '');
       const max = L.fileScore[top[0]];
-      h += `<h2>Files with the highest lint score</h2><div class="hlist">${colHead('lint score', 'findings')}${top.slice(0, 8).map((f) => `<div class="hrow" data-act="file" data-f="${f}">${swatch(L.fileStep[f])}<span class="nm">${fileName(f, 40)}</span><span class="val">${fs(L.fileScore[f])}</span><span class="aux">${fmt(L.fileCount[f])}</span>${sevBar(sevCounts(L, f), L.fileScore[f], max)}</div>`).join('')}</div>`;
+      h += `<h2>Highest-scoring files</h2><div class="hlist">${colHead('lint score', 'findings')}${top.slice(0, 8).map((f) => `<div class="hrow" data-act="file" data-f="${f}">${swatch(L.fileStep[f])}<span class="nm">${fileName(f, 40)}</span><span class="val">${fs(L.fileScore[f])}</span><span class="aux">${fmt(L.fileCount[f])}</span>${sevBar(sevCounts(L, f), L.fileScore[f], max)}</div>`).join('')}</div>`;
       const rules = topRules(top);
       if (rules.length) h += `<h2>Most frequent rules here</h2><div class="hlist">${colHead('findings')}${rules.slice(0, 6).map((r) => `<div class="hrow" data-act="rule" data-k="r:${r.rule}"><span class="nm"><span class="fn">${esc(r.name)}</span><span class="fp">${esc(r.backend)} · ${esc(r.category)}</span></span><span class="val">${fmt(r.count)}</span><span class="aux"></span></div>`).join('')}</div>`;
       return h;
@@ -680,8 +680,10 @@
       else bounds();
       return true;
     }
-    function head(kick, title, sub) {
-      return `<div class="lhead">${kick ? kicker(kick) : ''}<h1>${title}</h1>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`;
+    // a panel title; the item's type, when it has one, starts the muted line below it ("module · …")
+    function head(type, title, sub) {
+      const s = [type ? esc(type) : '', sub].filter(Boolean).join(' · ');
+      return `<div class="lhead"><h1>${title}</h1>${s ? `<div class="sub">${s}</div>` : ''}</div>`;
     }
 
     function heatPanel() {
@@ -699,7 +701,7 @@
       </div>`;
       if (sum.notAnalysed.files) {
         const I = D.ignored && D.ignored.files ? D.ignored : null;
-        h += `<details class="naline" data-sect="nalint"${sectOpen('nalint') ? ' open' : ''}><summary><span class="sw na"></span>${pct(naCode)} of code not linted <u>details</u></summary>
+        h += `<details class="naline" data-sect="nalint"${sectOpen('nalint') ? ' open' : ''}><summary><span class="sw na"></span>${pct(naCode)} of code not linted</summary>
           <div class="note">No selected lint backend checks these languages, so they are hatched on the graph and never counted as clean:</div>
           <div class="nalangs">${sum.notAnalysed.byLang.map((x) => `<span>${esc(x.lang)} <b>${fmt(x.files)}</b></span>`).join('')}</div>
           ${I ? `<div class="note">Not in any number either: ${plural(I.files, 'file')} (${short(I.loc)} lines) left out by ${esc(I.source)}, listed under Left out on the Map.</div>` : ''}</details>`;
@@ -713,7 +715,7 @@
       const nf = L.aggregate(Array.from(groupFiles(UN)).filter((f) => !fGen[f]));
       const shown = st.heatGroupsAll ? groups : groups.slice(0, 10);
       const maxG = Math.max(...groups.map((g) => g[by] || 0), 0);
-      h += `<h2>${by === 'density' ? 'Modules with the densest findings' : 'Modules with the highest lint score'} ${seg('heatGroupSort', by, [['density', 'per 1k'], ['score', 'total']])}</h2>${sevKey()}
+      h += `<h2>${by === 'density' ? 'Densest modules' : 'Highest-scoring modules'} ${seg('heatGroupSort', by, [['density', 'per 1k'], ['score', 'total']])}</h2>${sevKey()}
         ${by === 'density' ? `<div class="floors">${floorChip('heatGroupFloor', gFloor, T.groupDensityMinCode, gHidden, 'module')}</div>` : ''}
         <div class="hlist">${colHead(by === 'density' ? 'per 1k lines' : 'lint score', by === 'density' ? 'score' : 'per 1k')}${shown.map((g) => `<div class="hrow" data-act="group" data-g="${g.group}">${swatch(g.step)}<span class="nm"><span class="fn">${esc(G[g.group].name)}</span><span class="fp">${short(g.analysedCode)} lines${g.notAnalysedFiles ? ' · ' + fmt(g.notAnalysedFiles) + ' not analysed' : ''}</span></span><span class="val">${by === 'density' ? fd(g.density) : short(g.score)}</span><span class="aux">${by === 'density' ? short(g.score) : fd(g.density)}</span>${sevBar(g.counts, g[by], maxG)}</div>`).join('')}</div>
         <div class="listfoot"><span>${plural(groups.length, 'module')} with analysed code</span>${groups.length > 10 ? `<button type="button" class="linkbtn" data-act="lset" data-k="heatGroupsAll" data-v="${!st.heatGroupsAll}">${st.heatGroupsAll ? 'Show top 10' : 'Show all ' + groups.length}</button>` : ''}</div>`;
@@ -724,7 +726,7 @@
       const files = v.hotFiles({ by: fby, limit: st.heatFilesMore ? 60 : 10, minCode: fFloor ? T.densityMinCode : 0 });
       const fHidden = fby === 'density' ? v.hotFiles({ by: fby, limit: 1e9, minCode: 0 }).length - v.hotFiles({ by: fby, limit: 1e9, minCode: T.densityMinCode }).length : 0;
       const maxF = Math.max(...files.map((r) => r[fby]), 0);
-      h += `<h2>${fby === 'score' ? 'Files with the highest lint score' : 'Files with the densest findings'} ${seg('heatFileSort', fby, [['score', 'total'], ['density', 'per 1k']])}</h2>
+      h += `<h2>${fby === 'score' ? 'Highest-scoring files' : 'Densest files'} ${seg('heatFileSort', fby, [['score', 'total'], ['density', 'per 1k']])}</h2>
         ${fby === 'density' ? `<div class="floors">${floorChip('heatFileFloor', fFloor, T.densityMinCode, fHidden, 'file')}</div>` : ''}
         <div class="hlist">${colHead(fby === 'score' ? 'lint score' : 'per 1k lines', 'findings')}${files.map((r) => `<div class="hrow" data-act="file" data-f="${r.file}">${swatch(L.fileStep[r.file])}<span class="nm">${fileName(r.file, 46)}</span><span class="val">${fby === 'score' ? fs(r.score) : fd(r.density)}</span><span class="aux">${fmt(r.findings)}</span>${sevBar(sevCounts(L, r.file), r[fby], maxF)}</div>`).join('') || empty()}</div>
         <div class="listfoot"><span>production files, generated code left out</span>${files.length >= 10 ? `<button type="button" class="linkbtn" data-act="lset" data-k="heatFilesMore" data-v="${!st.heatFilesMore}">${st.heatFilesMore ? 'Show 10' : 'Show 60'}</button>` : ''}</div>`;
@@ -732,21 +734,21 @@
     }
     function heatGroupPanel(gi) {
       const v = V(), L = v.heat, GV = ctx.GV, s = L.groups[gi];
-      let h = lintTabs('heat') + head('Module', esc(G[gi].name), esc(filterLine()));
+      let h = lintTabs('heat') + head('module', esc(G[gi].name), esc(filterLine()));
       h += `<div class="actions"><button class="btn" data-act="overview">← All modules</button><button class="btn" data-act="lstruct" data-g="${gi}">Module details</button></div>`;
       h += statsRow(s, 'modules');
       h += `<div class="note">${fmt(s.filesWithFindings)} of ${plural(s.analysedFiles, 'analysed file')} have findings${s.notAnalysedFiles ? `; ${plural(s.notAnalysedFiles, 'file')} not analysed${notAnalysedLangs(groupFiles(gi))}` : ''}. Inside the module, nodes use the file scale in the legend.</div>`;
       const units = GV.units.filter((u) => u.kind !== 'file').map((u) => ({ u, s: unitStat(L, u) })).filter((x) => x.s.findings > 0).sort((a, b) => b.s.score - a.s.score);
       if (units.length) {
         const max = units[0].s.score;
-        h += `<h2>Folders with the highest lint score</h2>${sevKey()}<div class="hlist">${colHead('lint score', 'per 1k')}${units.slice(0, 10).map(({ u, s: x }) => `<div class="hrow" data-act="unit" data-u="${u.i}">${swatch(x.step)}<span class="nm" title="${esc(u.kind === 'dir' ? u.node.path + '/' : u.dir + '/')}"><span class="fn">${esc(ctx.unitTitle(u))} <small class="cnt">${fmt(u.count)} files</small></span><span class="fp">${esc(ctx.shortDir(u.kind === 'dir' ? u.node.path : u.dir, 52))}</span></span><span class="val">${fs(x.score)}</span><span class="aux">${fd(x.density)}</span>${sevBar(x.counts, x.score, max)}</div>`).join('')}</div>`;
+        h += `<h2>Highest-scoring folders</h2>${sevKey()}<div class="hlist">${colHead('lint score', 'per 1k')}${units.slice(0, 10).map(({ u, s: x }) => `<div class="hrow" data-act="unit" data-u="${u.i}">${swatch(x.step)}<span class="nm" title="${esc(u.kind === 'dir' ? u.node.path + '/' : u.dir + '/')}"><span class="fn">${esc(ctx.unitTitle(u))} <small class="cnt">${fmt(u.count)} files</small></span><span class="fp mono">${esc(ctx.shortDir(u.kind === 'dir' ? u.node.path : u.dir, 52))}</span></span><span class="val">${fs(x.score)}</span><span class="aux">${fd(x.density)}</span>${sevBar(x.counts, x.score, max)}</div>`).join('')}</div>`;
       }
       const top = [];
       for (const f of groupFiles(gi)) if (L.analysed[f] && L.fileCount[f] && !fGen[f]) top.push(f);
       top.sort((a, b) => L.fileScore[b] - L.fileScore[a] || a - b);
       if (!top.length) { setPanelH(h + empty()); return; }
       const max = L.fileScore[top[0]];
-      h += `<h2>Files with the highest lint score</h2><div class="hlist">${colHead('lint score', 'findings')}${top.slice(0, 15).map((f) => `<div class="hrow" data-act="file" data-f="${f}">${swatch(L.fileStep[f])}<span class="nm">${fileName(f, 46)}</span><span class="val">${fs(L.fileScore[f])}</span><span class="aux">${fmt(L.fileCount[f])}</span>${sevBar(sevCounts(L, f), L.fileScore[f], max)}</div>`).join('')}</div>`;
+      h += `<h2>Highest-scoring files</h2><div class="hlist">${colHead('lint score', 'findings')}${top.slice(0, 15).map((f) => `<div class="hrow" data-act="file" data-f="${f}">${swatch(L.fileStep[f])}<span class="nm">${fileName(f, 46)}</span><span class="val">${fs(L.fileScore[f])}</span><span class="aux">${fmt(L.fileCount[f])}</span>${sevBar(sevCounts(L, f), L.fileScore[f], max)}</div>`).join('')}</div>`;
       setPanelH(h);
     }
     function setPanelH(html) { ctx.setPanel(html); }
@@ -756,7 +758,7 @@
       const cyc = r.cycleSize > 1 ? `<span class="badge cycle" title="In an import cycle of ${fmt(r.cycleSize)} files: they all share the same transitive dependents">cycle ${short(r.cycleSize)}</span>` : '';
       return `<div class="rrow" data-act="file" data-f="${r.file}">
         <span class="rk">${rank}</span>
-        <span class="nm"><span class="fn" title="${esc(fPath[r.file])}">${esc(fBase[r.file])}</span>${cyc}<span class="fp">${esc(G[r.group].name)} · ${esc(ctx.shortDir(fDir[r.file], 40))}</span></span>
+        <span class="nm"><span class="fn" title="${esc(fPath[r.file])}">${esc(fBase[r.file])}</span>${cyc}<span class="fp">${esc(G[r.group].name)} · <span class="mono">${esc(ctx.shortDir(fDir[r.file], 40))}</span></span></span>
         <span class="rv">${r.risk.toFixed(1)}</span>
         <span class="mini" title="Score percentile ${pct(r.pScore)} · reach percentile ${pct(r.pDependents)}"><span><i style="width:${100 * r.pScore}%"></i></span><span class="r"><i style="width:${100 * r.pDependents}%"></i></span></span>
         <span class="meta">score <b>${fs(r.score)}</b> · <b>${fmt(r.direct)}</b> direct · <b>${fmt(r.transitive)}</b> transitive dependents</span>
@@ -773,7 +775,7 @@
       if (inGroup != null) ranked = ranked.filter((x) => x.r.group === inGroup);
       let maxCyc = 0;
       for (let f = 0; f < dep.cycleSize.length; f++) if (dep.cycleSize[f] > maxCyc) maxCyc = dep.cycleSize[f];
-      let h = head('Blast radius', inGroup != null ? 'Riskiest files in ' + esc(G[inGroup].name) : 'Which problem files does the most code depend on?', esc(filterLine()));
+      let h = head('', inGroup != null ? 'Riskiest files in ' + esc(G[inGroup].name) : 'Which problem files does the most code depend on?', esc(filterLine()));
       h += `<div class="formula"><b>risk</b> = 100 × √(score percentile × reach percentile)<br><b>reach</b> = mean of the percentiles of direct and transitive dependents<div class="note">Over ${fmt(rows.length)} production files with findings${genOut ? `; ${plural(genOut, 'generated file')} with findings left out` : ''}. Select a file or module to see what depends on it.</div></div>`;
       if (maxCyc > 50) h += `<div class="note">${fmt(maxCyc)} files form one import cycle and share the same transitive dependents, so direct dependents also count: they still separate heavily used files inside the cycle.</div>`;
       if (!ranked.length) { setPanelH(h + empty(inGroup != null ? 'No production file in this module has findings under the filters.' : undefined)); return; }
@@ -811,8 +813,8 @@
         own = findingsHTML({ files: bs.files });
       }
       const depthSeg = seg('depth', st.depth === Infinity ? 'all' : st.depth, [[1, 'Direct'], [2, '2 steps'], ['all', 'All']]);
-      let h = head('What depends on this', title, sub) + `<div class="actions">${blastSwitch(true)}</div>` + stats;
-      h += `<div class="blasthead"><div class="big"><b>${fmt(res.total)}</b> ${res.total === 1 ? 'file' : 'files'} in <b>${fmt(res.groupsAffected)}</b> ${res.groupsAffected === 1 ? 'module depends' : 'modules depend'} on this</div><div class="depth"><span>Depth</span>${depthSeg}</div></div>`;
+      let h = head('', title, sub) + `<div class="actions">${blastSwitch(true)}</div>` + stats;
+      h += `<div class="blasthead"><div class="big"><b>${fmt(res.total)}</b> ${res.total === 1 ? 'file' : 'files'} in <b>${fmt(res.groupsAffected)}</b> ${res.groupsAffected === 1 ? 'module depends' : 'modules depend'} on this</div><div class="depth"><span>Depth:</span>${depthSeg}</div></div>`;
       if (res.groups.length) {
         const max = res.groups[0].affected;
         h += `<h2>Affected modules</h2><div class="hlist">${colHead('share', 'files')}${res.groups.slice(0, 25).map((g) => `<div class="hrow" data-act="group" data-g="${g.group}"><span class="nm"><span class="fn">${esc(G[g.group].name)}</span><span class="fp">${fmt(g.affected)} of ${fmt(g.files)} files</span></span><span class="val">${pct(g.share)}</span><span class="aux">${fmt(g.affected)}</span><span class="sharebar"><i style="width:${(100 * g.affected) / max}%"></i></span></div>`).join('')}</div>${res.groups.length > 25 ? `<div class="note">+${res.groups.length - 25} more modules</div>` : ''}`;
@@ -827,7 +829,7 @@
     const LABEL_TXT = { local: 'Local', spread: 'Spread', systemic: 'Systemic' };
     function spreadGlyph(r) {
       const g = r.eligibleGroups ? r.groups / r.eligibleGroups : 0;
-      return `<span class="glyph" title="${fmt(r.groups)} of ${fmt(r.eligibleGroups)} modules it could hit · top module holds ${pct(r.topShare)}"><span class="g1"><i style="width:${100 * g}%"></i></span><span class="g2"><i style="width:${100 * r.topShare}%"></i></span></span><span class="gtxt">${r.groups}/${r.eligibleGroups}</span>`;
+      return `<span class="glyph" title="Top bar: ${fmt(r.groups)} of ${fmt(r.eligibleGroups)} modules it could hit · bottom bar: top module holds ${pct(r.topShare)}"><span class="g1"><i style="width:${100 * g}%"></i></span><span class="g2"><i style="width:${100 * r.topShare}%"></i></span></span><span class="gtxt">${r.groups}/${r.eligibleGroups}</span>`;
     }
     function ruleRow(r) {
       return `<div class="srow" data-act="rule" data-k="${r.key}">
@@ -850,11 +852,11 @@
           <select id="rulesort" aria-label="Sort"><option value="count"${st.ruleSort === 'count' ? ' selected' : ''}>Most findings</option><option value="groups"${st.ruleSort === 'groups' ? ' selected' : ''}>Most modules</option><option value="score"${st.ruleSort === 'score' ? ' selected' : ''}>Highest score</option></select></div>`;
       }
       h += `<details class="how"><summary>How the labels are set</summary><ul>
-        <li><span class="lbl l-local">Local</span> the top module holds at least ${pct(T.local.topShareAtLeast)} of the findings, or at most ${T.local.groupsAtMost} modules are affected.</li>
-        <li><span class="lbl l-systemic">Systemic</span> at least ${pct(T.systemic.groupShareAtLeast)} of the modules the rule could hit are affected and the top module holds under ${pct(T.systemic.topShareBelow)}.</li>
-        <li><span class="lbl l-spread">Spread</span> everything in between.</li>
+        <li><span class="lbl l-local">Local</span>: the top module holds at least ${pct(T.local.topShareAtLeast)} of the findings, or at most ${T.local.groupsAtMost} modules are affected.</li>
+        <li><span class="lbl l-systemic">Systemic</span>: at least ${pct(T.systemic.groupShareAtLeast)} of the modules the rule could hit are affected and the top module holds under ${pct(T.systemic.topShareBelow)}.</li>
+        <li><span class="lbl l-spread">Spread</span>: everything in between.</li>
         <li>"Could hit" = modules with code checked by the rule's backend (for a category: any analysed code). The glyph shows modules affected of those (top bar) and the top module's share (bottom bar).</li></ul></details>`;
-      h += `<div class="srow shead"><span class="fn">${st.ruleTab === 'rules' ? 'rule' : 'category'} <span class="ghd">· bars: modules hit of those it could hit, top module's share</span></span><span class="val">findings</span></div><div id="rulelist" class="slist"></div>`;
+      h += `<div class="srow shead"><span class="fn">${st.ruleTab === 'rules' ? 'rule' : 'category'}</span><span class="val">findings</span></div><div id="rulelist" class="slist"></div>`;
       setPanelH(h);
       drawRuleList();
       const q = $('ruleq');
@@ -890,9 +892,9 @@
         ? (r.topShare >= T.local.topShareAtLeast ? `${pct(r.topShare)} of its findings sit in ${esc(r.topGroup >= 0 ? G[r.topGroup].name : '–')}` : `only ${plural(r.groups, 'module')} affected`)
         : r.label === 'systemic' ? `${r.groups} of ${r.eligibleGroups} modules it could hit are affected and no module holds more than ${pct(r.topShare)}`
           : `${r.groups} of ${r.eligibleGroups} modules affected; top module holds ${pct(r.topShare)}`;
-      let h = `<div class="actions" style="margin-top:0"><button class="btn" data-act="lrules">← All ${st.ruleTab === 'rules' ? 'rules' : 'categories'}</button></div>`;
-      h += head(r.kind === 'rule' ? 'Rule' : 'Category', esc(r.name), r.kind === 'rule' ? `${esc(r.backend)} · ${esc(r.category)}${r.url ? ` · <a class="docs" href="${esc(r.url)}" target="_blank" rel="noopener">documentation ↗</a>` : ''}` : `${fmt(r.rules)} rules`);
-      h += `<div class="labelbox l-${r.label}"><span class="lbl l-${r.label}">${LABEL_TXT[r.label]}</span> ${why}.</div>`;
+      let h = `<div class="backnav"><button type="button" class="linkbtn" data-act="lrules">← All ${st.ruleTab === 'rules' ? 'rules' : 'categories'}</button></div>`;
+      h += head(r.kind === 'rule' ? 'rule' : 'category', esc(r.name), r.kind === 'rule' ? `${esc(r.backend)} · ${esc(r.category)}${r.url ? ` · <a class="docs" href="${esc(r.url)}" target="_blank" rel="noopener">documentation ↗</a>` : ''}` : `${fmt(r.rules)} rules`);
+      h += `<div class="labelbox l-${r.label}"><span class="lbl l-${r.label}">${LABEL_TXT[r.label]}</span>: ${why}.</div>`;
       if (!r.count) { setPanelH(h + empty('No findings of this ' + r.kind + ' match the filters.')); return; }
       h += `<div class="stats"><div><div class="v">${fmt(r.count)}</div><div class="k">findings</div></div><div><div class="v">${fmt(r.files)}</div><div class="k">files</div></div><div><div class="v">${r.groups}<small> / ${r.eligibleGroups}</small></div><div class="k">modules affected</div></div></div>`;
       if (r.unassigned) h += `<div class="note">${plural(r.unassigned, 'finding')} in files without a module (not a feature).</div>`;
@@ -915,12 +917,12 @@
     function bounds() {
       const v = V(), B = v.boundaries();
       const nAnalysed = v.heat.groups.slice(0, NG).filter((g) => g.density != null).length;
-      let h = head('Boundaries', 'Where does clean code depend on problem code?', esc(filterLine()));
+      let h = head('', 'Where does clean code depend on problem code?', esc(filterLine()));
       h += `<div class="formula">A module dependency is <b style="color:${ACCENT}">flagged</b> when the target module's density is in the top quarter of modules (≥ <b>${fd(B.threshold)}</b> per 1k lines, ${B.topGroups} of ${nAnalysed} modules) and at least <b>2×</b> the source module's.</div>`;
       if (!B.flagged.length) h += empty('No module dependency is flagged under the current filters.');
       else {
         const max = B.flagged[0].edges;
-        h += `<h2>Flagged dependencies <span>${B.flagged.length}</span></h2><div class="hlist">${colHead('file edges')}${B.flagged.map((x) => `<div class="hrow flagrow" data-act="flag" data-a="${x.from}" data-b="${x.to}"><span class="nm"><span class="fn">${esc(G[x.from].name)} <span class="arr">→</span> ${esc(G[x.to].name)}</span><span class="fp">${swatch(v.heat.groupStep[x.from])}${fd(x.fromDensity)} → ${swatch(v.heat.groupStep[x.to])}${fd(x.toDensity)} · ${Number.isFinite(x.ratio) ? x.ratio.toFixed(1) + '×' : 'clean source'} · ${plural(x.hotTargets, 'hot file')}</span></span><span class="val">${fmt(x.edges)}</span><span class="aux"></span><span class="sharebar flag"><i style="width:${(100 * x.edges) / max}%"></i></span></div>`).join('')}</div>`;
+        h += `<h2>Flagged dependencies <span>${B.flagged.length}</span></h2><div class="hlist">${colHead('imports')}${B.flagged.map((x) => `<div class="hrow flagrow" data-act="flag" data-a="${x.from}" data-b="${x.to}"><span class="nm"><span class="fn">${esc(G[x.from].name)} <span class="arr">→</span> ${esc(G[x.to].name)}</span><span class="fp">${swatch(v.heat.groupStep[x.from])}${fd(x.fromDensity)} → ${swatch(v.heat.groupStep[x.to])}${fd(x.toDensity)} · ${Number.isFinite(x.ratio) ? x.ratio.toFixed(1) + '×' : 'clean source'} · ${plural(x.hotTargets, 'hot file')}</span></span><span class="val">${fmt(x.edges)}</span><span class="aux"></span><span class="sharebar flag"><i style="width:${(100 * x.edges) / max}%"></i></span></div>`).join('')}</div>`;
       }
       const big = B.cycles[0];
       const most = B.cycles.reduce((m, c) => Math.max(m, c.groups.length), 0);
@@ -931,7 +933,7 @@
         h += `<h2>Mutual dependencies <span>${B.mutual.length} pairs</span></h2><div class="hlist">${colHead('score')}${B.mutual.slice(0, 20).map((m) => {
           const weakAB = m.edgesAB <= m.edgesBA;
           const [wa, wb] = weakAB ? [m.a, m.b] : [m.b, m.a];
-          return `<div class="hrow" data-act="gedge" data-a="${wa}" data-b="${wb}" title="Opens the weaker direction, usually the one to cut"><span class="nm"><span class="fn">${esc(G[m.a].name)} <span class="arr">⇄</span> ${esc(G[m.b].name)}</span><span class="fp">${fmt(m.edgesAB)} → · ← ${fmt(m.edgesBA)} file edges · weaker: ${esc(G[wa].name)} → ${esc(G[wb].name)}</span></span><span class="val">${short(m.score)}</span><span class="aux"></span></div>`;
+          return `<div class="hrow" data-act="gedge" data-a="${wa}" data-b="${wb}" title="Opens the weaker direction, usually the one to cut"><span class="nm"><span class="fn">${esc(G[m.a].name)} <span class="arr">⇄</span> ${esc(G[m.b].name)}</span><span class="fp">cut ${esc(G[wa].name)} → ${esc(G[wb].name)} (${plural(wa === m.a ? m.edgesAB : m.edgesBA, 'import')}) · ${fmt(wa === m.a ? m.edgesBA : m.edgesAB)} the other way</span></span><span class="val">${short(m.score)}</span><span class="aux"></span></div>`;
         }).join('')}</div>${B.mutual.length > 20 ? `<div class="note">+${B.mutual.length - 20} more pairs</div>` : ''}`;
       }
       setPanelH(h);
@@ -943,16 +945,16 @@
       const ev = v.boundaryEvidence(a, b);
       S.edgePanel = null;
       S.redraw = () => { if (!evidencePanel(a, b)) ctx.showDefaultPanel(); };
-      let h = `<div class="actions" style="margin-top:0"><button class="btn" data-act="lbounds">← All flagged dependencies</button></div>`;
-      h += head('Flagged dependency', `${esc(G[a].name)} <span class="arr">→</span> ${esc(G[b].name)}`, `${plural(ev.edges, 'file edge')} · ${plural(ev.targets.length, 'target file')}, ${fmt(ev.hotCount)} with findings`);
+      let h = `<div class="backnav"><button type="button" class="linkbtn" data-act="lbounds">← All flagged dependencies</button></div>`;
+      h += head('flagged dependency', `${esc(G[a].name)} <span class="arr">→</span> ${esc(G[b].name)}`, `${plural(ev.edges, 'import')} · ${plural(ev.targets.length, 'target file')}, ${fmt(ev.hotCount)} with findings`);
       h += `<div class="stats"><div><div class="v">${swatch(v.heat.groupStep[a])}${fd(x.fromDensity)}</div><div class="k">${esc(G[a].name)} per 1k lines</div></div><div><div class="v">${swatch(v.heat.groupStep[b])}${fd(x.toDensity)}</div><div class="k">${esc(G[b].name)} per 1k lines</div></div><div><div class="v">${Number.isFinite(x.ratio) ? x.ratio.toFixed(1) + '×' : '∞'}</div><div class="k">ratio · threshold ≥ ${fd(B.threshold)}</div></div></div>`;
       h += `<h2>Hot files ${esc(G[a].name)} depends on</h2><div class="note" style="margin:-4px 0 4px">Expand a file for the files in ${esc(G[a].name)} that import it.</div>`;
       const hot = ev.targets.filter((t) => t.score > 0);
-      h += hot.length ? `<div class="evhead" aria-hidden="true"><span></span><span class="val">findings</span><span class="aux">importers</span></div>` + hot.slice(0, 40).map((t) => `<details class="evrow" data-f="${t.file}"><summary><span class="nm"><span class="fn">${esc(fBase[t.file])}</span><span class="fp">${esc(ctx.shortDir(fDir[t.file], 50))}</span></span><span class="val">${fmt(t.findings)}</span><span class="aux">${fmt(t.importerCount)}</span></summary>
+      h += hot.length ? `<div class="evhead" aria-hidden="true"><span></span><span class="val">findings</span><span class="aux">importers</span></div>` + hot.slice(0, 40).map((t) => `<details class="evrow" data-f="${t.file}"><summary><span class="nm"><span class="fn">${esc(fBase[t.file])}</span><span class="fp mono">${esc(ctx.shortDir(fDir[t.file], 50))}</span></span><span class="val">${fmt(t.findings)}</span><span class="aux">${fmt(t.importerCount)}</span></summary>
           <div class="imps"><div class="impo"><a class="linkbtn" data-act="file" data-f="${t.file}">Open ${esc(fBase[t.file])} with its findings</a></div><div class="note" style="margin:2px 0 4px">imported by</div>${t.importers.slice(0, 40).map((im) => `<div class="imp"><span class="ln">L${im.line}</span><a class="path" data-act="file" data-f="${im.file}"><span class="dir">${esc(ctx.shortDir(fDir[im.file], 34))}</span><b>${esc(fBase[im.file])}</b></a></div>`).join('')}${t.importers.length > 40 ? `<div class="note">+${t.importers.length - 40} more</div>` : ''}</div></details>`).join('') + (hot.length > 40 ? `<div class="note">+${hot.length - 40} more hot files</div>` : '') : empty('None of the depended-on files has findings under the filters.');
       const clean = ev.targets.length - hot.length;
       if (clean) h += `<div class="note">${plural(clean, 'other target file')} without findings.</div>`;
-      h += `<div class="actions"><button class="btn" data-act="ledges" data-a="${a}" data-b="${b}">All ${fmt(ev.edges)} file edges</button></div>`;
+      h += `<div class="actions"><button class="btn" data-act="ledges" data-a="${a}" data-b="${b}">All ${fmt(ev.edges)} imports</button></div>`;
       ctx.setPanel(h);
       return true;
     }

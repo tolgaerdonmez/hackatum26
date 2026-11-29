@@ -9,7 +9,6 @@
 <body>
 <header class="top">
   <div class="brand">
-    <svg class="mark" viewBox="0 0 20 20" aria-hidden="true"><circle cx="5" cy="5" r="3"/><circle cx="15" cy="7" r="2.2"/><circle cx="8" cy="15" r="2.6"/><path d="M7.5 6.5l5.3 0.9M6 7.8l1.3 4.6M13.8 9l-3.9 4.2"/></svg>
     <span class="repo" id="repo"></span>
     <span class="title">code quality report</span>
   </div>
@@ -28,7 +27,7 @@
         <div class="mm-sec" id="moreLenses" aria-label="More views"></div>
         <div class="mm-sec mm-pages">
           <button type="button" class="mm-item" id="clustersBtn" title="Compare the modules with calculated clusters on the graph" hidden><span>Compare groupings</span><kbd>C</kbd></button>
-          <button type="button" class="mm-item" id="metricsBtn" title="Every metric in tables, with the Fix-first list" hidden><span>Full report and tables</span><kbd>M</kbd></button>
+          <button type="button" class="mm-item" id="metricsBtn" title="Every metric in tables, with the Fix-first list" hidden><span>Full report</span><kbd>M</kbd></button>
         </div>
         <div class="mm-sec mm-opts" aria-label="Graph options">
           <div class="mm-h">Graph options</div>
@@ -47,9 +46,9 @@
     <div class="hud-bottom">
       <div class="legend" id="legend"></div>
       <div class="threshold" id="threshold" tabindex="0" aria-describedby="wTip">
-        <label for="w">edges ≥ <output id="wOut">1</output></label>
-        <input type="range" id="w" min="0" max="0" value="0" step="1" aria-label="Minimum file edges for a module dependency to be drawn">
-        <div class="wtip" id="wTip" role="tooltip">Draws a dependency between two modules only when it has at least this many file-level edges. <span id="wInfo"></span></div>
+        <label for="w">imports ≥ <output id="wOut">1</output></label>
+        <input type="range" id="w" min="0" max="0" value="0" step="1" aria-label="Minimum imports for a module dependency to be drawn">
+        <div class="wtip" id="wTip" role="tooltip">Draws a dependency between two modules only when it has at least this many imports. <span id="wInfo"></span></div>
       </div>
       <button class="ghost" id="fit" title="Fit graph to screen (F)">Fit</button>
     </div>

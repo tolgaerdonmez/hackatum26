@@ -54,6 +54,7 @@
     const r2 = (x) => (x == null || x < 0 ? '–' : (Math.round(x * 100) / 100).toFixed(2));
     const pct = (x) => (x == null || x < 0 ? '–' : Math.round(x * 100) + '%');
     const num = (x) => (x == null ? '–' : fmt(x));
+    const plural = (n, w) => fmt(n) + ' ' + (n === 1 ? w : w + 's');
     // Code links: the hosted source pinned to the analysed commit first (GitHub), the local checkout in VS Code second.
     // Line 1 is no evidence (hotspot and coupling items point at a whole file), so it reads "open file".
     const webHref = (f, line) => (A.sourceBase ? A.sourceBase + fPath[f].split('/').map(encodeURIComponent).join('/') + (line > 1 ? '#L' + line : '') : null);
@@ -167,7 +168,7 @@
       const head = cols.map((c) => `<th class="${c.num ? 'n' : ''}${c.id === cid ? ' on' : ''}${c.group ? ' g-' + c.group.toLowerCase().replace(/\W+/g, '') : ''}" data-mact="sort" data-t="${key}" data-c="${c.id}" title="${esc(c.title || '')}">${esc(c.name)}${c.id === cid ? (dir < 0 ? ' ↓' : ' ↑') : ''}</th>`).join('');
       const shown = rows.slice(0, limit || rows.length);
       const body = shown.map((r) => `<tr>${cols.map((c) => `<td class="${c.num ? 'n' : ''}${c.cls ? ' ' + c.cls(r) : ''}">${c.html ? c.html(r) : esc(String(c.fmt ? c.fmt(c.get(r)) : c.get(r) == null ? '–' : c.get(r)))}</td>`).join('')}</tr>`).join('');
-      return `<div class="mtable"><table><thead>${groupsRow}<tr>${head}</tr></thead><tbody>${body || `<tr><td colspan="${cols.length}" class="empty">Nothing matches.</td></tr>`}</tbody></table></div>`;
+      return `<div class="mtable${groupsRow ? ' wide' : ''}"><table><thead>${groupsRow}<tr>${head}</tr></thead><tbody>${body || `<tr><td colspan="${cols.length}" class="empty">Nothing matches.</td></tr>`}</tbody></table></div>`;
     }
     function filterBox(key, placeholder, count, total, unit) {
       return `<div class="mfilter"><input type="search" data-mq="${key}" value="${esc(st.q[key])}" placeholder="${esc(placeholder)}" spellcheck="false" autocomplete="off"><span class="cnt">${fmt(count)} of ${fmt(total)}${unit ? ' ' + esc(unit) : ''}</span></div>`;
@@ -206,15 +207,17 @@
           </div>
         </li>`;
       }).join('');
-      return `<div class="mintro"><p>The ${fmt(A.fixFirst.length)} root causes to fix first, ranked across hotspots, breaks of the repository's own rules, cycles between modules, hidden change coupling, drift from the declared modules${A.agent ? ' and arch-agent findings (rules + LLM review)' : ''}. Kinds take turns, so one cycle is not buried under twenty hotspots; hover a priority to see how it is calculated.${A.suppressed ? ` ${fmt(A.suppressed.count)} ${A.suppressed.count === 1 ? 'item is' : 'items are'} suppressed by the repository's configuration (see Configuration on the Repository tab).` : ''}</p></div>
-        <div class="mbar"><span class="lbl">Kinds</span>${chips}</div>
+      return `<div class="mintro"><p>${plural(A.fixFirst.length, 'item')} ranked by priority (activity × badness × reach); kinds alternate.${A.agent ? ' Includes arch-agent findings (rules + LLM review).' : ''}${A.suppressed ? ` ${fmt(A.suppressed.count)} ${A.suppressed.count === 1 ? 'item is' : 'items are'} suppressed by the repository's configuration (see Configuration on the Repository tab).` : ''}</p></div>
+        <div class="mbar"><span class="mlabel">Kinds:</span>${chips}</div>
         <ol class="mprobs">${rows || '<li class="empty">No item of the selected kinds.</li>'}</ol>
         ${items.length > st.limit.problems ? `<button type="button" class="btn showmore" data-mact="more" data-k="problems">Show more (${fmt(items.length - st.limit.problems)} left)</button>` : ''}`;
     }
 
     // ------------------------------------------------------------ repository summary
     function card(value, label, note, cls) {
-      return `<div class="mcard${cls ? ' ' + cls : ''}"><div class="v">${value}</div><div class="l">${esc(label)}</div>${note ? `<div class="x">${note}</div>` : ''}</div>`;
+      // a zero is no finding, not a good result: it is greyed, never coloured
+      const zero = value === '0' || value === '0%';
+      return `<div class="mcard${cls ? ' ' + cls : ''}${zero ? ' zero' : ''}"><div class="v">${value}</div><div class="l">${esc(label)}</div>${note ? `<div class="x">${note}</div>` : ''}</div>`;
     }
     function summaryHTML() {
       const rp = A.repo;
@@ -389,9 +392,8 @@
       const cols = shownCols('groups', allCols);
       const all = groupRows();
       const rows = sortRows(all.filter((r) => matches('groups', r.name)), cols, 'groups');
-      const pick = pickGrouping ? `<span class="lbl">Grouping</span>${seg('grouping', st.grouping, groupings.map((g) => [g.id, g.name]))}` : '';
-      return `<div class="mintro"><p>Every ${oneName(st.grouping)} with its size, dependencies, history and rule breaks. Click a column to sort, a name to show it on the graph; More columns adds coupling, design and drift metrics.</p></div>
-        <div class="mbar">${pick}${moreSwitch('groups')}${filterBox('groups', 'Filter by name', rows.length, all.length, oneName(st.grouping) + (all.length === 1 ? '' : 's'))}</div>${tableHTML('groups', cols, rows)}${explain(cols)}`;
+      const pick = pickGrouping ? `<span class="mlabel">Grouping:</span>${seg('grouping', st.grouping, groupings.map((g) => [g.id, g.name]))}` : '';
+      return `<div class="mbar">${pick}${moreSwitch('groups')}${filterBox('groups', 'Filter by name', rows.length, all.length, oneName(st.grouping) + (all.length === 1 ? '' : 's'))}</div>${tableHTML('groups', cols, rows)}${explain(cols)}`;
     }
 
     // ------------------------------------------------------------ files
@@ -449,13 +451,13 @@
       const cols = shownCols('files', allCols);
       const all = fileRows();
       const rows = sortRows(all.filter((r) => matches('files', r.key + ' ' + (r.g || ''))), cols, 'files');
-      const pick = pickGrouping ? `<span class="lbl">Grouping</span>${seg('grouping', st.grouping, groupings.map((g) => [g.id, g.name]))}` : '';
+      const pick = pickGrouping ? `<span class="mlabel">Grouping:</span>${seg('grouping', st.grouping, groupings.map((g) => [g.id, g.name]))}` : '';
       // the header counts production code files (A.codeFiles); the table adds the other production files of the graph
       let nCode = 0;
       for (const r of all) if (F.prod[r.f]) nCode++;
-      const scope = nCode === all.length ? `The ${fmt(nCode)} production code files with their metrics.`
-        : `The ${fmt(nCode)} production code files with their metrics, and ${fmt(all.length - nCode)} other production files of the dependency graph (templates, styles, configuration) that have only module and drift figures.`;
-      return `<div class="mintro"><p>${scope} Sort by any column to get the top files by that metric; the filter matches path and ${oneName(st.grouping)}. A file name shows it on the graph, <i>open file</i> opens it on GitHub.</p></div>
+      const scope = nCode === all.length ? `${plural(nCode, 'production code file')}.`
+        : `${plural(nCode, 'production code file')}, plus ${plural(all.length - nCode, 'other file')} that only ${all.length - nCode === 1 ? 'has' : 'have'} module and drift figures.`;
+      return `<div class="mintro"><p>${scope}</p></div>
         <div class="mbar">${pick}${moreSwitch('files')}<label class="switch"><input type="checkbox" data-mact="onlydrift"${st.onlyDrift ? ' checked' : ''}><span class="track"></span>Only misplaced</label>${filterBox('files', 'Filter by path or ' + oneName(st.grouping), rows.length, all.length, 'files')}</div>
         ${tableHTML('files', cols, rows, st.limit.files)}
         ${rows.length > st.limit.files ? `<button type="button" class="btn showmore" data-mact="more" data-k="files">Show ${fmt(Math.min(200, rows.length - st.limit.files))} more of ${fmt(rows.length - st.limit.files)}</button>` : ''}${explain(cols)}`;
@@ -465,13 +467,13 @@
     function clustersHTML() {
       const gd = grouping();
       if (!gd || !st.alg) return '<div class="note">Built without clustering (--no-clustering): no clusters to show.</div>';
-      const intro = `<div class="mintro"><p>A cross-check for researchers: community detection groups the files by their dependencies alone, and the tables compare that with the declared modules. It is not part of the Fix-first ranking except through drift.</p></div>`;
+      const intro = `<div class="mintro"><p>A cross-check for researchers: community detection groups the files by their dependencies alone, and the tables compare that with the declared modules.</p></div>`;
       const table = gd.clusters.find((t) => t.algorithm === st.alg);
       const one = oneName(st.grouping);
       const cols = [
         { id: 'cluster', name: 'Cluster', num: true, get: (r) => r.c.cluster, html: (r) => `<a class="mgo" data-mact="cluster" data-a="${st.alg}" data-c="${r.c.cluster}" title="Light up its files on the graph">#${r.c.cluster}</a>` },
         { id: 'size', name: 'Files', num: true, get: (r) => r.c.size, fmt: num, title: 'Files in the cluster' },
-        { id: 'top', name: `Largest ${one}s`, get: (r) => r.key, html: (r) => r.c.top.filter(([x]) => x >= 0).slice(0, 5).map(([x, , s]) => `<span class="mtag${gd.shared[x] ? '' : ' grp'}">${esc(gd.names[x])} ${pct(s)}</span>`).join(' ') },
+        { id: 'top', name: `Largest ${one}s`, get: (r) => r.key, html: (r) => r.c.top.filter(([x]) => x >= 0).slice(0, 5).map(([x, , s]) => `<span class="mtag${gd.shared[x] ? '' : ' grp'}">${esc(gd.names[x])} ${pct(s)}</span>`).join(', ') },
         { id: 'purity', name: 'Purity', num: true, get: (r) => r.c.purity, fmt: pct, title: `Share of the largest non-kernel ${one} among the cluster's non-kernel files: low = it mixes ${one}s` },
         { id: 'eff', name: `Eff. ${one}s`, num: true, get: (r) => r.c.effGroups, fmt: r2, title: `2^entropy of its non-kernel files over the ${one}s` },
         { id: 'mixed', name: 'Mixed', num: true, get: (r) => r.c.mixed, fmt: num, title: `Non-kernel ${one}s holding at least ${pct(DR.options.mixShare)} of it` },
@@ -482,8 +484,8 @@
       ];
       const all = table.clusters.map((c) => ({ key: c.top.filter(([x]) => x >= 0).map(([x]) => gd.names[x]).join(' '), c }));
       const rows = sortRows(all.filter((r) => matches('clusters', '#' + r.c.cluster + ' ' + r.key)), cols, 'clusters');
-      const pickG = pickGrouping ? `<span class="lbl">Composition by</span>${seg('grouping', st.grouping, groupings.map((g) => [g.id, g.name]))}` : '';
-      const pickA = `<span class="lbl">Clusters</span>${seg('alg', st.alg, gd.clusters.map((t) => [t.algorithm, (t.algorithm === 'louvain' ? 'Louvain' : 'Leiden') + ' (seed ' + t.referenceSeed + ')']))}`;
+      const pickG = pickGrouping ? `<span class="mlabel">Composition by:</span>${seg('grouping', st.grouping, groupings.map((g) => [g.id, g.name]))}` : '';
+      const pickA = `<span class="mlabel">Clusters:</span>${seg('alg', st.alg, gd.clusters.map((t) => [t.algorithm, (t.algorithm === 'louvain' ? 'Louvain' : 'Leiden') + ' (seed ' + t.referenceSeed + ')']))}`;
       return `${intro}${agreementHTML()}<h2>Clusters</h2><div class="mintro"><p>The clusters of the reference run (highest modularity) of ${st.alg === 'louvain' ? 'Louvain' : 'Leiden'}; its runs match each other at ${pct(table.stability)} on average (best Jaccard match per cluster, size-weighted). A cluster that mixes ${one}s is a hidden-coupling candidate when it reappears across seeds.</p></div>
         <div class="mbar">${pickA}${pickG}${filterBox('clusters', 'Filter by ' + oneName(st.grouping), rows.length, all.length)}</div>${tableHTML('clusters', cols, rows)}${explain(cols)}`;
     }
@@ -492,7 +494,7 @@
     function render() {
       const body = st.tab === 'problems' ? problemsHTML() : st.tab === 'summary' ? summaryHTML() : st.tab === 'groups' ? groupsHTML() : st.tab === 'files' ? filesHTML() : clustersHTML();
       page.innerHTML = `<div class="mhead">
-          <div class="mtitle"><h1>Full report</h1><span class="sub">${esc(D.repo.name)}${D.repo.commit ? ' · ' + esc(D.repo.commit.slice(0, 8)) : ''} · ${fmt(A.codeFiles)} production code files</span></div>
+          <div class="mtitle"><h1>Full report</h1><span class="sub">${fmt(A.codeFiles)} production code files</span></div>
           <nav class="mtabs">${TABS.filter((t) => t.id !== 'clusters' || (DR && st.alg)).map((t) => `<button type="button" data-mact="tab" data-k="${t.id}" class="${st.tab === t.id ? 'on' : ''}">${esc(t.name)}</button>`).join('')}</nav>
           <button type="button" class="ghost" data-mact="close" title="Back to the graph (M or Escape)">Back to graph</button>
         </div><div class="mbody">${body}</div>`;

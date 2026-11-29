@@ -100,7 +100,7 @@
       } },
       { selector: 'node.fade', style: { opacity: 0.2, 'text-opacity': 0.35 } },
       { selector: 'node.hit', style: { 'border-color': '#ffffff', 'border-width': 3 } },
-      { selector: 'node.src', style: { 'border-color': '#ffffff', 'border-width': 3.5, 'underlay-color': '#ffffff', 'underlay-opacity': 0.16, 'underlay-padding': 8, opacity: 1, 'text-opacity': 1, 'z-index': 12 } },
+      { selector: 'node.src', style: { 'border-color': '#ffffff', 'border-width': 3.5, 'underlay-color': '#ffffff', 'underlay-opacity': 0.16, 'underlay-padding': 8, 'underlay-shape': 'ellipse', opacity: 1, 'text-opacity': 1, 'z-index': 12 } },
       { selector: 'node:selected', style: { 'border-color': '#ffffff', 'border-width': 3.5, 'border-style': 'solid', 'z-index': 15 } },
       { selector: 'node.frame:selected', style: { 'border-width': 2, 'border-color': '#5b9cf0', 'z-index': 0 } },
       { selector: 'edge', style: {
@@ -651,7 +651,7 @@
       cy.on('mouseover', 'edge', (ev) => {
         const l = pane.lists.get(ev.target.id());
         if (!l) return;
-        tip.innerHTML = `<b>${esc(l.a)} → ${esc(l.b)}</b><br>${plural(l.edges.length, 'file-level dependency', 'file-level dependencies')}<br><span class="m">Click to list files and lines</span>`;
+        tip.innerHTML = `<b>${esc(l.a)} → ${esc(l.b)}</b><br>${plural(l.edges.length, 'import')}<br><span class="m">Click to list files and lines</span>`;
         tip.hidden = false;
         const st = stage.getBoundingClientRect(), r = pane.cyEl.getBoundingClientRect(), q = ev.renderedPosition || { x: 0, y: 0 };
         tip.style.left = Math.min(r.left - st.left + q.x + 14, st.width - 370) + 'px';

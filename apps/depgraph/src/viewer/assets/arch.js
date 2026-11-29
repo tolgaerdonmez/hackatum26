@@ -76,7 +76,8 @@
     const href = (f, line) => A.sourceBase ? A.sourceBase + fPath[f].split('/').map(encodeURIComponent).join('/') + (line ? '#L' + line : '')
       : (D.repo && D.repo.root ? 'vscode://file' + encodeURI(D.repo.root.replace(/\/$/, '') + '/' + fPath[f]) + ':' + (line || 1) : null);
     const gname = (g) => (g >= 0 && g < NG ? G[g].name : 'unassigned');
-    const head = (kick, title, sub) => `<div class="lhead"><div class="kicker">${esc(kick)}</div><h1>${title}</h1>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`;
+    // a panel title; the item's type, when it has one, starts the muted line below it ("module · …")
+    const head = (type, title, sub) => { const s = [type ? esc(type) : '', sub].filter(Boolean).join(' · '); return `<div class="lhead"><h1>${title}</h1>${s ? `<div class="sub">${s}</div>` : ''}</div>`; };
     const colHead = (val, aux, name) => `<div class="hhead" aria-hidden="true"><span class="nm">${name || ''}</span><span class="val">${val || ''}</span><span class="aux">${aux || ''}</span></div>`;
 
     // ------------------------------------------------------------ indexes
@@ -297,6 +298,8 @@
     // its tooltip gives the exact bounds of the five steps, so the legend stays one short line
     const fv = (x) => (st.metric === 'viol' ? fmt(x) : st.metric === 'churn' ? (S.view !== 'group' ? rate(x) : short(x)) : r2(x));
     const windowText = () => (H ? `last ${H.months} months` : 'no history');
+    // the sub line of the Fix first and Churn panels
+    const historyText = () => (H ? `Git history ${esc(H.since)} to ${esc(H.until)}` : 'No git history');
     function legendHTML() {
       const sc = scales(), groupScale = S.view !== 'group', churn = st.metric === 'churn';
       const s = groupScale ? sc.groups : unitSteps() || sc.files;
@@ -341,28 +344,40 @@
       drift: 'Activity: how often the drifting files changed (it only lifts the item). Badness: how clear and stable the drift is across clustering runs. Impact: how much code it touches.',
       agent: 'Activity: git changes in the cited files (it only lifts the item). Badness: arch-agent deterministic impact score. Impact: how widely the primary or target file is used.',
     };
-    // a link into the code: "File.java:55" for a line, "open file" when the item has no line (hotspots, change coupling)
+    // a link into the code: "File.java:55" for a line, the file name when the item has no line
     function evLink(f, line, label) {
       const u = href(f, line > 1 ? line : 0);
-      const text = label || (line > 1 ? fBase[f] + ':' + line : 'open file');
+      const text = label || (line > 1 ? fBase[f] + ':' + line : fBase[f]);
       return `<a class="evl" data-act="aln"${u ? ` href="${esc(u)}" target="_blank" rel="noopener"` : ''} title="${esc(fPath[f])}${line > 1 ? ':' + line : ''}">${esc(text)}</a>`;
     }
     const navFile = (f) => `<a class="evf" data-act="file" data-f="${f}" title="Show ${esc(fPath[f])} on the graph">${esc(fBase[f])}</a>`;
     // "File.java:55 → Target.java": the name shows the file on the graph, ":55" opens the line; the folder below
     const vrow = (from, line, to, meta, noDir) => {
-      const sub = [noDir ? '' : esc(ctx.shortDir(fDir[from], 60)), meta || ''].filter(Boolean).join(' · ');
+      const sub = [noDir ? '' : `<span class="mono">${esc(ctx.shortDir(fDir[from], 60))}</span>`, meta || ''].filter(Boolean).join(' · ');
       return `<div class="avrow"><div>${navFile(from)}${evLink(from, line, ':' + line)}${to != null ? ` <span class="tgt"><span class="arr">→</span> ${navFile(to)}</span>` : ''}</div>${sub ? `<div class="fp">${sub}</div>` : ''}</div>`;
     };
+    // the full path of a file as a link to its code; CSS cuts it at the start when it does not fit
+    const pathLink = (f) => {
+      const u = href(f, 0);
+      return `<a class="evl evp" data-act="aln"${u ? ` href="${esc(u)}" target="_blank" rel="noopener"` : ''} title="${esc(fPath[f])}"><bdi>${esc(fPath[f])}</bdi></a>`;
+    };
+    // where a landing row points: the item's own file (hotspot, coupling, misplaced file), else its first evidence line
+    function whereLink(it) {
+      if (it.file != null) return pathLink(it.file);
+      const v = it.at[0];
+      if (!v) return '';
+      return v.line > 1 ? evLink(v.from, v.line) : pathLink(v.from);
+    }
     const ruleTag = (ri) => (A.rules.length > 1 ? `<span style="color:${VIOL}">${esc(A.rules[ri].id)}</span>` : '');
     function fixCard(it, i) {
-      const v = it.at[0];
+      const where = whereLink(it);
       const sub = it.agent ? `<span class="asub">${it.agent.origin === 'rule-check' ? 'Rule' : it.agent.origin === 'agent-discovered' ? 'Beyond the metrics' : it.agent.origin === 'reference' ? 'Reference architecture' : it.agent.verdict ? 'Verdict' : 'Review'}</span> ` : '';
       return `<div class="afcard" data-act="afix" data-i="${i}">
         <span class="rk">${i + 1}</span>
         <span class="aft"><span class="akind k-${it.kind}">${esc(KIND[it.kind] || it.kind)}</span>${sub}${esc(it.title)}</span>
         <span class="apri" title="Priority from 0 to 1 (activity × badness); the impact is shown with the item">${r2(it.score)}</span>
         <span class="afw">${esc(it.why)}</span>
-        ${v ? `<span class="afe">${evLink(v.from, v.line)}</span>` : ''}
+        ${where ? `<span class="afe">${where}</span>` : ''}
       </div>`;
     }
     const fixCards = (pairs) => `<div class="afcards">${pairs.map((x) => fixCard(x.it, x.i)).join('')}</div>`;
@@ -391,18 +406,15 @@
       const counts = {};
       for (const it of A.fixFirst) counts[it.kind] = (counts[it.kind] || 0) + 1;
       const idx = order(), shown = idx.slice(0, st.fixLimit);
-      const H = A.history;
-      let h = `<div class="lhead afhead"><div class="kicker">Fix first</div><h1>What to fix first in ${esc(D.repo.name)}</h1><div class="sub">${D.repo.commit ? '<code>' + esc(D.repo.commit.slice(0, 8)) + '</code> · ' : ''}${H ? 'changes from ' + esc(H.since) + ' to ' + esc(H.until) : 'no git history'}</div></div>`;
+      let h = `<div class="lhead afhead"><h1>What to fix first</h1><div class="sub">${plural(A.fixFirst.length, 'item')} ranked by priority, alternating between kinds</div><div class="sub">${historyText()}</div></div>`;
       const hl = headlines();
       if (hl.length) h += `<div class="ahls">${hl.map((x) => `<div class="ahl k-${x.k}${st.kind === x.k ? ' on' : ''}" data-act="ahead" data-k="${x.k}" data-m="${x.m}" title="Show the ${esc(KIND[x.k])} items${x.m !== 'fix' ? ' and colour the graph by ' + esc(METRICS.find((m) => m.id === x.m).name) : ''}">${x.html}</div>`).join('')}</div>`;
       const chips = [`<button type="button" class="achip${st.kind ? '' : ' on'}" data-act="akind" data-k="" aria-pressed="${!st.kind}">All <small>${fmt(A.fixFirst.length)}</small></button>`]
-        .concat(KIND_ORDER.filter((k) => counts[k]).map((k) => `<button type="button" class="achip k-${k}${st.kind === k ? ' on' : ''}" data-act="akind" data-k="${k}" aria-pressed="${st.kind === k}" title="${plural(counts[k], esc(KIND[k]).toLowerCase() + ' item')}">${esc(KIND[k])}</button>`));
-      h += `<h2>${st.kind ? esc(KIND[st.kind]) + ' items' : 'Top ' + fmt(shown.length)} <span>of ${fmt(st.kind ? idx.length : A.fixFirst.length)} ranked</span></h2>`;
-      h += `<div class="achips" role="group" aria-label="Filter Fix first by kind">${chips.join('')}</div>`;
-      h += `<div class="anote">Kinds take turns, so one cycle is not buried under twenty hotspots.</div>`;
-      h += shown.length ? fixCards(shown.map((i) => ({ it: A.fixFirst[i], i }))) : '<div class="emptyst ok">Nothing to fix first: no item passes the thresholds.</div>';
+        .concat(KIND_ORDER.filter((k) => counts[k]).map((k) => `<button type="button" class="achip k-${k}${st.kind === k ? ' on' : ''}" data-act="akind" data-k="${k}" aria-pressed="${st.kind === k}" title="${plural(counts[k], esc(KIND[k]).toLowerCase() + ' item')}">${esc(KIND[k])} <small>${fmt(counts[k])}</small></button>`));
+      h += `<div class="achips${chips.length > 5 ? ' many' : ''}" role="group" aria-label="Filter Fix first by kind">${chips.join('')}</div>`;
+      h += shown.length ? `<div class="afcols" aria-hidden="true"><span>priority</span></div>` + fixCards(shown.map((i) => ({ it: A.fixFirst[i], i }))) : '<div class="emptyst ok">Nothing to fix first: no item passes the thresholds.</div>';
       if (idx.length > st.fixLimit) h += `<button class="btn showmore" data-act="aset" data-k="fixLimit" data-v="${st.fixLimit + 10}">Show ${fmt(Math.min(10, idx.length - st.fixLimit))} more</button>`;
-      h += `<div class="afoot"><button type="button" class="linkbtn" data-act="areport">All metrics in the full report →</button></div>`;
+      h += `<div class="afoot"><button type="button" class="linkbtn" data-act="areport">Full report</button></div>`;
       ctx.setPanel(h);
     }
     // ------------------------------------------------------------ Churn (Colour by: Churn)
@@ -436,7 +448,7 @@
         return `<g data-m="${esc(H.buckets[i])} to ${esc(to)}: ${fmt(v)} changed lines"><title>${esc(H.buckets[i])} to ${esc(to)}: ${fmt(v)} changed lines</title><rect class="hit" x="${(i * bw).toFixed(2)}" y="0" width="${bw.toFixed(2)}" height="${HT}"></rect>${h ? `<rect class="bar" x="${(i * bw + 1).toFixed(2)}" y="${(HT - h).toFixed(2)}" width="${(bw - 2).toFixed(2)}" height="${h.toFixed(2)}"></rect>` : ''}</g>`;
       }).join('');
       return `<div class="spark"><svg viewBox="0 0 ${W} ${HT}" preserveAspectRatio="none" role="img" aria-label="Changed lines per month, ${fmt(active)} of ${fmt(NB)} months with changes"><line x1="0" x2="${W}" y1="${HT - 0.5}" y2="${HT - 0.5}"></line>${bars}</svg>
-        <div class="spark-k"><span>${esc(H.buckets[0])}</span><span class="spark-m">changed in <b>${fmt(active)}</b> of ${fmt(NB)} months · busiest ${short(max)} lines</span><span>${esc(H.until)}</span></div></div>`;
+        <div class="spark-k"><span>${esc(H.buckets[0])}</span><span class="spark-m"><b>${fmt(active)}</b> of ${fmt(NB)} months · peak ${short(max)} lines</span><span>${esc(H.until)}</span></div></div>`;
     }
     // hovering a bar shows its month and value in the caption (the native title is slow and easy to miss)
     document.addEventListener('mouseover', (ev) => {
@@ -467,13 +479,14 @@
     }
     function churnFileRows(files) {
       const top = CHS[files[0]] || 1;
-      return `<div class="hlist">${colHead(WEIGHT != null ? 'score' : 'lines', 'changes', 'file')}${files.map((f) => `<div class="hrow" data-act="file" data-f="${f}"><span class="nm"><span class="fn">${esc(fBase[f])}</span><span class="fp">${NEW[f] > 0 && WEIGHT != null ? `<span class="cnew" title="Created in the window: the lines it was created with count at ${pct(WEIGHT)}">new</span> · ` : ''}${SPLIT ? `+${short(F.added[f])} −${short(F.deleted[f])} · ` : ''}${esc(ctx.shortDir(fDir[f], SPLIT ? (NEW[f] > 0 ? 18 : 24) : 40))}</span></span><span class="val">${short(CHS[f])}</span><span class="aux">${fmt(REV[f])}</span><span class="sharebar warm"><i style="width:${(100 * CHS[f]) / top}%"></i></span></div>`).join('')}</div>`;
+      return `<div class="hlist">${colHead(WEIGHT != null ? 'score' : 'lines', 'changes', 'file')}${files.map((f) => `<div class="hrow" data-act="file" data-f="${f}"><span class="nm"><span class="fn">${esc(fBase[f])}</span><span class="fp">${NEW[f] > 0 && WEIGHT != null ? `<span class="cnew" title="Created in the window: the lines it was created with count at ${pct(WEIGHT)}">new</span> · ` : ''}${SPLIT ? `+${short(F.added[f])} −${short(F.deleted[f])} · ` : ''}<span class="mono">${esc(ctx.shortDir(fDir[f], SPLIT ? (NEW[f] > 0 ? 18 : 24) : 40))}</span></span></span><span class="val">${short(CHS[f])}</span><span class="aux">${fmt(REV[f])}</span><span class="sharebar warm"><i style="width:${(100 * CHS[f]) / top}%"></i></span></div>`).join('')}</div>`;
     }
     function churnPanel() {
       S.edgePanel = null;
       S.redraw = homePanel;
-      let h = `<div class="lhead afhead"><div class="kicker">Churn</div><h1>Where does the code change most?</h1><div class="sub">${D.repo.commit ? '<code>' + esc(D.repo.commit.slice(0, 8)) + '</code> · ' : ''}changes from ${esc(H.since)} to ${esc(H.until)}</div></div>`;
-      h += `<div class="anote">The graph is coloured by churn. <button type="button" class="linkbtn" data-act="aset" data-k="metric" data-v="fix">← Back to Fix first</button></div>${shallowNote()}`;
+      let h = `<div class="backnav"><button type="button" class="linkbtn" data-act="aset" data-k="metric" data-v="fix">← Fix first</button></div>`;
+      h += `<div class="lhead afhead"><h1>Where does the code change most?</h1><div class="sub">${historyText()}</div></div>`;
+      h += shallowNote();
       let lines = 0, added = 0, deleted = 0;
       for (let g = 0; g < K; g++) { lines += groupChurn[g]; added += groupAdded[g]; deleted += groupDeleted[g]; }
       let series = null;
@@ -489,7 +502,7 @@
       h += churnGroups.length ? `<div class="hlist">${colHead('per 100', 'lines', 'module')}${churnGroups.slice(0, st.churnGroupLimit).map((g) => `<div class="hrow" data-act="expand" data-g="${g}" title="Open ${esc(G[g].name)} and its most-changed files">${rampSw(sc.step(groupRate[g]))}<span class="nm"><span class="fn">${esc(G[g].name)}</span><span class="fp">${SPLIT ? `+${short(groupAdded[g])} −${short(groupDeleted[g])} · ` : ''}${fmt(groupChanged[g])} of ${fmt(A.groups[g].files)} files changed</span></span><span class="val">${rate(groupRate[g])}</span><span class="aux">${short(groupChurn[g])}</span><span class="sharebar warm"><i style="width:${(100 * groupRate[g]) / top}%"></i></span></div>`).join('')}</div>` : '<div class="note">No module changed in the window.</div>';
       if (churnGroups.length > st.churnGroupLimit) h += showMore('churnGroupLimit', st.churnGroupLimit, churnGroups.length);
       if (groupChurn[NG] > 0) h += `<div class="note">Not a feature (files outside every module, not ranked): ${fmt(groupChurn[NG])} changed lines in ${plural(groupChanged[NG], 'file')}.</div>`;
-      h += `<div class="afoot"><button type="button" class="linkbtn" data-act="areport">All metrics in the full report →</button></div>`;
+      h += `<div class="afoot"><button type="button" class="linkbtn" data-act="areport">Full report</button></div>`;
       ctx.setPanel(h);
     }
     function fileChurnHTML(f, hd) {
@@ -522,8 +535,8 @@
       // with the Churn colouring the module's churn and its most-changed files come first
       const churn = churnMode();
       let h = bannerHTML({ group: gi });
-      h += head(churn ? 'Churn · module' : 'Fix first · module', esc(G[gi].name), '');
-      h += `<div class="actions">${opened ? '<button class="btn" data-act="overview">← All modules</button>' : `<button class="btn primary" data-act="expand" data-g="${gi}">Open module</button>`}<button class="btn" data-act="lstruct" data-g="${gi}">Module details</button></div>`;
+      h += head('module', esc(G[gi].name), plural(A.groups[gi].files, 'file'));
+      h += `<div class="actions">${opened ? '<button class="btn" data-act="overview">← All modules</button>' : `<button class="btn" data-act="expand" data-g="${gi}">Open module</button>`}<button class="btn" data-act="lstruct" data-g="${gi}">Module details</button></div>`;
       if (churn) {
         const here = churnRank.filter((f) => fGroup[f] === gi);
         h += groupChurnHTML(gi, 'h2');
@@ -561,11 +574,14 @@
     }
     // the item being traced when its banner is on screen (contract K2: sections leave out what the banner says)
     const tracedFor = (t) => (st.active != null && A.fixFirst[st.active] && belongs(A.fixFirst[st.active], t) ? A.fixFirst[st.active] : null);
-    // Evidence, for every kind: one row per file for hotspots and change coupling ("File.java:55", or "open file"
-    // without a line), the first imports for rules, cycles and drift ("File.java:55 → Target.java")
+    // Evidence, for every kind: one row per file for hotspots and change coupling ("File.java:55", or the name and
+    // folder without a line), the first imports for rules, cycles and drift ("File.java:55 → Target.java")
     function evidenceHTML(it) {
       if (!it.at.length) return '';
-      const fileRow = (f, line) => `<div class="ftrow">${navFile(f)}${line > 1 ? evLink(f, line, ':' + line) : ' ' + evLink(f, 0, 'open file')}</div>`;
+      // a hotspot about one file: the panel below is that file's panel, so no row would add anything
+      if (it.kind === 'hotspot' && it.at.every((v) => v.from === it.file && !(v.line > 1))) return '';
+      // the name shows the file on the graph, ":55" opens the line; without a line, the folder follows the name
+      const fileRow = (f, line) => `<div class="ftrow">${navFile(f)}${line > 1 ? evLink(f, line, ':' + line) : ` <span class="ftdir">${esc(ctx.shortDir(fDir[f], 48))}</span>`}</div>`;
       let rows;
       if (it.kind === 'hotspot' || it.kind === 'coupling') {
         const lines = new Map();
@@ -578,7 +594,7 @@
           : `<div class="ftrow">${navFile(v.from)}${evLink(v.from, v.line, ':' + v.line)} <span class="tgt"><span class="arr">→</span> ${navFile(v.to)}</span></div>`))
           .filter((x, i, all) => all.indexOf(x) === i);
       }
-      return `<div class="ftev"><div class="ftl">Evidence</div>${rows.join('')}</div>`;
+      return `<div class="ftev">${rows.join('')}</div>`;
     }
     /** The header of a detail panel reached from the Fix-first list: back link, position, previous and next, the item's
      *  title, why, evidence and ranking. '' unless the target ({file}, {group} or {edge: [a, b]}) belongs to the active
@@ -596,12 +612,12 @@
       const ag = it.agent;
       const agMeta = ag ? `<div class="ftag">${agentOriginBadge(ag)} ${ag.ruleId ? `<span class="badge">${esc(ag.ruleId)}</span> ` : ''}${ag.confidence != null ? `<span class="note" style="display:inline">confidence ${r2(ag.confidence)}</span>` : ''}</div>${ag.suggestedFix ? `<div class="ftfix"><b>Suggested fix:</b> ${esc(ag.suggestedFix)}</div>` : ''}` : '';
       return `<div class="fixtrace" data-fix="${i}">
-        <div class="ftnav"><button type="button" class="ftback" data-act="aback" title="Back to the list (Escape)">← Fix first</button><span class="ftpos">· ${label}</span>
+        <div class="ftnav"><button type="button" class="linkbtn ftback" data-act="aback" title="Back to the list (Escape)">← Fix first</button><span class="ftpos">· ${label}</span>
           <span class="ftpn"><button type="button" data-act="anav" data-d="-1"${pos > 0 ? '' : ' disabled'} aria-label="Previous item" title="Previous item (←)">‹</button><button type="button" data-act="anav" data-d="1"${pos < ord.length - 1 ? '' : ' disabled'} aria-label="Next item" title="Next item (→)">›</button></span></div>
         <div class="ftt"><span class="akind k-${it.kind}">${esc(KIND[it.kind] || it.kind)}</span>${esc(it.title)}</div>
         ${agMeta}
         <div class="ftw">${esc(it.why)}</div>
-        ${evidenceHTML(it)}${clLink}
+        ${t && t.edge && (it.kind === 'cycle' || it.kind === 'boundary') ? '' : evidenceHTML(it)}${clLink}
         <details class="ahow"><summary>Why this ranks</summary>
           <div class="ftf">priority <b>${r2(it.score)}</b> = activity ${r2(it.activity)} × badness ${r2(it.badness)}; impact ${r2(it.reach)}</div>
           <div class="note">${esc(RANK_WHY[it.kind] || '')} Each factor is a percentile within this repository, from 0 to 1. The impact says how widely the code is used; it is not part of the priority, because being widely used does not locate a problem. Kinds take turns in the list, so the priorities of neighbouring items are not in order.</div>
@@ -824,7 +840,7 @@
       if (t.files) return filesSection(t.files);
       return '';
     }
-    const fixChip = (i) => (i >= 0 ? ` <span class="badge chip afchip" data-act="afix" data-i="${i}">Fix first #${i + 1}</span>` : '');
+    const fixChip = (i) => (i >= 0 ? ` <button type="button" class="linkbtn afchip" data-act="afix" data-i="${i}">Fix first #${i + 1}</button>` : '');
     const agentOriginBadge = (af) => `<span class="badge ${af.origin === 'rule-check' ? 'agent-rule' : 'agent-rev'}">${(af.origin === 'rule-check' ? 'Agent rule' : af.origin === 'agent-discovered' ? 'Beyond the metrics' : af.origin === 'reference' ? 'Reference architecture' : af.verdict ? 'Verdict: ' + af.verdict : 'LLM review')}</span>${af.source === 'both' ? ' <span class="badge" title="arch-agent and the reference architecture both found it">+ reference</span>' : ''}${af.impact ? ` <span class="badge" title="Impact and effort as arch-reference-agent's compare agent judged them">impact ${esc(af.impact)} · effort ${esc(af.effort || '-')}</span>` : ''}${af.candidate ? ` <span class="badge" title="Candidate of the reviewer's dossier and the signals that named it">${esc(af.candidate)}${af.signals && af.signals.length ? ' · ' + esc(af.signals.join(', ')) : ''}</span>` : ''}`;
     function agentItemsHTML(afs, showFiles) {
       if (!afs.length) return '';
@@ -890,7 +906,7 @@
       }
       const badges = [];
       if (F.abstract[f]) badges.push('<span class="badge">abstract: interfaces and abstract classes only</span>');
-      if (g) badges.push(`<span class="badge" style="border-color:${VIOL};color:${VIOL}">god class ${evLink(f, g.line, g.line > 1 ? 'line ' + g.line : 'open file')} · ${g.wmc ?? '?'} weighted methods, ${g.atfd ?? '?'} foreign data accesses, ${g.tcc ?? '?'}% cohesion</span>`);
+      if (g) badges.push(`<span class="badge">god class ${evLink(f, g.line, g.line > 1 ? 'line ' + g.line : fBase[f])} · ${g.wmc ?? '?'} weighted methods, ${g.atfd ?? '?'} foreign data accesses, ${g.tcc ?? '?'}% cohesion</span>`);
       if (badges.length) more += `<div class="chips">${badges.join(' ')}</div>`;
       h += `<details class="aall"><summary>All architecture metrics</summary>${more}</details>`;
       if (!churn) h += churnFold('achurn', CH[f] || 0, fileChurnHTML(f));
@@ -979,12 +995,16 @@
       S.redraw = () => edgeEvidence(a, b);
       const banner = bannerHTML({ edge: [a, b] });
       let h = banner;
-      h += head('Dependency', `${esc(gname(a))} → ${esc(gname(b))}`, '');
-      h += `<div class="actions"><button class="btn" data-act="ledges" data-a="${a}" data-b="${b}">All file edges</button></div>`;
-      if (vs.length) h += `<h2>Imports that break a repo rule <span>${fmt(vs.length)}</span></h2>${cappedRows(vs, (v) => vrow(v.from, v.line, v.to, ruleTag(v.rule), true))}`;
+      // the sub line says what the sections below hold, so their headings carry no count
+      const facts = [];
+      if (ci != null) facts.push(`${plural(A.mutual[ci].cut.length, 'import')} to cut`);
+      if (vs.length) facts.push(`${fmt(vs.length)} ${vs.length === 1 ? 'breaks' : 'break'} a repo rule`);
+      h += head('dependency', `${esc(gname(a))} → ${esc(gname(b))}`, facts.join(' · '));
+      h += `<div class="actions"><button class="btn" data-act="ledges" data-a="${a}" data-b="${b}">All imports</button></div>`;
+      if (vs.length) h += `<h2>Imports that break a repo rule</h2>${cappedRows(vs, (v) => vrow(v.from, v.line, v.to, ruleTag(v.rule), true))}`;
       if (ci != null) {
         const m = A.mutual[ci];
-        h += `<h2>Imports to cut <span>${plural(m.cut.length, 'import')}</span></h2>`;
+        h += `<h2>Imports to cut</h2>`;
         // the banner of a traced cycle already says what the cut does
         if (!banner) h += `<div class="note">${esc(gname(m.a))} and ${esc(gname(m.b))} depend on each other (${fmt(m.cutFrom === m.a ? m.ab : m.ba)} imports this way, ${fmt(m.cutFrom === m.a ? m.ba : m.ab)} the other). Removing these imports breaks the cycle.</div>`;
         h += cappedRows(m.cut, (v) => vrow(v.from, v.line, v.to, '', true));
