@@ -10,6 +10,7 @@ import { moduleOf, scopeFiles } from './graph.ts';
 import { CATEGORIES, INTENDED, validateItem, validateProposal, writeNotes, type NoteItem, type Proposal } from './notes.ts';
 import { ACTIONS, EXTERNAL_KINDS, GAP_KINDS, MODULE_KINDS, SEVERITY, validateReference } from './reference.ts';
 import { validateRanking } from './compare.ts';
+import { validateAssignments } from './assign.ts';
 import { getRef, ROLE_TOOLS, type RefRun, type SessionState } from './state.ts';
 
 const Str = (description: string) => Type.String({ description });
@@ -214,11 +215,41 @@ export default function arcRefExtension(pi: any) {
         },
     } as any);
 
+    // ---- assigner ------------------------------------------------------------------------------------
+    pi.registerTool({
+        name: 'record_assignment', label: 'Record file assignments',
+        description: 'Assign current files (or top-level symbols of a file) to the target module each becomes. Several calls add up; a later assignment of the same file replaces the earlier one. A path ending in "/" assigns every listed file below it. Validated: only the listed files, only target modules of the file\'s current module, only symbols the listing shows.',
+        parameters: Type.Object({
+            assignments: Type.Array(Type.Object({ path: Str('a listed file, or a directory prefix ending in "/" for every listed file below it'), symbol: OptStr('a top-level symbol of the file, when only that part goes to the target'), target: Str('the target module') }), { minItems: 1 }),
+        }),
+        execute: async (_id: string, p: any, _s: any, _u: any, ctx: any) => {
+            const run = getRef();
+            stateOf(run, ctx);
+            const open = run.ref.assignOpen!, mapped = run.ref.assignTargets!;
+            const items: { path: string; symbol?: string; target: string }[] = [];
+            const errors: string[] = [];
+            for (const it of p.assignments ?? []) {
+                if (typeof it.path === 'string' && it.path.endsWith('/')) {
+                    const under = [...open.keys()].filter((x) => x.startsWith(it.path));
+                    if (!under.length) errors.push(it.path + ': no listed file below this directory');
+                    under.forEach((x) => items.push({ path: x, target: it.target }));
+                } else items.push(it);
+            }
+            errors.push(...validateAssignments(items, open, mapped));
+            if (errors.length) return reject(run, errors.slice(0, 30), p);
+            for (const it of items) run.ref.assigned!.set(it.path + (it.symbol ? '#' + it.symbol : ''), it.target);
+            const left = [...open.keys()].filter((x) => !run.ref.assigned!.has(x) && ![...run.ref.assigned!.keys()].some((k) => k.startsWith(x + '#')));
+            return text('recorded ' + items.length + ' assignments. ' + (left.length ? left.length + ' listed files still open.' : 'Every listed file is assigned.'));
+        },
+    } as any);
+
     // ---- reducer -------------------------------------------------------------------------------------
     const MOD = Type.Object({
         name: Str('target module name'), kind: Lit(MODULE_KINDS), responsibility: Str('what it owns, one or two sentences'),
         owns: Strs('domain concepts / capabilities it owns'), public_interface: Strs('what others may use (APIs, services, DTOs, events)'),
         may_depend_on: Strs('target modules it may depend on (acyclic)'), current: Strs('current modules (wholly or partly) that map here; empty for a new module'),
+        current_files: Type.Optional(Strs('for a split current module: repository-relative paths of the current files that become this module (only those you are sure of)')),
+        current_symbols: Type.Optional(Type.Array(Type.Object({ path: Str('file'), symbol: Str('top-level class or function of that file') }), { description: 'for a current file that is itself split: its top-level classes/functions that become this module' })),
     });
     pi.registerTool({
         name: 'record_reference', label: 'Record the reference architecture',

@@ -28,6 +28,7 @@ import { loadNotes, runFilter } from './filter.ts';
 import { forbiddenCurrentDeps, referenceMarkdown, type Reference } from './reference.ts';
 import { archLine, gapLine, loadArchRun, rankedMarkdown, rankItems, selectArch, toDepgraph } from './compare.ts';
 import { evalRun } from './eval.ts';
+import { assignByImports, assignDeterministic, targetsOf, toReferenceFields, units, type Assignment, type UnitFile } from './assign.ts';
 import { score } from './score.ts';
 import { newSessionState, ROLE_TOOLS, type Ack, type Group, type RefRun, type Role } from './state.ts';
 
@@ -41,18 +42,18 @@ const { values: args } = parseArgs({
         scope: { type: 'string', default: 'server' }, out: { type: 'string' }, 'arch-run': { type: 'string' }, goldens: { type: 'string' }, truth: { type: 'string' }, matches: { type: 'string' },
         'max-groups': { type: 'string', default: '15' }, reads: { type: 'string', default: '20' }, searches: { type: 'string', default: '12' },
         concurrency: { type: 'string', default: '15' }, 'keep-min': { type: 'string', default: '0.5' }, 'jev-concurrency': { type: 'string', default: '8' },
-        model: { type: 'string', default: 'hackatum/gpt-6-luna' }, 'map-model': { type: 'string' }, 'reduce-model': { type: 'string' }, 'compare-model': { type: 'string' },
+        model: { type: 'string', default: 'hackatum/gpt-6-luna' }, 'map-model': { type: 'string' }, 'reduce-model': { type: 'string' }, 'compare-model': { type: 'string' }, 'assign-model': { type: 'string' },
         'budget-usd': { type: 'string', default: '5' }, phoenix: { type: 'string', default: env.PHOENIX_COLLECTOR_ENDPOINT ?? 'http://localhost:6006' },
         'no-orchestrator': { type: 'boolean', default: false }, help: { type: 'boolean', default: false },
     },
 });
-const USAGE = 'usage: npm run arch-reference -- <run|map|filter|reduce|compare|eval|score> --graph <depgraph out dir> --out <run dir> [--arch-run <arch-agent run dir>]\n' +
+const USAGE = 'usage: npm run arch-reference -- <run|map|filter|reduce|assign|compare|eval|score> --graph <depgraph out dir> --out <run dir> [--arch-run <arch-agent run dir>]\n' +
     '  score --out <run dir> --truth <ground truth.json> --matches <judge matching.json>: dataset scores of reference.json\n' +
     '  --scope PART (server) --max-groups N (15) --reads N (20, scaled per group) --searches N (12) --concurrency N (15)\n' +
     '  --keep-min P (0.5) --jev-concurrency N (8) --model P/ID (hackatum/gpt-6-luna) --map-model/--reduce-model/--compare-model\n' +
     '  --budget-usd N (5, for all phases of the run directory together) --no-orchestrator (dispatch the deterministic partition)\n' +
     '  --registry FILE (analysis/rules/<repo>.yml) --goldens DIR (analysis/goldens/<repo>) --phoenix URL';
-const PHASES = ['map', 'filter', 'reduce', 'compare'];
+const PHASES = ['map', 'filter', 'reduce', 'assign', 'compare'];
 if (args.help || ![...PHASES, 'run', 'eval', 'score'].includes(command)) { console.log(USAGE); process.exit(args.help ? 0 : 2); }
 const num = (k: string, min: number) => { const v = Number((args as any)[k]); if (!Number.isFinite(v) || v < min) { console.error('--' + k + ' must be a number >= ' + min); process.exit(2); } return v; };
 
@@ -269,6 +270,61 @@ async function reduce(run: RefRun, root: any) {
     return { notesIn: items.length, targetModules: ref.modules.length, gaps: ref.gaps.length, rules: ref.rules.length, forbiddenCurrentDependencies: forbidden.length };
 }
 
+// ---- assign -----------------------------------------------------------------------------------------
+/**
+ * Projects the reference onto today's files: deterministic first (src/assign.ts), the assign agent for the files a split
+ * current module leaves open (one session per module and batch of at most 300 files, no reading tools: paths and
+ * top-level symbols only), then import neighbours for what the agent left. Writes current_files and current_symbols per
+ * target module into reference.json and every assignment with how it was made into assignment.json.
+ */
+async function assign(run: RefRun, root: any) {
+    const span = stepSpan('assign', { attributes: { 'openinference.span.kind': 'CHAIN', 'session.id': run.runId } }, root);
+    const refPath = path.join(outDir, 'reference.json');
+    const ref = JSON.parse(readFileSync(refPath, 'utf8'));
+    // current_files/current_symbols this phase wrote before are its own output, not the reduce agent's: start over
+    if (ref.assignment_source === 'assign') for (const m of ref.modules) { delete m.current_files; delete m.current_symbols; }
+    const files = units(analysis, part, ref);
+    const mapped = targetsOf(ref);
+    const { done, open } = assignDeterministic(ref, files);
+    run.ref.assignTargets = mapped;
+    run.ref.assignOpen = new Map(open.map((f) => [f.path, f]));
+    run.ref.assigned = new Map();
+    const byMod = new Map<string, UnitFile[]>();
+    for (const f of open) (byMod.get(f.module) ?? byMod.set(f.module, []).get(f.module)!).push(f);
+    const jobs: { mod: string; fs: UnitFile[] }[] = [];
+    for (const [mod, fs] of [...byMod].sort((x, y) => x[0].localeCompare(y[0]))) for (let k = 0; k < fs.length; k += 300) jobs.push({ mod, fs: fs.slice(k, k + 300) });
+    const modelId = args['assign-model'] ?? args.model!;
+    const isOpen = (f: UnitFile) => !run.ref.assigned!.has(f.path) && ![...run.ref.assigned!.keys()].some((k) => k.startsWith(f.path + '#'));
+    const runJob = async (job: { mod: string; fs: UnitFile[] }) => {
+        if (run.budgetExceeded) return;
+        const { s } = await session(run, 'assigner', 'assigner:' + job.mod, modelId, 'low', prompt('assigner', { repo: analysis.repoName }), span);
+        const m = ref.mapping.find((x: any) => x.current === job.mod);
+        const tlist = (mapped.get(job.mod) ?? []).map((t) => { const x = ref.modules.find((y: any) => y.name === t); return '- ' + t + ' (' + x.kind + '): ' + x.responsibility + ' Owns: ' + x.owns.join('; ') + '. Public interface: ' + (x.public_interface.join('; ') || 'none'); });
+        const flist = job.fs.map((f) => '- ' + f.path + (f.symbols.length ? ': ' + f.symbols.slice(0, 12).map((x) => x.name).join(', ') + (f.symbols.length > 12 ? ', ...' : '') : ''));
+        await s.prompt(['Current module: ' + job.mod + (m ? ' (' + m.action + ': ' + m.detail + ')' : ''), '', 'Its target modules:', ...tlist, '', 'Files to assign (' + job.fs.length + '), with their top-level symbols:', ...flist, '', 'Assign every file with record_assignment.'].join('\n'));
+        for (let k = 0; k < 2 && job.fs.some(isOpen) && !run.budgetExceeded; k++) await s.prompt('Still unassigned: ' + job.fs.filter(isOpen).slice(0, 80).map((f) => f.path).join(', ') + '. Assign them with record_assignment, then reply done.');
+        s.dispose();
+    };
+    const queue = jobs.slice();
+    await Promise.all(Array.from({ length: Math.min(4, queue.length) }, async () => { while (queue.length) await runJob(queue.shift()!); }));
+    const agent: Assignment[] = [...run.ref.assigned].map(([k, t]) => { const [p, sym] = k.split('#'); return { path: p, ...(sym ? { symbol: sym } : {}), target: t, how: 'agent' as const }; });
+    const byAgent = new Set(agent.map((x) => x.path));
+    const imports = assignByImports(analysis, open.filter((f) => !byAgent.has(f.path)), [...done, ...agent]);
+    const all = [...done, ...agent, ...imports];
+    const placed = new Set(all.map((x) => x.path));
+    const unassigned = files.filter((f) => !placed.has(f.path)).map((f) => f.path);
+    const fields = toReferenceFields(ref, all);
+    for (const m of ref.modules) Object.assign(m, fields.get(m.name));
+    ref.assignment_source = 'assign';
+    writeFileSync(refPath, JSON.stringify(ref, null, 2) + '\n');
+    const how: Record<string, number> = {};
+    for (const x of all) how[x.how] = (how[x.how] ?? 0) + 1;
+    writeFileSync(path.join(outDir, 'assignment.json'), JSON.stringify({ files: files.length, how, unassigned, assignments: all }, null, 2) + '\n');
+    span.end();
+    console.log('assign: ' + files.length + ' files; ' + Object.entries(how).map(([k, v]) => k + ' ' + v).join(', ') + '; ' + unassigned.length + ' unassigned');
+    return { files: files.length, ...how, unassigned: unassigned.length, agentJobs: jobs.length };
+}
+
 // ---- compare ----------------------------------------------------------------------------------------
 async function compare(run: RefRun, root: any) {
     const dir = args['arch-run'] ?? runMeta().archRun;
@@ -307,7 +363,7 @@ async function compare(run: RefRun, root: any) {
     return { archFindings: arch.findings.length, archShown: sel.length, gaps: ref.gaps.length, ranked: cur.length, both: by('both'), archOnly: by('arch-agent'), referenceOnly: by('reference'), dropped: run.ref.ranking.dropped.length };
 }
 
-const fns: Record<string, (run: RefRun, root: any) => Promise<Record<string, unknown>>> = { map, filter, reduce, compare };
+const fns: Record<string, (run: RefRun, root: any) => Promise<Record<string, unknown>>> = { map, filter, reduce, assign, compare };
 try {
     if (command === 'score') {
         if (!args.truth || !args.matches) throw new Error('score needs --truth and --matches');

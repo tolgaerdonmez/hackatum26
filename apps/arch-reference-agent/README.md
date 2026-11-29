@@ -17,7 +17,9 @@ depgraph out dir ─> module graph (modules, sizes, imports between modules; no 
 2 filter   TypeSafe Jev per note item: relevant to the reference architecture? (p) and why (choice) ─> filtered/, dropped.json, log.md
 3 reduce   a fresh architect agent: filtered notes + paradigm and rules of analysis/rules/<repo>.yml + module graph
              record_reference (validated) ─> reference.json, reference.md
-4 compare  a fresh agent: arch-agent findings.json/verdicts.json + reference gaps
+4 assign   every current file (or top-level symbol) to the target module it becomes: deterministic, then agents
+             record_assignment (validated), then import neighbours ─> current_files/current_symbols in reference.json, assignment.json
+5 compare  a fresh agent: arch-agent findings.json/verdicts.json + reference gaps
              record_ranking (validated); origin, locations, score and rank computed ─> ranked.json (depgraph --agent-findings), ranked.md
 eval       golden-set location match (analysis/goldens/<repo>)              score   documented architecture (dataset) match
 ```
@@ -27,6 +29,7 @@ eval       golden-set location match (analysis/goldens/<repo>)              scor
 - **Notes** (`src/notes.ts`): items of category responsibility, dependency (from, to, intended: needed / remove / invert / via_api / unclear, actual use), misplaced_responsibility (should_be_in), interface_contract, duplication (other modules) or other, and one proposal per module (purpose, responsibilities, what it should not own, public interface, allowed dependencies, moves). Every item cites file:line evidence that a reading tool showed that session (at most 80 lines), in the scope; invalid items are rejected one by one with the reason.
 - **Filter** (`src/filter.ts`): one `jev-axi ask` per item with two questions in one call (Noul "relevant to designing the reference architecture" and a choice of why: structure, dependency direction, interface, local code detail, unsupported, restates the obvious); kept when p >= `--keep-min` (0.5). jev-axi caches answers, so a rerun gives the same split. Needs `TYPESAFE_API_KEY` (the same Jev setup the git co-change work used).
 - **Reference** (`src/reference.ts`): paradigm, principles, layering inside a module, target modules (kind, responsibility, owned concepts, public interface, allowed dependencies, current modules), external systems with the modules that use them, rules, a mapping of every current module (keep, split, merge, move-parts, rename, extract, dissolve) and the gaps. `record_reference` rejects a target dependency cycle, a mapping that misses or repeats a current module, and a gap whose note ids do not exist or whose locations are not in those notes' evidence. `reference.md` adds a deterministic check: the current module dependencies the target forbids.
+- **Assign** (`src/assign.ts`): projects the reference onto today's code so the current architecture can be drawn in the same units. Top-level symbols come from a line scan (Java, Kotlin, TypeScript, Dart declarations; Python `def`, `class` and module-level assignments). In order: `current_files`/`current_symbols` the reduce agent recorded itself; every file of a current module that becomes one target module; a file whose name or every symbol is an identifier exactly one of its targets names; then one assign agent per split module and batch of at most 300 files (no reading tools, only paths and symbols; `record_assignment` accepts only listed files and symbols, targets of the file's current module, and directory prefixes for whole folders); then the target most of a file's import neighbours went to. Writes `current_files` and `current_symbols` per target module into `reference.json` (`assignment_source: "assign"`, so a rerun starts over) and every assignment with how it was made into `assignment.json`. On Artemis (2026-11-29): 4302 server files, 2141 from one-target modules, 18 by name, 2266 by the agents in 14 sessions, none left, $0.03.
 - **Compare** (`src/compare.ts`): the agent sees the 60 best review findings and the 40 best rule-check findings of the arch-agent run (by arch-agent's rank), the reference gaps and the candidates arch-agent's reviewers rejected. Each curated item cites the arch-agent ids and gap ids it merges, the best fix, impact, effort and confidence; every gap and each of the 30 best shown findings must be in an item or dropped with a reason. The code then sets the source (arch-agent, reference, both), the locations (from the sources), and the rank:
 
   ```text
@@ -35,6 +38,7 @@ eval       golden-set location match (analysis/goldens/<repo>)              scor
 
   Ties by the best arch-agent rank, then gap severity, then id. Item ids hash their sources, so the same sources keep the same id.
 - **ranked.json** is read by `depgraph --agent-findings`: reference-only findings have origin `reference`, the others keep the origin of their best arch-agent finding; `source`, `impact` and `effort` are shown in the viewer.
+- **The run in the viewer**: `depgraph --reference <run directory>` adds depgraph's [Reference page](../depgraph/README.md#reference-page), which draws the current and the reference architecture as two layered architecture diagrams (ELK layout) with the mapping and the gaps; with the assign phase's projection the current side shows each current module cut into the parts that become each target module; `npm run diagrams` in depgraph exports both as SVG.
 
 ## Usage
 
@@ -48,7 +52,7 @@ npm run arch-reference -- eval --out out/artemis/ref-1                          
 npm run arch-reference -- score --out <run> --truth <truth.json> --matches <judge.json>  # dataset score, no LLM
 ```
 
-Each phase also runs alone (`map`, `filter`, `reduce`, `compare`) on the same `--out` directory; `run` does all four (compare only with `--arch-run`).
+Each phase also runs alone (`map`, `filter`, `reduce`, `assign`, `compare`) on the same `--out` directory; `run` does all five (compare only with `--arch-run`). `assign` on an existing run adds the projection without rerunning the others.
 
 | Option | Meaning |
 | --- | --- |
@@ -59,11 +63,11 @@ Each phase also runs alone (`map`, `filter`, `reduce`, `compare`) on the same `-
 | `--max-groups <n>`, `--reads <n>`, `--searches <n>`, `--concurrency <n>` | at most n map groups (15), base reading allowance in files (20, scaled per group), searches per mapper (12), mappers at a time (15) |
 | `--no-orchestrator` | dispatch the deterministic partition without the orchestrator agent |
 | `--keep-min <p>`, `--jev-concurrency <n>` | Jev keep threshold (0.5), parallel Jev calls (8) |
-| `--model`, `--map-model`, `--reduce-model`, `--compare-model` | pi models (default `hackatum/gpt-6-luna` for all; `openrouter-env/...` for code that must not go to CHECK24) |
+| `--model`, `--map-model`, `--reduce-model`, `--assign-model`, `--compare-model` | pi models (default `hackatum/gpt-6-luna` for all; `openrouter-env/...` for code that must not go to CHECK24) |
 | `--budget-usd <n>` | cap for all phases of the run directory together (default 5; earlier phases' `cost-<phase>.json` count) |
 | `--registry <file>`, `--goldens <dir>`, `--truth`, `--matches` | rule registry, golden set, dataset ground truth and judge matching |
 
-Output per run directory: `groups.json`, `notes/`, `filtered/` (with `dropped.json`, `log.md`, `jev-states/`), `reference.json`, `reference.md`, `ranked.json`, `ranked.md`, `ranking-input.json`, `cost-<phase>.json` (every model and Jev call with tokens and cost), `rejected-<phase>.json` (every rejected record with the reasons), `run.json` (status, time, cost, trace id and counts per phase), `eval.json`, `score.json`.
+Output per run directory: `groups.json`, `notes/`, `filtered/` (with `dropped.json`, `log.md`, `jev-states/`), `reference.json`, `reference.md`, `assignment.json`, `ranked.json`, `ranked.md`, `ranking-input.json`, `cost-<phase>.json` (every model and Jev call with tokens and cost), `rejected-<phase>.json` (every rejected record with the reasons), `run.json` (status, time, cost, trace id and counts per phase), `eval.json`, `score.json`.
 
 ## Evaluation
 

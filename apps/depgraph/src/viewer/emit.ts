@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ViewerFindings } from '../findings.js';
 import type { ArchResult } from '../arch/types.js';
+import type { ViewerReference } from '../reference.js';
 import { BUCKETS, type ClusteringResult, type ConfigEcho, type DeclaredModules, type Graph } from '../types.js';
 
 const KINDS = ['import', 'template', 'http'] as const;
@@ -23,6 +24,8 @@ const KINDS = ['import', 'template', 'http'] as const;
  * bucket of an unassigned file; -1 for files with a feature group), `buckets` (= BUCKETS), `bucketTotals` (files and
  * LOC per non-empty bucket) and `largestCycle` (as in graph.json). Group metrics are production-only (see GroupMetrics).
  * The optional `config` block (graph.config) echoes the `.tnil/` configuration of the build; absent without one.
+ * The optional `reference` block (--reference) is an arch-reference-agent run's reference architecture and ranked list
+ * (src/reference.ts), shown by the Reference page (assets/reference.js); absent without one.
  */
 export interface ViewerData {
     v: 3;
@@ -46,6 +49,7 @@ export interface ViewerData {
     modules?: { file: string; source: DeclaredModules['source']; note: string | null; names: string[]; file_module: number[] };
     ignored?: Graph['ignored'];
     config?: ConfigEcho;
+    reference?: ViewerReference;
 }
 
 export type ViewerArch = Omit<ArchResult, 'files'> & { files: Omit<ArchResult['files'], 'prod' | 'abstract'> & { prod: number[]; abstract: number[] } };
@@ -54,7 +58,7 @@ export function toViewerArch(a: ArchResult): ViewerArch {
     return { ...a, files: { ...a.files, prod: a.files.prod.map((x) => (x ? 1 : 0)), abstract: a.files.abstract.map((x) => (x ? 1 : 0)) } };
 }
 
-export function toViewerData(graph: Graph, findings?: ViewerFindings, arch?: ArchResult): ViewerData {
+export function toViewerData(graph: Graph, findings?: ViewerFindings, arch?: ArchResult, reference?: ViewerReference): ViewerData {
     const fileIndex = new Map<string, number>();
     graph.files.forEach((f, i) => fileIndex.set(f.id, i));
 
@@ -128,6 +132,7 @@ export function toViewerData(graph: Graph, findings?: ViewerFindings, arch?: Arc
         ...(graph.modules ? { modules: viewerModules(graph.modules) } : {}),
         ...(graph.ignored ? { ignored: graph.ignored } : {}),
         ...(graph.config ? { config: graph.config } : {}),
+        ...(reference ? { reference } : {}),
     };
 }
 
@@ -144,7 +149,7 @@ function assetsDir(): string {
  * Writes a static, offline viewer into `outDir`: index.html, its CSS/JS, cytoscape.min.js and graph-data.js
  * (which assigns `window.__DEPGRAPH__`). Opens directly via file://, no server or network needed.
  */
-export function emitViewer(graph: Graph, outDir: string, findings?: ViewerFindings, arch?: ArchResult): void {
+export function emitViewer(graph: Graph, outDir: string, findings?: ViewerFindings, arch?: ArchResult, reference?: ViewerReference): void {
     mkdirSync(outDir, { recursive: true });
 
     const src = assetsDir();
@@ -152,8 +157,10 @@ export function emitViewer(graph: Graph, outDir: string, findings?: ViewerFindin
 
     const require = createRequire(import.meta.url);
     copyFileSync(require.resolve('cytoscape/dist/cytoscape.min.js'), path.join(outDir, 'cytoscape.min.js'));
+    // ELK (Eclipse Layout Kernel) lays out the Reference page's architecture diagrams (assets/archdiagram.js)
+    copyFileSync(require.resolve('elkjs/lib/elk.bundled.js'), path.join(outDir, 'elk.bundled.js'));
 
     // JSON.parse on a string literal is parsed much faster by JS engines than an equivalent object literal.
-    const json = JSON.stringify(toViewerData(graph, findings, arch));
+    const json = JSON.stringify(toViewerData(graph, findings, arch, reference));
     writeFileSync(path.join(outDir, 'graph-data.js'), `window.__DEPGRAPH__ = JSON.parse(${JSON.stringify(json)});\n`);
 }

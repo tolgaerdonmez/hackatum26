@@ -1455,6 +1455,7 @@
     const h = hits[i]; if (!h) return;
     results.hidden = true; q.blur();
     if (MP && MP.isOpen()) MP.close();
+    if (RP && RP.isOpen()) RP.close();
     if (h.t === 'g') jumpToGroup(h.g); else jumpToFile(h.f);
   }
   q.addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTimeout(runSearch, 60); });
@@ -1524,6 +1525,7 @@
   /** A view tab or More entry: leave the full report and the groupings comparison, then switch the lens. */
   function goView(lens, primary) {
     if (MP && MP.isOpen()) MP.close();
+    if (RP && RP.isOpen()) RP.close();
     if (primary && CL && CL.on()) CL.close();
     if (L && L.setLens) L.setLens(lens);
   }
@@ -1580,7 +1582,7 @@
       showEdges, showFilePanel, toast, syncThreshold,
     });
     $('clustersBtn').hidden = false;
-    $('clustersBtn').addEventListener('click', () => { closeMore(); if (MP && MP.isOpen()) MP.close(); CL.toggle(); });
+    $('clustersBtn').addEventListener('click', () => { closeMore(); if (MP && MP.isOpen()) MP.close(); if (lensCtx.referencePage && lensCtx.referencePage.isOpen()) lensCtx.referencePage.close(); CL.toggle(); });
   }
   let MP = null;
   if (HAS_ARCH && window.DepgraphMetrics) {
@@ -1588,12 +1590,23 @@
     MP = window.DepgraphMetrics.create({ ...lensCtx, D, clusters: CL, arch: AC });
     if (MP) { $('metricsBtn').hidden = false; $('metricsBtn').addEventListener('click', () => { closeMore(); MP.toggle(); }); lensCtx.metricsPage = MP; }
   }
+  // Reference page (reference.js): only with a reference block (depgraph --reference); it and the full report replace each other
+  let RP = null;
+  if (D.reference && window.DepgraphReference) {
+    RP = window.DepgraphReference.create(lensCtx);
+    if (RP) {
+      $('refBtn').hidden = false;
+      $('refBtn').addEventListener('click', () => { closeMore(); RP.toggle(); });
+      lensCtx.referencePage = RP;
+      document.addEventListener('depgraph:page', (ev) => { if (ev.detail === 'reference' && CL && CL.on()) CL.close(); });
+    }
+  }
   initShell();
   aggregate();
   renderOverview();
   LOAD_MS = performance.now() - T0;
   showDefaultPanel();
   if (L) L.restore();
-  window.__DEPGRAPH_VIEWER__ = { ready: true, loadMs: LOAD_MS, cy, fitView, expandGroup, jumpToFile, jumpToGroup, selectGroupEdge, goOverview, lenses: L, clusters: CL, metrics: MP };
+  window.__DEPGRAPH_VIEWER__ = { ready: true, loadMs: LOAD_MS, cy, fitView, expandGroup, jumpToFile, jumpToGroup, selectGroupEdge, goOverview, lenses: L, clusters: CL, metrics: MP, reference: RP };
   console.info(`depgraph viewer ready in ${Math.round(LOAD_MS)} ms (${NF} files, ${NE} edges)`);
 })();

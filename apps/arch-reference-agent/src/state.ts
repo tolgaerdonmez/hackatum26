@@ -6,7 +6,7 @@ import { getRun, type RunState } from '../../arch-agent/src/run-state.ts';
 import type { ModuleGraph } from './graph.ts';
 import type { NoteItem, Proposal } from './notes.ts';
 
-export type Role = 'orchestrator' | 'mapper' | 'reducer' | 'comparer';
+export type Role = 'orchestrator' | 'mapper' | 'reducer' | 'comparer' | 'assigner';
 
 /** The tools each role may call; the extension blocks every other call (the orchestrator has no reading tool at all). */
 export const ROLE_TOOLS: Record<Role, string[]> = {
@@ -14,6 +14,7 @@ export const ROLE_TOOLS: Record<Role, string[]> = {
     mapper: ['list_files', 'read_file', 'search_code', 'ast_search', 'record_notes', 'record_proposal'],
     reducer: ['list_files', 'read_file', 'search_code', 'record_reference'],
     comparer: ['read_file', 'search_code', 'record_ranking'],
+    assigner: ['record_assignment'],
 };
 
 export interface Group { id: string; modules: string[]; files: number; loc: number; brief: string; reads: number }
@@ -52,6 +53,10 @@ export interface RefRun extends RunState {
         archFindings?: Map<string, any>;
         requiredArch?: string[];
         ranking?: any;
+        /** Assign: the files still to assign (path -> file), the target modules per current module, and what the agent recorded (path or path#symbol -> target). */
+        assignOpen?: Map<string, import('./assign.ts').UnitFile>;
+        assignTargets?: Map<string, string[]>;
+        assigned?: Map<string, string>;
     };
 }
 
