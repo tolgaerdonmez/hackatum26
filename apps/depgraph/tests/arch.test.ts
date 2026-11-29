@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildArch } from '../src/arch/index.js';
 import { classLevel } from '../src/arch/classlevel.js';
-import { fixFirst, percentiles } from '../src/arch/fixfirst.js';
+import { fixFirst, KIND_CAP, KIND_WINDOW, percentiles } from '../src/arch/fixfirst.js';
 import { shortNames } from '../src/arch/names.js';
 import { bucketStarts, historyMetrics, NEW_FILE_WEIGHT, parseLog, renamedPath, type Commit } from '../src/arch/history.js';
 import { adjacency, declarationKind, graphMetrics, productionCode, propagationCost } from '../src/arch/metrics.js';
@@ -238,7 +238,7 @@ test('percentiles: share at or below, positive-only variant ignores zeros', () =
     assert.deepEqual(percentiles([5, 9], (i) => i === 1, false), [0, 1]);
 });
 
-test('fix first interleaves kinds and every item points at code', () => {
+test('fix first mixes kinds and every item points at code', () => {
     const g = makeGraph(modFiles, modEdges);
     const prod = productionCode(g);
     const rules = checkRules(g, moduleRule);
@@ -288,6 +288,61 @@ test('fix first words: hotspots cite a line, couplings name both files, two runs
     assert.equal(c.why, '5 shared commits (67% of their changes) across modules a and c, no import between them');
     const again = fixFirst(g, inputs);
     assert.deepEqual(again.slice(0, 20).map((it) => it.title), items.slice(0, 20).map((it) => it.title));
+    // every item says what to do; a hotspot names its function and line, with the function's range when lizard has one
+    for (const it of items) assert.ok(it.action.length > 20, `${it.kind}: ${it.action}`);
+    assert.match(hot(A1).action, /^Split A1\.java: .* Start with `A1::run` \(line 40, complexity 31\)\.$/);
+    assert.equal(hot(B1).at[0].note, 'class declaration, weighted method count 68');
+    worst[A1] = { line: 40, end: 72, name: 'A1::run', ccn: 31 };
+    assert.deepEqual(fixFirst(g, inputs).find((it) => it.kind === 'hotspot' && it.file === A1)!.at[0], { from: A1, to: A1, line: 40, end: 72, note: 'most complex function `A1::run`, complexity 31' });
+});
+
+test('fix first merges items on the same line and keeps at most KIND_CAP of one kind in any KIND_WINDOW places', () => {
+    const g = makeGraph(modFiles, modEdges);
+    const prod = productionCode(g);
+    const rules = checkRules(g, moduleRule);
+    const n = g.files.length;
+    const v = rules[0].pairs[0].violations[0];
+    v.line = 7; // the fixture's imports have no line; merging needs one
+    const gq = (f: number) => ['core', 'exercise', 'quiz'].indexOf(g.files[f].group!);
+    // a mutual pair whose cut is the import the rule check flags: one problem, found twice
+    const mutual = [{ a: gq(v.from), b: gq(v.to), ab: 1, ba: 9, cutFrom: gq(v.from), cutTo: gq(v.to), cut: [v] }];
+    const inputs = {
+        prod, fileGroup: g.files.map((f) => gq(g.files.indexOf(f))), fanIn: new Array(n).fill(1), revisions: g.files.map((_, i) => i + 1),
+        complexity: g.files.map((_, i) => 10 * (i + 1)), complexityLabel: 'lines of code', findingsScore: null, worst: new Array(n).fill(null),
+        groupCa: [1, 1, 1], rules, mutual, coupling: [], months: 12,
+    };
+    const items = fixFirst(g, inputs);
+    const onLine = items.filter((it) => it.at[0] && it.at[0].from === v.from && it.at[0].line === v.line);
+    assert.equal(onLine.length, 1);
+    assert.deepEqual(onLine[0].also!.map((a) => a.kind), [onLine[0].kind === 'cycle' ? 'boundary' : 'cycle']);
+    // ranked by priority; no window holds more than KIND_CAP items of one kind while another kind is left
+    for (let i = 0; i + KIND_WINDOW <= items.length; i++) {
+        const counts = new Map<string, number>();
+        for (const it of items.slice(i, i + KIND_WINDOW)) counts.set(it.kind, (counts.get(it.kind) ?? 0) + 1);
+        const left = new Set(items.slice(i + KIND_WINDOW).map((it) => it.kind));
+        for (const [k, c] of counts) if (c > KIND_CAP) assert.ok(![...left].some((o) => o !== k), `${c} ${k} items in places ${i + 1}-${i + KIND_WINDOW}`);
+    }
+    const hot = items.filter((it) => it.kind === 'hotspot');
+    for (let i = 1; i < hot.length; i++) assert.ok(hot[i - 1].score >= hot[i].score);
+    assert.deepEqual(fixFirst(g, inputs).map((it) => it.title), items.map((it) => it.title));
+});
+
+test('change coupling pairs that share a file are one item, scored by the strongest pair', () => {
+    const g = makeGraph(gFiles, gEdges);
+    const n = g.files.length;
+    const A2 = idx(g, 'a/A2.java'), B2 = idx(g, 'b/B2.java'), C1 = idx(g, 'c/C1.java'), C2 = idx(g, 'c/C2.java');
+    const items = fixFirst(g, {
+        prod: productionCode(g), fileGroup: g.files.map((f) => ['a', 'b', 'c'].indexOf(f.group!)), fanIn: new Array(n).fill(1), revisions: new Array(n).fill(0),
+        complexity: new Array(n).fill(1), complexityLabel: 'complexity', findingsScore: null, worst: new Array(n).fill(null), groupCa: [1, 1, 1], rules: [], mutual: [],
+        coupling: [{ a: A2, b: C2, shared: 6, degree: 0.8 }, { a: C2, b: B2, shared: 4, degree: 0.5 }, { a: C1, b: B2, shared: 3, degree: 0.4 }], months: 12,
+    }).filter((it) => it.kind === 'coupling');
+    assert.equal(items.length, 1);
+    const [c] = items;
+    // C2 and B2 share the most commits; each file points at the partner it shares most with
+    assert.equal(c.title, '4 files change together: C2.java, B2.java and 2 more');
+    assert.deepEqual(c.at.map((v) => [g.files[v.from].id, g.files[v.to].id]), [['c/C2.java', 'a/A2.java'], ['b/B2.java', 'c/C2.java'], ['a/A2.java', 'c/C2.java'], ['c/C1.java', 'b/B2.java']]);
+    assert.match(c.why, /^3 pairs of them change together, the strongest A2\.java and C2\.java in 6 shared commits \(80% of their changes\), across modules c, b, a; no import between them$/);
+    assert.ok(Math.abs(c.score - c.activity * c.badness) < 1e-3);
 });
 
 test('a hotspot is ranked by what the file reaches for and the rules it breaks, never by its fan-in', () => {

@@ -63,6 +63,16 @@ export interface Violation {
     line: number;
 }
 
+/** A code location of a Fix-first item: a line, or the range `line`..`end`, with what it shows and its code. */
+export interface Location extends Violation {
+    /** Last line of the range (inclusive) when the location is a range. */
+    end?: number;
+    /** What the location shows, as a short phrase ("most complex function `run`, complexity 31"). */
+    note?: string;
+    /** The code at the location, from line `start` (added for the first locations of an item; see arch/evidence.ts). */
+    snippet?: { start: number; lines: string[] };
+}
+
 /** Violations of one rule between two modules (or the single pair "from globs -> to globs" of a forbidden rule). */
 export interface ViolationPair {
     from: string;
@@ -239,10 +249,14 @@ export interface FixItem {
     file?: number;
     group?: number;
     pair?: [number, number];
-    /** Code locations behind the item (first few), file index and line. */
-    at: Violation[];
+    /** What to do about it, in one sentence that names the code to change. */
+    action: string;
+    /** Code locations behind the item (first few), file index and line; ranges, notes and code once evidence is added. */
+    at: Location[];
     /** Drift items: the kind of drift and its index into the primary grouping's drift findings. */
     drift?: { type: DriftType; index: number };
+    /** Other items on the same line of the same file, merged into this one (other analyses that found the problem). */
+    also?: { kind: FixKind; title: string; score: number; agentId?: string; origin?: AgentFindingOrigin }[];
     /** Agent items: details from arch-agent's findings.json. */
     agent?: {
         id: string;

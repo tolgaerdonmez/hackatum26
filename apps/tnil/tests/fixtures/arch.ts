@@ -24,7 +24,7 @@ export const graph: GraphInput = {
 };
 
 export function item(x: Partial<FixItem> & Pick<FixItem, 'kind' | 'score' | 'title'>): FixItem {
-    return { activity: x.score, badness: 1, reach: 0.5, why: `why ${x.title}`, at: [], ...x };
+    return { activity: x.score, badness: 1, reach: 0.5, why: `why ${x.title}`, action: '', at: [], ...x };
 }
 
 /** One item of every kind (and both forms of boundary and two drift items with the same key), in rank order. */

@@ -61,6 +61,13 @@ test('one action sentence per kind', () => {
     assert.equal(more[1].action, 'Split A.ts or move responsibilities out of it.');
 });
 
+test('depgraph\'s own action wins over the sentence per kind', () => {
+    const [r] = toRecommendations({ sourceBase: null, fixFirst: [
+        item({ kind: 'hotspot', score: 1, file: 2, title: 'ExamService.java', action: 'Split ExamService.java: start with `run` (line 120).', at: [{ from: 2, to: 2, line: 120 }] }),
+    ] }, graph);
+    assert.equal(r.action, 'Split ExamService.java: start with `run` (line 120).');
+});
+
 test('ids are stable under a changed count and unique in rank order', () => {
     const ids = recs().map((x) => x.id);
     assert.equal(new Set(ids).size, ids.length);

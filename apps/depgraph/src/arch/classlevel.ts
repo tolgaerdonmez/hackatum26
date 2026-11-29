@@ -15,7 +15,7 @@ export interface ClassLevel {
     /** Baseline finding score per file (5 x error + 2 x warning + 0.5 x note), 0 without findings. */
     score: number[];
     /** The file's most complex function above lizard's threshold (from its high-complexity findings), or null. */
-    worst: ({ line: number; name: string; ccn: number } | null)[];
+    worst: ({ line: number; end?: number; name: string; ccn: number } | null)[];
 }
 
 /** Duplication findings: a CPD-style backend, or a rule named for duplicated code. */
@@ -30,7 +30,7 @@ export function classLevel(graph: Graph, lint: FindingsFile | undefined): ClassL
     const score = new Array<number>(n).fill(0);
     const godClasses: GodClass[] = [];
     const dup = new Map<number, number>();
-    const worst = new Array<{ line: number; name: string; ccn: number } | null>(n).fill(null);
+    const worst = new Array<{ line: number; end?: number; name: string; ccn: number } | null>(n).fill(null);
     if (!lint) return { ccn, maxCcn, functions, godClasses, duplication: [], score, worst };
     for (const m of lint.file_metrics as (FindingsFile['file_metrics'][number] & { functions?: number; avg_ccn?: number; max_ccn?: number })[]) {
         const i = index.get(m.path);
@@ -51,7 +51,7 @@ export function classLevel(graph: Graph, lint: FindingsFile | undefined): ClassL
             const m = /^(?:Function `([^`]*)`|(Anonymous function)) has cyclomatic complexity (\d+)/.exec(f.message);
             if (m && f.start_line != null) {
                 const c = +m[3], w = worst[i];
-                if (!w || c > w.ccn || (c === w.ccn && f.start_line < w.line)) worst[i] = { line: f.start_line, name: m[1] ?? 'anonymous function', ccn: c };
+                if (!w || c > w.ccn || (c === w.ccn && f.start_line < w.line)) worst[i] = { line: f.start_line, ...(f.end_line != null && f.end_line > f.start_line ? { end: f.end_line } : {}), name: m[1] ?? 'anonymous function', ccn: c };
             }
         } else if (DUP_BACKEND.test(f.backend) || DUP_RULE.test(f.rule)) dup.set(i, (dup.get(i) ?? 0) + 1);
     }

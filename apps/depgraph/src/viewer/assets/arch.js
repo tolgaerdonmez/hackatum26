@@ -73,7 +73,7 @@
     const needsHistory = (id) => (id === 'churn' || id === 'hot') && !H;
     const r2 = (x) => (x == null ? '–' : (Math.round(x * 100) / 100).toFixed(2));
     const pct = (x) => Math.round(x * 100) + '%';
-    const href = (f, line) => A.sourceBase ? A.sourceBase + fPath[f].split('/').map(encodeURIComponent).join('/') + (line ? '#L' + line : '')
+    const href = (f, line, end) => A.sourceBase ? A.sourceBase + fPath[f].split('/').map(encodeURIComponent).join('/') + (line ? '#L' + line + (end > line ? '-L' + end : '') : '')
       : (D.repo && D.repo.root ? 'vscode://file' + encodeURI(D.repo.root.replace(/\/$/, '') + '/' + fPath[f]) + ':' + (line || 1) : null);
     const gname = (g) => (g >= 0 && g < NG ? G[g].name : 'unassigned');
     // a panel title; the item's type, when it has one, starts the muted line below it ("module · …")
@@ -108,7 +108,11 @@
     // arch-agent findings indexed by file and by group for node panels and tooltips
     const agentFindings = (A.agent && A.agent.findings) || [];
     const agentByFile = new Map(), agentByGroup = new Map(), agentFixIdx = new Map();
-    A.fixFirst.forEach((it, i) => { if (it.kind === 'agent' && it.agent && !agentFixIdx.has(it.agent.id)) agentFixIdx.set(it.agent.id, i); });
+    A.fixFirst.forEach((it, i) => {
+      if (it.kind === 'agent' && it.agent && !agentFixIdx.has(it.agent.id)) agentFixIdx.set(it.agent.id, i);
+      // an arch-agent finding merged into an item on the same line leads to that item
+      for (const a of it.also || []) if (a.agentId && !agentFixIdx.has(a.agentId)) agentFixIdx.set(a.agentId, i);
+    });
     agentFindings.forEach((af) => {
       const fs = new Set();
       if (af.file != null) fs.add(af.file);
@@ -344,11 +348,24 @@
       drift: 'Activity: how often the drifting files changed (it only lifts the item). Badness: how clear and stable the drift is across clustering runs. Impact: how much code it touches.',
       agent: 'Activity: git changes in the cited files (it only lifts the item). Badness: arch-agent deterministic impact score. Impact: how widely the primary or target file is used.',
     };
-    // a link into the code: "File.java:55" for a line, the file name when the item has no line
-    function evLink(f, line, label) {
-      const u = href(f, line > 1 ? line : 0);
-      const text = label || (line > 1 ? fBase[f] + ':' + line : fBase[f]);
-      return `<a class="evl" data-act="aln"${u ? ` href="${esc(u)}" target="_blank" rel="noopener"` : ''} title="${esc(fPath[f])}${line > 1 ? ':' + line : ''}">${esc(text)}</a>`;
+    // a link into the code: "File.java:55" for a line, "File.java:120–145" for a range, the file name without a line
+    const span = (line, end) => (end > line ? line + '–' + end : '' + line);
+    function evLink(f, line, label, end) {
+      const u = href(f, line > 1 ? line : 0, end);
+      const text = label || (line > 1 ? fBase[f] + ':' + span(line, end) : fBase[f]);
+      return `<a class="evl" data-act="aln"${u ? ` href="${esc(u)}" target="_blank" rel="noopener"` : ''} title="${esc(fPath[f])}${line > 1 ? ':' + span(line, end) : ''}">${esc(text)}</a>`;
+    }
+    // the code at a location (arch/evidence.ts): numbered lines, the line itself marked when it is a single line
+    function codeHTML(v) {
+      const s = v.snippet;
+      if (!s || !s.lines.length) return '';
+      // drop the indentation every non-empty line shares, so deeply nested code starts at the left edge
+      const pre = s.lines.filter((l) => l.trim()).map((l) => /^\s*/.exec(l)[0]);
+      let cut = pre.length ? pre[0] : '';
+      for (const x of pre) while (!x.startsWith(cut)) cut = cut.slice(0, -1);
+      const rows = s.lines.map((l, k) => { const n = s.start + k; return `<span class="cl${!v.end && n === v.line ? ' hit' : ''}"><span class="cn">${n}</span>${esc(l.slice(cut.length)) || ' '}</span>`; }).join('');
+      const more = v.end && v.end > s.start + s.lines.length - 1 ? `<span class="cl more"><span class="cn"></span>… ${fmt(v.end - (s.start + s.lines.length - 1))} more lines</span>` : '';
+      return `<pre class="ftcode">${rows}${more}</pre>`;
     }
     const navFile = (f) => `<a class="evf" data-act="file" data-f="${f}" title="Show ${esc(fPath[f])} on the graph">${esc(fBase[f])}</a>`;
     // "File.java:55 → Target.java": the name shows the file on the graph, ":55" opens the line; the folder below
@@ -363,10 +380,10 @@
     };
     // where a landing row points: the item's own file (hotspot, coupling, misplaced file), else its first evidence line
     function whereLink(it) {
-      if (it.file != null) return pathLink(it.file);
       const v = it.at[0];
-      if (!v) return '';
-      return v.line > 1 ? evLink(v.from, v.line) : pathLink(v.from);
+      if (v && v.line > 1) return evLink(v.from, v.line, null, v.end);
+      if (it.file != null) return pathLink(it.file);
+      return v ? pathLink(v.from) : '';
     }
     const ruleTag = (ri) => (A.rules.length > 1 ? `<span style="color:${VIOL}">${esc(A.rules[ri].id)}</span>` : '');
     function fixCard(it, i) {
@@ -377,8 +394,17 @@
         <span class="aft"><span class="akind k-${it.kind}">${esc(KIND[it.kind] || it.kind)}</span>${sub}${esc(it.title)}</span>
         <span class="apri" title="Priority from 0 to 1 (activity × badness); the impact is shown with the item">${r2(it.score)}</span>
         <span class="afw">${esc(it.why)}</span>
+        ${it.action ? `<span class="afa">${esc(it.action)}</span>` : ''}
+        ${alsoHTML(it, 'afal')}
         ${where ? `<span class="afe">${where}</span>` : ''}
       </div>`;
+    }
+    // "Also found by": the other analyses whose items on the same line were merged into this one
+    function alsoHTML(it, cls) {
+      if (!it.also || !it.also.length) return '';
+      const name = (a) => (a.kind === 'agent' ? (a.origin === 'rule-check' ? 'arch-agent rule check' : a.origin === 'reference' ? 'reference architecture' : 'arch-agent review') : (KIND[a.kind] || a.kind).toLowerCase());
+      const names = [...new Set(it.also.map(name))];
+      return `<span class="${cls}" title="${esc(it.also.map((a) => name(a) + ': ' + a.title).join('\n'))}">Also found by ${esc(names.join(', '))}</span>`;
     }
     const fixCards = (pairs) => `<div class="afcards">${pairs.map((x) => fixCard(x.it, x.i)).join('')}</div>`;
     // indexes of the list as filtered by the kind chips: the order "previous" and "next" walk
@@ -578,22 +604,14 @@
     // folder without a line), the first imports for rules, cycles and drift ("File.java:55 → Target.java")
     function evidenceHTML(it) {
       if (!it.at.length) return '';
-      // a hotspot about one file: the panel below is that file's panel, so no row would add anything
+      // a hotspot about one file without a line: the panel below is that file's panel, so no row would add anything
       if (it.kind === 'hotspot' && it.at.every((v) => v.from === it.file && !(v.line > 1))) return '';
-      // the name shows the file on the graph, ":55" opens the line; without a line, the folder follows the name
-      const fileRow = (f, line) => `<div class="ftrow">${navFile(f)}${line > 1 ? evLink(f, line, ':' + line) : ` <span class="ftdir">${esc(ctx.shortDir(fDir[f], 48))}</span>`}</div>`;
-      let rows;
-      if (it.kind === 'hotspot' || it.kind === 'coupling') {
-        const lines = new Map();
-        for (const v of it.at) {
-          for (const [f, l] of it.kind === 'coupling' ? [[v.from, v.line], [v.to, 0]] : [[v.from, v.line]]) if (!lines.has(f) || l > lines.get(f)) lines.set(f, l);
-        }
-        rows = [...lines].slice(0, 5).map(([f, l]) => fileRow(f, l));
-      } else {
-        rows = it.at.slice(0, it.kind === 'drift' ? 4 : 3).map((v) => (v.to === v.from ? fileRow(v.from, v.line)
-          : `<div class="ftrow">${navFile(v.from)}${evLink(v.from, v.line, ':' + v.line)} <span class="tgt"><span class="arr">→</span> ${navFile(v.to)}</span></div>`))
-          .filter((x, i, all) => all.indexOf(x) === i);
-      }
+      // one row per location: the name shows the file on the graph, the line or range opens the code (without a line,
+      // the folder follows the name), the import target for rules, cycles and drift; then what it shows and its code
+      const own = it.kind === 'hotspot' || it.kind === 'coupling';
+      const row = (v) => `<div class="ftrow">${navFile(v.from)}${v.line > 1 ? evLink(v.from, v.line, ':' + span(v.line, v.end), v.end) : ` <span class="ftdir">${esc(ctx.shortDir(fDir[v.from], 48))}</span>`}${!own && v.to !== v.from ? ` <span class="tgt"><span class="arr">→</span> ${navFile(v.to)}</span>` : ''}</div>${v.note ? `<div class="ftnote">${esc(v.note)}</div>` : ''}${codeHTML(v)}`;
+      const seen = new Set();
+      const rows = it.at.slice(0, own ? 8 : it.kind === 'drift' ? 4 : 3).filter((v) => { const k = v.from + ':' + v.line + ':' + v.to; if (seen.has(k)) return false; seen.add(k); return true; }).map(row);
       return `<div class="ftev">${rows.join('')}</div>`;
     }
     /** The header of a detail panel reached from the Fix-first list: back link, position, previous and next, the item's
@@ -617,10 +635,12 @@
         <div class="ftt"><span class="akind k-${it.kind}">${esc(KIND[it.kind] || it.kind)}</span>${esc(it.title)}</div>
         ${agMeta}
         <div class="ftw">${esc(it.why)}</div>
+        ${alsoHTML(it, 'ftal')}
+        ${it.action && !(ag && ag.suggestedFix) ? `<div class="ftfix"><b>What to do:</b> ${esc(it.action)}</div>` : ''}
         ${t && t.edge && (it.kind === 'cycle' || it.kind === 'boundary') ? '' : evidenceHTML(it)}${clLink}
         <details class="ahow"><summary>Why this ranks</summary>
           <div class="ftf">priority <b>${r2(it.score)}</b> = activity ${r2(it.activity)} × badness ${r2(it.badness)}; impact ${r2(it.reach)}</div>
-          <div class="note">${esc(RANK_WHY[it.kind] || '')} Each factor is a percentile within this repository, from 0 to 1. The impact says how widely the code is used; it is not part of the priority, because being widely used does not locate a problem. Kinds take turns in the list, so the priorities of neighbouring items are not in order.</div>
+          <div class="note">${esc(RANK_WHY[it.kind] || '')} Each factor is a percentile within this repository, from 0 to 1. The impact says how widely the code is used; it is not part of the priority, because being widely used does not locate a problem. The list is ranked by priority, with at most two items of one kind in any five places, so an item can sit above one with a slightly higher priority.</div>
         </details>
       </div>`;
     }
