@@ -1,0 +1,81 @@
+# Every push to main publishes a GitHub release holding the installable tnil package (built by
+# .github/release/pack.mjs), with the install command in the release notes.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Version
+        id: version
+        run: |
+          # major.minor from apps/tnil/package.json, patch = number of this workflow run
+          base=$(node -p "require('./apps/tnil/package.json').version.split('.').slice(0, 2).join('.')")
+          echo "version=$base.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
+      - name: Pack
+        run: node .github/release/pack.mjs "${{ steps.version.outputs.version }}" dist
+
+      - name: Install the package and run it
+        run: |
+          npm install -g ./dist/tnil.tgz
+          test "$(tnil --version)" = "${{ steps.version.outputs.version }}"
+          tnil check . --no-preview
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          REPO: ${{ github.repository }}
+          PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          tag="v$VERSION"
+          url="https://github.com/$REPO/releases/download/$tag/tnil-$VERSION.tgz"
+          latest="https://github.com/$REPO/releases/latest/download/tnil.tgz"
+          {
+            echo "## Install"
+            echo
+            if [ "$PRIVATE" = "true" ]; then
+              echo "This repository is private, so the download needs your GitHub login ([GitHub CLI](https://cli.github.com)):"
+              echo
+              echo '```sh'
+              echo "gh release download $tag --repo $REPO --pattern tnil.tgz --dir /tmp --clobber && npm install -g /tmp/tnil.tgz"
+              echo '```'
+              echo
+              echo "Once the repository is public, npm can fetch it directly:"
+              echo
+            fi
+            echo '```sh'
+            echo "npm install -g $url"
+            echo '```'
+            echo
+            echo "Always the newest release: \`npm install -g $latest\`"
+            echo
+            echo "Needs Node.js 20.11 or newer with npm, and Python 3.9 or newer. Then run \`tnil check\` in a git checkout."
+            echo
+            echo "Built from $GITHUB_SHA."
+          } > notes.md
+          if gh release view "$tag" --repo "$REPO" > /dev/null 2>&1; then
+            gh release upload "$tag" dist/*.tgz --repo "$REPO" --clobber
+            gh release edit "$tag" --repo "$REPO" --notes-file notes.md
+          else
+            gh release create "$tag" dist/*.tgz --repo "$REPO" --target "$GITHUB_SHA" --title "tnil $VERSION" --notes-file notes.md --latest
+          fi
