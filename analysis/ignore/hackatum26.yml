@@ -1,0 +1,56 @@
+# Files the analysis tools (lint aggregator, depgraph) leave out when they analyse this repository itself.
+# Inventory of commit 53dd605f (273 tracked files). Started from `lintagg detect-ignores`, then reviewed by hand.
+# Format: analysis/ignore/README.md.
+# Production code under apps/*/src and archdoctor/, and all test code (apps/*/tests, without the scan fixtures), stay in.
+version: 1
+repo: hackatum26
+ignore:
+  - category: fixtures
+    reason: "Sample repositories the lint aggregator tests scan, including files that are broken or bad on purpose; test data, not our code."
+    evidence: "only read by apps/lint-aggregator/tests as scan input"
+    globs:
+      - apps/lint-aggregator/tests/fixtures/**
+  - category: docs
+    reason: Team documentation, working notes, presentations and OpenSpec specs and change proposals.
+    globs:
+      - docs/**
+      - notes/**
+      - presentations/**
+      - openspec/**
+  - category: docs
+    reason: Markdown documents (READMEs, agent instructions, skill descriptions).
+    globs:
+      - "**/*.md"
+  - category: config
+    reason: "Per-repository analysis inputs the tools read at run time: ignore files, rule registries, golden sets, declared modules and rules."
+    globs:
+      - analysis/**
+      - apps/depgraph/modules/**
+      - apps/depgraph/rules/**
+  - category: config
+    reason: "Baseline rulesets the lint aggregator ships to ESLint, PMD and Checkstyle: tool configuration, not code."
+    globs:
+      - apps/lint-aggregator/src/lintagg/rulesets/**
+  - category: config
+    reason: Encrypted team secrets and their manifest (SOPS), not code.
+    evidence: "header of .cylinder/.sops.yaml says it is generated"
+    globs:
+      - .cylinder/**
+  - category: build-config
+    reason: Package manifests, lock files, compiler and tool configuration.
+    globs:
+      - "**/tsconfig*.json"
+      - "**/*.config.{js,cjs,mjs,ts}"
+      - "**/{package.json,package-lock.json}"
+      - "**/pyproject.toml"
+      - .gitignore
+      - apps/arch-agent/.pi/**
+  - category: tooling
+    reason: "Agent skills and a developer script that starts the local Phoenix tracing server; not part of the tools' analysis code."
+    globs:
+      - .agents/**
+      - .claude/**
+      - apps/arch-agent/scripts/**
+agent:
+  reason: LLM agents review production code only; test code stays in the analysis tools but is hidden from agents.
+  tests: exclude
