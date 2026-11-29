@@ -100,6 +100,51 @@
       return Object.assign({}, g, { ranked: rk, best: rk.length ? rk[0].rank : Infinity, curs: cs, tgts: ts });
     }).sort((a, b) => (SEV[b.severity] || 0) - (SEV[a.severity] || 0) || a.best - b.best || a.id.localeCompare(b.id, undefined, { numeric: true }));
     for (const g of gaps) { g.curs.forEach((k) => cur.get(k).gaps.push(g.id)); g.tgts.forEach((i) => tgt[i].gaps.push(g.id)); }
+    // the reference projected onto today's files: current_files and current_symbols of the target modules (assign phase);
+    // without them a current module that becomes one target module gives it all its files, the others stay unassigned
+    const pathIdx = new Map(D.files.path.map((p, i) => [p, i]));
+    const fileTarget = new Int32Array(NF).fill(-1);
+    const symCount = new Map();
+    const projected = tgt.some((t) => (t.current_files && t.current_files.length) || (t.current_symbols && t.current_symbols.length));
+    if (projected) {
+      tgt.forEach((t) => {
+        (t.current_files || []).forEach((p) => { const f = pathIdx.get(p); if (f != null && keyOf[f]) fileTarget[f] = t.i; });
+        (t.current_symbols || []).forEach((s) => { const f = pathIdx.get(s.path); if (f == null || !keyOf[f]) return; const m = symCount.get(f) || symCount.set(f, new Map()).get(f); m.set(t.i, (m.get(t.i) || 0) + 1); });
+      });
+      for (const [f, m] of symCount) if (fileTarget[f] < 0) fileTarget[f] = [...m].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0];
+    } else {
+      for (let f = 0; f < NF; f++) { const k = keyOf[f]; if (!k) continue; const c = cur.get(k); if (c.targets.length === 1) fileTarget[f] = c.targets[0]; }
+    }
+    // fragments: the part of a current module that becomes one target module (t = -1: not assigned)
+    const frags = new Map();
+    const fragOf = (k, t) => { const id = k + '\u0000' + t; let x = frags.get(id); if (!x) frags.set(id, (x = { id, c: k, t, files: 0, loc: 0, shared: 0 })); return x; };
+    // with a projection the assign phase placed every file of the analysed part, so a file it left out is outside the
+    // part (client code of a server module, say) and is not drawn
+    const inPart = (f) => !!keyOf[f] && (!projected || fileTarget[f] >= 0);
+    for (let f = 0; f < NF; f++) {
+      const k = keyOf[f]; if (!inPart(f)) continue;
+      const split = symCount.get(f);
+      if (split && split.size > 1) { for (const t of split.keys()) { const x = fragOf(k, t); x.files++; x.shared++; x.loc += Math.round(D.files.code[f] * split.get(t) / [...split.values()].reduce((s, v) => s + v, 0)); } }
+      else { const x = fragOf(k, fileTarget[f]); x.files++; x.loc += D.files.code[f]; }
+    }
+    const allowed = new Set(tEdges.map((e) => e.from + '>' + e.to));
+    const fpairs = new Map();
+    for (let e = 0; e < NE; e++) {
+      const a = keyOf[E.from[e]], b = keyOf[E.to[e]];
+      if (!inPart(E.from[e]) || !inPart(E.to[e])) continue;
+      const ta = fileTarget[E.from[e]], tb = fileTarget[E.to[e]];
+      const fa = a + '\u0000' + ta, fb = b + '\u0000' + tb;
+      if (fa === fb) continue;
+      const id = fa + '\u0001' + fb;
+      let p = fpairs.get(id);
+      if (!p) fpairs.set(id, (p = { from: fa, to: fb, ta, tb, imports: 0, at: [], forbidden: ta >= 0 && tb >= 0 && ta !== tb && !allowed.has(ta + '>' + tb), cycle: false }));
+      p.imports++;
+      if (p.at.length < 60) p.at.push([E.from[e], E.line[e], E.to[e]]);
+    }
+    for (const p of fpairs.values()) { p.cycle = fpairs.has(p.to + '\u0001' + p.from); p.at.sort((x, y) => D.files.path[x[0]].localeCompare(D.files.path[y[0]]) || x[1] - y[1]); }
+    const fedges = [...fpairs.values()].sort((a, b) => b.imports - a.imports || a.from.localeCompare(b.from) || a.to.localeCompare(b.to));
+    let inScope = 0, placed = 0;
+    for (let f = 0; f < NF; f++) if (inPart(f)) { inScope++; if (fileTarget[f] >= 0) placed++; }
     const curList = [...cur.values()].filter((c) => c.files > 0 || c.action).sort((a, b) => b.loc - a.loc || a.name.localeCompare(b.name));
     const edges = [...pairs.values()].sort((a, b) => b.imports - a.imports || a.from.localeCompare(b.from) || a.to.localeCompare(b.to));
     const actions = {};
@@ -115,8 +160,10 @@
       actions, merged: tgt.filter((t) => t.merged).length, newTargets: tgt.filter((t) => !t.currents.length).length,
       gaps: gaps.length, sev, interfaceGaps: gaps.filter((g) => g.kind === 'interface').length,
       ranked: ranked.length, rankedFromReference: ranked.filter((r) => r.source === 'reference' || r.source === 'both').length,
+      projected, files: inScope, placedFiles: placed, fragments: frags.size, fragmentDeps: fedges.length,
+      fragmentForbidden: fedges.filter((e) => e.forbidden).length, fragmentForbiddenImports: fedges.filter((e) => e.forbidden).reduce((s, e) => s + e.imports, 0), fragmentCycles: fedges.filter((e) => e.cycle).length,
     };
-    return { R, declared, cur, curList, edges, tgt, tBy, tEdges, links, unresolved, gaps, summary, keyOf };
+    return { R, declared, cur, curList, edges, tgt, tBy, tEdges, links, unresolved, gaps, summary, keyOf, fileTarget, fileSplit: symCount, frags, fedges };
   }
 
   function create(ctx) {
@@ -167,6 +214,7 @@
       else if (s.t === 'edge') { addCur(s.a); addCur(s.b); }
       else if (s.t === 'tedge') { addTgt(s.a); addTgt(s.b); }
       else if (s.t === 'gap') { const g = gapById.get(s.g); g.curs.forEach(addCur); g.tgts.forEach((i) => ts.add(i)); }
+      else if (s.t === 'fedge') { const e = M.fedges[s.j]; for (const id of [e.from, e.to]) { const [k, t] = id.split('\u0000'); cs.add(k); if (+t >= 0) ts.add(+t); } }
       else if (s.t === 'ext') R.externals[s.j].used_by.forEach((u) => { const k = norm(u); if (M.tBy.has(k)) addTgt(M.tBy.get(k).i); else addCur(k); });
       return { cs, ts };
     }
@@ -174,6 +222,7 @@
     function nodeOn(ref, S) {
       if (!ref) return false;
       if (ref.t === 'cur') return S.cs.has(ref.k);
+      if (ref.t === 'link') return S.cs.has(ref.k) && S.ts.has(ref.i);
       if (ref.t === 'tgt') return S.ts.has(ref.i);
       if (ref.t === 'ext') return !!st.sel && st.sel.t === 'ext' && st.sel.j === ref.j;
       return false;
@@ -184,7 +233,7 @@
         const host = page.querySelector('.rdscroll[data-side="' + side + '"]');
         const sp = dia.spec[side];
         if (!host || !sp) continue;
-        const byId = new Map(sp.nodes.map((n) => [n.id, n]));
+        const byId = new Map(DG.allNodes(sp).map((n) => [n.id, n]));
         const on = new Set();
         host.querySelectorAll('.anode').forEach((el) => {
           const n = byId.get(el.dataset.id);
@@ -229,7 +278,8 @@
           applyZoom(side);
           const info = page.querySelector('.rdpane[data-side="' + side + '"] .rdinfo');
           const deps = sp.edges.filter((e) => e.cls !== 'ext').length;
-          if (info) info.textContent = sp.nodes.filter((n) => !n.ext).length + ' modules · ' + deps + (dia.all ? ' dependencies' : ' key dependencies') + (side === 'current' ? ' · ' + sp.edges.filter((e) => e.cls === 'bad').length + ' forbidden' : '');
+          const parts = sp.nodes.filter((n) => n.container && !n.extGroup).reduce((k, n) => k + n.children.length, 0);
+          if (info) info.textContent = (side === 'current' ? M.summary.curModules + ' modules in ' + parts + ' parts' : M.tgt.length + ' modules') + ' · ' + deps + (dia.all ? ' dependencies' : ' key dependencies') + (side === 'current' ? ' · ' + sp.edges.filter((e) => e.cls === 'bad').length + ' forbidden' : '');
           highlight();
         }).catch((e) => {
           const host = page.querySelector('.rdscroll[data-side="' + side + '"]');
@@ -344,7 +394,7 @@
       const sp = dia.spec[host.dataset.side];
       if (!sp) return;
       const n = ev.target.closest('.anode'), e = ev.target.closest('.aedge');
-      const x = n ? sp.nodes.find((y) => y.id === n.dataset.id) : e ? sp.edges.find((y) => y.id === e.dataset.id) : null;
+      const x = n ? DG.allNodes(sp).find((y) => y.id === n.dataset.id) : e ? sp.edges.find((y) => y.id === e.dataset.id) : null;
       select(x ? x.ref : null, host.dataset.side);
     }
 
@@ -466,6 +516,34 @@
         + (related.length ? '<h4>Gaps <span>' + related.length + '</span></h4><div class="rcol">' + related.map(gapLink).join('') + '</div>' : '')
         + (e && e.at.length ? '<h4>Imports <span>' + (e.at.length < n ? 'first ' + e.at.length + ' of ' + fmt(n) : fmt(n)) + '</span></h4><div class="rlocs">' + e.at.map((x) => locHTML(fPath[x[0]], x[1], 0, '→ ' + esc(base(fPath[x[2]])))).join('') + '</div>' : '');
     }
+    const fragName = (id) => { const [k, t] = id.split('\u0000'); return (M.cur.get(k) ? M.cur.get(k).name : k) + ' / ' + (+t >= 0 ? M.tgt[+t].name : 'not assigned'); };
+    function fragDetail(k, i) {
+      const id = k + '\u0000' + i, x = M.frags.get(id), c = M.cur.get(k), t = M.tgt[i];
+      const files = [];
+      for (let f = 0; f < M.keyOf.length && files.length < 400; f++) {
+        if (M.keyOf[f] !== k) continue;
+        const sp = M.fileSplit.get(f);
+        if (sp && sp.size > 1 ? sp.has(i) : M.fileTarget[f] === i) files.push(f);
+      }
+      const syms = (t.current_symbols || []).filter((s) => fileIdx.has(s.path) && M.keyOf[fileIdx.get(s.path)] === k);
+      const out = M.fedges.map((e, j) => ({ e, j })).filter(({ e }) => e.from === id), inn = M.fedges.map((e, j) => ({ e, j })).filter(({ e }) => e.to === id);
+      const rows = (list, dir) => (list.length ? '<table class="rtbl"><tbody>' + list.slice(0, 30).map(({ e, j }) => '<tr data-ract="fedge" data-j="' + j + '" class="' + (e.forbidden ? 'bad' : '') + '"><td>' + esc(fragName(dir === 'out' ? e.to : e.from)) + '</td><td class="n">' + fmt(e.imports) + '</td><td>' + (e.forbidden ? '<span class="rbad">forbidden</span>' : e.cycle ? '<span class="rmuted">both ways</span>' : '') + '</td></tr>').join('') + '</tbody></table>' : '<p class="rmuted">None.</p>');
+      return '<div class="rdh">part of ' + curLink(k) + ' that becomes ' + tgtLink(i) + '</div>'
+        + '<h3>' + esc(c.name) + ' / ' + esc(t.name) + '</h3><div class="rmeta">' + plural(x ? x.files : files.length, 'file') + (x && x.shared ? ', ' + x.shared + ' of them split by symbol' : '') + ' · ' + fmt(x ? x.loc : 0) + ' LOC</div>'
+        + (t.responsibility ? '<p>' + esc(t.responsibility) + '</p>' : '')
+        + (syms.length ? '<h4>Symbols of split files <span>' + syms.length + '</span></h4><div class="rlocs">' + syms.slice(0, 40).map((s) => '<div class="rloc"><code>' + esc(s.symbol) + '</code> <span class="rmuted">in ' + esc(base(s.path)) + '</span></div>').join('') + '</div>' : '')
+        + '<h4>Depends on <span>' + out.length + ' parts · ' + out.filter(({ e }) => e.forbidden).length + ' forbidden</span></h4>' + rows(out, 'out')
+        + '<h4>Used by <span>' + inn.length + '</span></h4>' + rows(inn, 'in')
+        + '<h4>Files <span>' + files.length + '</span></h4><div class="rlocs">' + files.slice(0, 60).map((f) => locHTML(fPath[f], 0)).join('') + (files.length > 60 ? '<p class="rmuted">and ' + (files.length - 60) + ' more</p>' : '') + '</div>';
+    }
+    function fedgeDetail(j) {
+      const e = M.fedges[j];
+      const [ka, ta] = e.from.split('\u0000'), [kb, tb] = e.to.split('\u0000');
+      const why = e.forbidden ? '<p>The reference does not let <b>' + esc(M.tgt[+ta].name) + '</b> depend on <b>' + esc(M.tgt[+tb].name) + '</b>.</p>' : +ta >= 0 && +ta === +tb ? '<p class="rmuted">Both parts become the same target module: this dependency stays inside it.</p>' : '<p class="rmuted">Allowed, or a part that is not assigned.</p>';
+      return '<div class="rdh">imports between parts' + (e.forbidden ? ' · <span class="rbad">forbidden by the reference</span>' : '') + (e.cycle ? ' · <span class="rmuted">both ways</span>' : '') + '</div>'
+        + '<h3>' + esc(fragName(e.from)) + ' → ' + esc(fragName(e.to)) + '</h3><div class="rmeta">' + plural(e.imports, 'import') + '</div>' + why
+        + (e.at.length ? '<h4>Imports <span>' + (e.at.length < e.imports ? 'first ' + e.at.length + ' of ' + fmt(e.imports) : fmt(e.imports)) + '</span></h4><div class="rlocs">' + e.at.map((x) => locHTML(fPath[x[0]], x[1], 0, '→ ' + esc(base(fPath[x[2]])))).join('') + '</div>' : '');
+    }
     function tedgeDetail(a, b) {
       const e = M.tEdges.find((x) => x.from === a && x.to === b);
       return '<div class="rdh"><span class="rkind">allowed target dependency</span>' + (e && e.fresh ? ' <span class="rnew">new</span>' : '') + '</div>'
@@ -482,7 +560,7 @@
       const s = M.summary;
       return '<div class="rdh"><span class="rkind">reference architecture</span></div><h3>' + esc(clip(R.paradigm, 160)) + '</h3>'
         + (R.summary ? '<p>' + esc(R.summary) + '</p>' : '')
-        + '<p class="rmuted">Click a box, an arrow, a band or a gap. Left: the current ' + (M.declared ? 'declared modules' : 'feature groups') + ', coloured by what the reference does with them; red arrows are current dependencies the reference forbids. Right: the target modules by kind; dashed blue arrows are allowed dependencies with no import between the current modules yet.</p>'
+        + '<p class="rmuted">Click a box, an arrow, a band or a gap. Left: the current ' + (M.declared ? 'declared modules' : 'feature groups') + ' as containers (border: what the reference does with them), each cut into the parts that become a target module (' + (M.summary.projected ? fmt(M.summary.placedFiles) + ' of ' + fmt(M.summary.files) + ' files assigned' : 'only modules that become one target module are assigned') + '); red arrows are imports between parts that the reference forbids, dashed orange ones go both ways. Right: the target modules by kind; dashed blue arrows are allowed dependencies with no import between the current modules yet.</p>'
         + '<h4>Top gaps</h4><div class="rcol">' + M.gaps.slice(0, 6).map(gapLink).join('') + '</div>'
         + (s.outside ? '<p class="rmuted">' + plural(s.outside, 'module') + ' outside the analysed part ' + (s.outside === 1 ? 'is' : 'are') + ' not shown.</p>' : '');
     }
@@ -490,7 +568,7 @@
       const el = page.querySelector('.rdetail');
       if (!el) return;
       const s = st.sel;
-      el.innerHTML = !s ? defaultDetail() : s.t === 'cur' || s.t === 'link' ? curDetail(M.cur.get(s.k)) : s.t === 'tgt' ? tgtDetail(M.tgt[s.i]) : s.t === 'edge' ? edgeDetail(s.a, s.b)
+      el.innerHTML = !s ? defaultDetail() : s.t === 'link' ? fragDetail(s.k, s.i) : s.t === 'fedge' ? fedgeDetail(s.j) : s.t === 'cur' ? curDetail(M.cur.get(s.k)) : s.t === 'tgt' ? tgtDetail(M.tgt[s.i]) : s.t === 'edge' ? edgeDetail(s.a, s.b)
         : s.t === 'tedge' ? tedgeDetail(s.a, s.b) : s.t === 'gap' ? gapDetail(gapById.get(s.g)) : s.t === 'ext' ? extDetail(s.j) : defaultDetail();
       el.scrollTop = 0;
     }
@@ -509,18 +587,20 @@
       const s = M.summary;
       const acts = Object.keys(s.actions).sort((a, b) => s.actions[b] - s.actions[a]).map((a) => '<span style="color:' + actionCol(a) + '">' + s.actions[a] + ' ' + esc(ACTION_TXT[a] || a) + '</span>').join(' · ');
       const sev = ['high', 'medium', 'low'].filter((k) => s.sev[k]).map((k) => '<span class="rsev ' + k + '">' + s.sev[k] + ' ' + k + '</span>').join(' ');
-      return '<div class="mcard"><div class="v">' + s.curModules + ' → ' + s.tgtModules + '</div><div class="l">modules, current → target</div><div class="x">' + (s.merged ? s.merged + ' merged from several · ' : '') + s.newTargets + ' new</div></div>'
-        + '<div class="mcard"><div class="v sm">' + acts + '</div><div class="l">current modules</div><div class="x">what the reference does with each</div></div>'
-        + '<div class="mcard warn"><div class="v">' + (s.forbidden ? '−' : '') + s.forbidden + '</div><div class="l">dependencies to remove</div><div class="x">' + fmt(s.forbiddenImports) + ' imports the reference forbids, of ' + s.curDeps + ' current module dependencies</div></div>'
-        + '<div class="mcard fresh"><div class="v">' + (s.fresh ? '+' : '') + s.fresh + '</div><div class="l">dependencies to add</div><div class="x">allowed in the target, no import between the current modules yet (' + s.tgtDeps + ' allowed in all)</div></div>'
-        + '<div class="mcard"><div class="v">' + s.gaps + '</div><div class="l">gaps</div><div class="x">' + sev + (s.interfaceGaps ? ' · ' + s.interfaceGaps + ' missing interfaces' : '') + '</div></div>';
+      return '<div class="rfig"><div class="v">' + s.curModules + ' → ' + s.tgtModules + '</div><div class="l">modules, current → target</div><div class="x">' + (s.merged ? s.merged + ' merged from several · ' : '') + s.newTargets + ' new</div></div>'
+        + '<div class="rfig"><div class="v sm">' + acts + '</div><div class="l">current modules</div><div class="x">what the reference does with each</div></div>'
+        + (s.projected
+          ? '<div class="rfig warn"><div class="v' + (s.fragmentForbidden ? '' : ' zero') + '">' + (s.fragmentForbidden ? '−' : '') + s.fragmentForbidden + '</div><div class="l">dependencies to remove</div><div class="x">' + fmt(s.fragmentForbiddenImports) + ' imports between parts that the reference forbids, of ' + s.fragmentDeps + ' between ' + s.fragments + ' parts</div></div>'
+          : '<div class="rfig warn"><div class="v' + (s.forbidden ? '' : ' zero') + '">' + (s.forbidden ? '−' : '') + s.forbidden + '</div><div class="l">dependencies to remove</div><div class="x">' + fmt(s.forbiddenImports) + ' imports the reference forbids, of ' + s.curDeps + ' current module dependencies</div></div>')
+        + '<div class="rfig fresh"><div class="v' + (s.fresh ? '' : ' zero') + '">' + (s.fresh ? '+' : '') + s.fresh + '</div><div class="l">dependencies to add</div><div class="x">allowed in the target, no import between the current modules yet (' + s.tgtDeps + ' allowed in all)</div></div>'
+        + '<div class="rfig"><div class="v">' + s.gaps + '</div><div class="l">gaps</div><div class="x">' + sev + (s.interfaceGaps ? ' · ' + s.interfaceGaps + ' missing interfaces' : '') + '</div></div>';
     }
     const gapRows = (withFix) => M.gaps.map((g) => '<tr data-ract="gap" data-g="' + esc(g.id) + '" data-sel-row="g:' + esc(g.id) + '"><td><span class="rsev ' + esc(g.severity) + '">' + esc(g.severity) + '</span></td><td>' + esc(g.kind) + '</td><td class="wrap"><b>' + esc(g.title) + '</b>' + (withFix ? '<div class="rmuted">' + esc(clip(g.fix, 170)) + '</div>' : '') + '</td><td class="wrap">' + g.modules.map(esc).join(', ') + '</td><td class="n">' + (g.ranked.length ? '#' + g.best : '–') + '</td><td class="n">' + g.locations.length + '</td></tr>').join('');
     const gapHead = '<thead><tr><th>Severity</th><th>Kind</th><th>Gap</th><th>Modules</th><th class="n" title="Best place of its finding in the ranked list">Ranked</th><th class="n">Evidence</th></tr></thead>';
     function compareHTML() {
       return '<div class="rdbar"><label class="switch" title="Also draw the weaker dependencies and those into the platform and shared-kernel bands"><input type="checkbox" data-ract="all"' + (dia.all ? ' checked' : '') + '><span class="track"></span>All dependencies</label>'
         + '<label class="switch" title="One diagram above the other, each at the full width"><input type="checkbox" data-ract="stacked"' + (dia.stacked ? ' checked' : '') + '><span class="track"></span>Stacked</label>'
-        + '<span class="rmuted">Same grammar on both sides: bands are layers, boxes are modules, lollipops are public interfaces, dashed rounded boxes are external systems. A current module sits in the band of the target modules it mostly becomes.</span></div>'
+        + '<span class="rmuted">Same grammar on both sides: bands are layers, boxes are modules, lollipops are public interfaces, dashed rounded boxes are external systems. On the left each current module is a container cut into the parts that become each target module, so a part sits in the same band as its target on the right; click a part to see its target.</span></div>'
         + '<div class="rdgrid' + (dia.stacked ? ' stacked' : '') + '">' + paneHTML('current') + paneHTML('reference') + '</div>'
         + '<h2>Gaps <span>' + M.gaps.length + ': click one to see its modules on both diagrams, with its ranked finding, fix and file:line evidence</span></h2>'
         + '<div class="mtable"><table>' + gapHead + '<tbody>' + gapRows(true) + '</tbody></table></div>';
@@ -638,6 +718,7 @@
       else if (a === 'edge') select({ t: 'edge', a: d.a, b: d.b });
       else if (a === 'link') select({ t: 'link', k: d.k, i: +d.i });
       else if (a === 'ext') select({ t: 'ext', j: +d.j });
+      else if (a === 'fedge') select({ t: 'fedge', j: +d.j });
     });
     document.addEventListener('depgraph:page', (ev) => { if (ev.detail !== 'reference') close(); });
     document.addEventListener('keydown', (ev) => {

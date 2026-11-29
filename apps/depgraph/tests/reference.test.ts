@@ -11,7 +11,9 @@ import { makeGraph } from './fixtures/build.js';
 /*
  * Fixture: feature groups a, b, c, d. Production edges a->b (2), b->a, a->c; d is outside the reference.
  * Reference: a splits into A1 and A2, b becomes B (platform), c becomes C. b->a is forbidden. A1 may use B (a->b exists),
- * C may use B and A1 (no c->b or c->a import yet: both new).
+ * C may use B and A1 (no c->b or c->a import yet: both new). The assign phase put a/A1.java into A1 and a/A2.java into A2,
+ * so the current code has the parts a/A1, a/A2, b/B and c/C: a/A1 -> c/C is not allowed (A1 may use B only), nor is
+ * b/B -> a/A1, which also closes a loop with a/A1 -> b/B.
  */
 const graph = makeGraph([
     { id: 'a/A1.java', group: 'a' }, { id: 'a/A2.java', group: 'a' }, { id: 'b/B1.java', group: 'b' }, { id: 'c/C1.java', group: 'c', code: 50 },
@@ -23,10 +25,10 @@ const reference = {
     repo: 'fixture', commit: 'c0ffee', model: 'test/model', paradigm: 'Modular monolith', summary: 'Keep it modular.',
     principles: ['One owner per module'], layers: [{ name: 'api', responsibility: 'contracts', may_depend_on: [] }],
     modules: [
-        { name: 'A1', kind: 'feature', responsibility: 'part one', owns: [], public_interface: [], may_depend_on: ['B'], current: ['a'] },
-        { name: 'A2', kind: 'feature', responsibility: 'part two', owns: [], public_interface: ['A2Api'], may_depend_on: [], current: ['a'] },
-        { name: 'B', kind: 'platform', responsibility: 'base', owns: [], public_interface: ['BaseApi'], may_depend_on: [], current: ['b'] },
-        { name: 'C', kind: 'feature', responsibility: 'third', owns: [], public_interface: [], may_depend_on: ['B', 'A1'], current: ['c'] },
+        { name: 'A1', kind: 'feature', responsibility: 'part one', owns: [], public_interface: [], may_depend_on: ['B'], current: ['a'], current_files: ['a/A1.java'] },
+        { name: 'A2', kind: 'feature', responsibility: 'part two', owns: [], public_interface: ['A2Api'], may_depend_on: [], current: ['a'], current_files: ['a/A2.java'] },
+        { name: 'B', kind: 'platform', responsibility: 'base', owns: [], public_interface: ['BaseApi'], may_depend_on: [], current: ['b'], current_files: ['b/B1.java'] },
+        { name: 'C', kind: 'feature', responsibility: 'third', owns: [], public_interface: [], may_depend_on: ['B', 'A1'], current: ['c'], current_files: ['c/C1.java'] },
     ],
     externals: [{ name: 'Postgres', kind: 'database', purpose: 'storage', used_by: ['B'] }],
     rules: [{ id: 'r1', statement: 'B uses nothing', kind: 'dependency', rationale: 'base' }],
@@ -83,6 +85,15 @@ test('the viewer data carries the reference block, and the model compares it wit
     assert.deepEqual(M.gaps[0].curs, ['a', 'b']);
     assert.equal(M.summary.forbiddenSeen, 1);
     assert.equal(M.summary.fresh, 2);
+    // the current code in the reference's units
+    const frag = (k: string, t: string) => k + '\u0000' + M.tBy.get(t.toLowerCase()).i;
+    assert.deepEqual([...M.frags.keys()].sort(), [frag('a', 'A1'), frag('a', 'A2'), frag('b', 'B'), frag('c', 'C')].sort());
+    const fe = (a: string, b: string) => M.fedges.find((e: { from: string; to: string }) => e.from === a && e.to === b);
+    assert.deepEqual([fe(frag('a', 'A1'), frag('b', 'B')).forbidden, fe(frag('a', 'A1'), frag('b', 'B')).cycle], [false, true]);
+    assert.equal(fe(frag('b', 'B'), frag('a', 'A1')).forbidden, true);
+    assert.equal(fe(frag('a', 'A1'), frag('c', 'C')).forbidden, true);
+    assert.equal(fe(frag('a', 'A2'), frag('b', 'B')).forbidden, true, 'A2 may use nothing');
+    assert.deepEqual([M.summary.files, M.summary.placedFiles, M.summary.fragments], [4, 4, 4]);
 });
 
 test('the architecture diagrams are laid out deterministically and mark the forbidden dependency', async () => {
@@ -90,7 +101,8 @@ test('the architecture diagrams are laid out deterministically and mark the forb
     const one = await renderDiagrams(D), two = await renderDiagrams(D);
     assert.equal(one.current, two.current);
     assert.equal(one.reference, two.reference);
-    assert.match(one.current, /class="aedge bad"/, 'b -> a is drawn as forbidden');
+    assert.match(one.current, /class="aedge bad"/, 'b/B -> a/A1 is drawn as forbidden');
+    assert.match(one.current, /class="anode acont"/, 'current modules are containers');
     assert.match(one.reference, /Platform services/);
     assert.match(one.reference, /Postgres/);
     assert.doesNotMatch(one.current + one.reference, /NaN|undefined/);

@@ -6,7 +6,11 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 
-export interface RefModule { name: string; kind: string; responsibility: string; owns: string[]; public_interface: string[]; may_depend_on: string[]; current: string[] }
+export interface RefModule {
+    name: string; kind: string; responsibility: string; owns: string[]; public_interface: string[]; may_depend_on: string[]; current: string[];
+    /** The current files that become this module, and the top-level symbols of current files that are themselves split (arch-reference-agent's assign phase). */
+    current_files: string[]; current_symbols: { path: string; symbol: string }[];
+}
 export interface RefLayer { name: string; responsibility: string; may_depend_on: string[] }
 export interface RefMapping { current: string; target: string[]; action: string; detail: string }
 export interface RefLocation { path: string; start_line?: number; end_line?: number; target_path?: string }
@@ -67,6 +71,8 @@ export function readReference(arg: string): ViewerReference {
     const modules: RefModule[] = (raw.modules as Record<string, unknown>[]).filter((m) => m && typeof m.name === 'string' && m.name).map((m) => ({
         name: m.name as string, kind: str(m.kind) || 'feature', responsibility: str(m.responsibility), owns: strs(m.owns),
         public_interface: strs(m.public_interface), may_depend_on: strs(m.may_depend_on), current: strs(m.current),
+        current_files: strs(m.current_files),
+        current_symbols: (Array.isArray(m.current_symbols) ? m.current_symbols : []).filter((x: any) => x && typeof x.path === 'string' && typeof x.symbol === 'string').map((x: any) => ({ path: x.path, symbol: x.symbol })),
     }));
     const gaps: RefGap[] = (raw.gaps as Record<string, unknown>[]).filter((x) => x && typeof x.title === 'string').map((x, i) => ({
         id: str(x.id) || 'G' + (i + 1), title: x.title as string, kind: str(x.kind) || 'other', severity: str(x.severity) || 'medium',
