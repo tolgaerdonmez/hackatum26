@@ -247,9 +247,10 @@ test('rule findings are grouped per fix, ranked deterministically and written as
     const review = run.findings.find((f: any) => f.id === 'R-test');
     assert.deepEqual(review.confirms, [toLecture.id], 'a review finding on the same import line confirms the rule-check finding');
     assert.equal(md.split('REVIEW-EXPLANATION-MARKER').length - 1 >= 1, true, 'the confirming review finding is shown');
-    const nums = [...md.split('## Modules in scope')[0].matchAll(/^\| (\d+) \|/gm)].map((m) => Number(m[1]));
-    assert.deepEqual(nums, nums.map((_, k) => k + 1), 'Fix first is numbered 1..n');
-    assert.match(md, /^## Fix first$/m);
+    // one list of what to fix first, depgraph's: the report points there instead of ranking a second list
+    assert.doesNotMatch(md, /^## Fix first$/m);
+    assert.match(md, /^## Where to start$/m);
+    assert.match(md, /depgraph's \*\*Fix first\*\*.*--agent-findings/);
     assert.match(md, /\| \[exam\]\(.*index\.html#lens=arch&sel=f:src\/main\/java\/app\/exam\//, 'module rows link to a file of the module');
     assert.match(md, /\| `module-api` \| dependency \| declared \| .* \| 2 \| 2 \| 0 \|/, 'registry counts violations, rule-check and review findings separately');
     const runJson = JSON.parse(readFileSync(path.join(outDir, 'run.json'), 'utf8'));
