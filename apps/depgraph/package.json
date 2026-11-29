@@ -5,6 +5,7 @@
   "scripts": {
     "depgraph": "tsx src/cli.ts",
     "cochange": "tsx src/cochange-cli.ts",
+    "diagrams": "tsx src/diagram-cli.ts",
     "typecheck": "tsc -p .",
     "test": "tsx --test tests/*.test.ts"
   },
@@ -14,6 +15,7 @@
   "type": "module",
   "dependencies": {
     "cytoscape": "^3.35.0",
+    "elkjs": "^0.12.2",
     "graphology": "^0.26.0",
     "graphology-communities-louvain": "^2.0.2",
     "ngraph.graph": "^20.1.2",

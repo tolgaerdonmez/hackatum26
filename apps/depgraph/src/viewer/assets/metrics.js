@@ -501,6 +501,8 @@
     }
     function open(tab) {
       if (tab) st.tab = tab;
+      // the Reference page (reference.js) and this page replace each other
+      if (typeof CustomEvent === 'function' && document.dispatchEvent) document.dispatchEvent(new CustomEvent('depgraph:page', { detail: 'metrics' }));
       st.open = true;
       page.hidden = false;
       document.body.classList.add('mpage');
@@ -574,6 +576,7 @@
     }, true);
 
     if (H.get('page') === 'metrics') setTimeout(() => open(), 0);
+    document.addEventListener('depgraph:page', (ev) => { if (ev.detail !== 'metrics' && st.open) close(); });
     return { open, close, toggle: () => (st.open ? close() : open()), isOpen: () => st.open, hashParams };
   }
 

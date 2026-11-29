@@ -35,6 +35,7 @@ eval       golden-set location match (analysis/goldens/<repo>)              scor
 
   Ties by the best arch-agent rank, then gap severity, then id. Item ids hash their sources, so the same sources keep the same id.
 - **ranked.json** is read by `depgraph --agent-findings`: reference-only findings have origin `reference`, the others keep the origin of their best arch-agent finding; `source`, `impact` and `effort` are shown in the viewer.
+- **The run in the viewer**: `depgraph --reference <run directory>` adds depgraph's [Reference page](../depgraph/README.md#reference-page), which draws the current and the reference architecture as two layered architecture diagrams (ELK layout) with the mapping and the gaps; `npm run diagrams` in depgraph exports both as SVG.
 
 ## Usage
 

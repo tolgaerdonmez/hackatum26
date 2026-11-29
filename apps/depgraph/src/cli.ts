@@ -7,6 +7,7 @@ import { defaultIgnorePath, IgnoreError, loadIgnore, matchIgnore, summariseIgnor
 import { extractImports } from './imports/index.js';
 import { buildGroups, importGroupLoader, LoaderError, packageRoots, parseFeatures, suggestFeatures, type DeclaredGroup, type GroupLoader } from './groups/index.js';
 import { emitViewer } from './viewer/emit.js';
+import { readReference, type ViewerReference } from './reference.js';
 import { joinFindings, readFindings, type JoinResult } from './findings.js';
 import { buildArch, sourceBase } from './arch/index.js';
 import { readAgentFindings, type RawAgentFinding } from './arch/agent.js';
@@ -38,6 +39,8 @@ Options:
   --modules <file>     The developers' declared modules, YAML (default: modules/<repo name>.yml if it exists)
   --findings <file>       findings.json of the lint aggregator; adds the findings layer to the viewer
   --agent-findings <file> findings.json of arch-agent; adds rule-check and LLM review findings to Fix first and node panels
+  --reference <dir|file>  An arch-reference-agent run (its directory, or its reference.json); adds the Reference page that
+                          compares the current modules with the reference architecture (ranked.json beside it is used too)
   --rules <file>          Repo-declared architecture rules, YAML (default: rules/<repo name>.yml if it exists)
   --ignore <file>      Files to leave out, YAML (default: analysis/ignore/<repo name>.yml of this repository if it exists)
   --no-ignore          Use no ignore file
@@ -58,14 +61,14 @@ directory holds features.suggested.yml of an earlier build, features.yml; it nev
 `;
 
 interface Options {
-    repo: string; name?: string; out?: string; features?: string; modules?: string; findings?: string; 'agent-findings'?: string; rules?: string; ignore?: string; 'history-months'?: string; seeds?: string; 'drift-baseline'?: string;
+    repo: string; name?: string; out?: string; features?: string; modules?: string; findings?: string; 'agent-findings'?: string; reference?: string; rules?: string; ignore?: string; 'history-months'?: string; seeds?: string; 'drift-baseline'?: string;
     config?: string; 'group-loader'?: string; noClustering?: boolean; noIgnore?: boolean; noConfig?: boolean; trustConfig?: boolean; printConfig?: boolean; init?: boolean; noViewer?: boolean;
 }
 
 function parseArgs(argv: string[]): Options {
     const opts: Partial<Options> = {};
     if (argv[0] === 'init') { opts.init = true; argv = argv.slice(1); }
-    const valued = new Set(opts.init ? ['out'] : ['name', 'out', 'features', 'modules', 'findings', 'agent-findings', 'rules', 'ignore', 'history-months', 'seeds', 'drift-baseline', 'config', 'group-loader']);
+    const valued = new Set(opts.init ? ['out'] : ['name', 'out', 'features', 'modules', 'findings', 'agent-findings', 'reference', 'rules', 'ignore', 'history-months', 'seeds', 'drift-baseline', 'config', 'group-loader']);
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         if (a === '-h' || a === '--help') { process.stdout.write(USAGE); process.exit(0); }
@@ -190,6 +193,10 @@ let agentFindings: RawAgentFinding[] | undefined;
 if (opts['agent-findings']) {
     try { agentFindings = readAgentFindings(path.resolve(opts['agent-findings'])); } catch (e) { fail((e as Error).message); }
 }
+let reference: ViewerReference | undefined;
+if (opts.reference) {
+    try { reference = readReference(path.resolve(opts.reference)); } catch (e) { fail((e as Error).message); }
+}
 /** Trace action of each timed stage (pipeline trace, src/trace.ts). */
 const ACTIONS: Record<string, string> = { scan: 'files.scan', imports: 'imports.resolve', groups: 'groups.build', clustering: 'clustering.run', findings: 'findings.join', history: 'history.read', architecture: 'arch.build' };
 const time = <T>(label: string, fn: () => T, summary?: (r: T) => Record<string, unknown>): T => {
@@ -297,7 +304,13 @@ if (arch.drift) {
     writeFileSync(path.join(outDir, 'drift.json'), JSON.stringify(driftSnapshot(graph, arch.drift, date)));
     written('drift.json');
 }
-if (!opts.noViewer) tr.span('viewer', 'viewer.emit', { target: path.join(outDir, 'index.html'), targetKind: 'output' }, () => emitViewer(graph, outDir, joined?.block, arch));
+if (!opts.noViewer) tr.span('viewer', 'viewer.emit', { target: path.join(outDir, 'index.html'), targetKind: 'output' }, () => emitViewer(graph, outDir, joined?.block, arch, reference));
+if (reference) {
+    const r = reference;
+    console.log(`reference: ${r.modules.length} target modules, ${r.mapping.length} mapped current modules, ${r.gaps.length} gaps${r.ranked ? `, ${r.ranked.length} ranked findings` : ''} from ${r.run}`);
+    if (r.commit && graph.repo.commit && r.commit !== graph.repo.commit) console.warn(`reference: built at ${r.commit.slice(0, 10)}, the graph is at ${graph.repo.commit.slice(0, 10)}; the Reference page says so`);
+    if (opts.noViewer) console.warn('reference: --no-viewer writes no viewer, so the Reference page is not written');
+}
 
 if (ignoredSummary) {
     const s = ignoredSummary;

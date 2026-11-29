@@ -28,6 +28,7 @@
         <div class="mm-sec mm-pages">
           <button type="button" class="mm-item" id="clustersBtn" title="Compare the modules with calculated clusters on the graph" hidden><span>Compare groupings</span><kbd>C</kbd></button>
           <button type="button" class="mm-item" id="metricsBtn" title="Every metric in tables, with the Fix-first list" hidden><span>Full report</span><kbd>M</kbd></button>
+          <button type="button" class="mm-item" id="refBtn" title="The current architecture next to the generated reference architecture, as layered diagrams, with the mapping and the gaps" hidden><span>Reference architecture</span><kbd>R</kbd></button>
         </div>
         <div class="mm-sec mm-opts" aria-label="Graph options">
           <div class="mm-h">Graph options</div>
@@ -59,6 +60,7 @@
   </div>
 </main>
 <section id="metricsPage" class="mpage-root" hidden aria-label="Full report"></section>
+<section id="refPage" class="mpage-root rpage-root" hidden aria-label="Reference architecture"></section>
 <div id="toast" class="toast" hidden></div>
 <script src="cytoscape.min.js"></script>
 <script src="graph-data.js"></script>
@@ -69,6 +71,9 @@
 <script src="clusters.js"></script>
 <script src="boxes.js"></script>
 <script src="metrics.js"></script>
+<script src="elk.bundled.js"></script>
+<script src="archdiagram.js"></script>
+<script src="reference.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
