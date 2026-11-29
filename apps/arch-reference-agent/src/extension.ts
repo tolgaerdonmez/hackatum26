@@ -11,6 +11,7 @@ import { CATEGORIES, INTENDED, validateItem, validateProposal, writeNotes, type 
 import { ACTIONS, EXTERNAL_KINDS, GAP_KINDS, MODULE_KINDS, SEVERITY, validateReference } from './reference.ts';
 import { validateRanking } from './compare.ts';
 import { validateAssignments } from './assign.ts';
+import { FINDING_KINDS, validateFindings } from './findings.ts';
 import { getRef, ROLE_TOOLS, type RefRun, type SessionState } from './state.ts';
 
 const Str = (description: string) => Type.String({ description });
@@ -281,6 +282,40 @@ export default function arcRefExtension(pi: any) {
         },
     } as any);
 
+    // ---- finder --------------------------------------------------------------------------------------
+    pi.registerTool({
+        name: 'record_findings', label: 'Record reference-side findings',
+        description: 'Record findings (several calls add up; a finding with the same title replaces the earlier one) and gaps that need no finding. Validated: known note and gap ids, every location in the evidence of the notes the finding cites (or of the notes of a gap it cites), same file within 10 lines.',
+        parameters: Type.Object({
+            findings: Type.Array(Type.Object({
+                title: Str('one line naming the problem'), kind: Lit(FINDING_KINDS), severity: Lit(SEVERITY),
+                explanation: Str('what is wrong in the current code and what it costs, two or three sentences'),
+                suggested_fix: Str('the concrete change toward the reference architecture (where the code should end up)'),
+                confidence: Type.Number({ minimum: 0, maximum: 1 }),
+                gap_ids: Strs('reference gaps (G<n>) this finding makes concrete; empty for a problem no gap covers'),
+                note_ids: Strs('the map notes it rests on (at least one)'),
+                locations: Type.Array(Type.Object({ path: Str('path'), start_line: Type.Number(), end_line: OptNum('last line') }), { minItems: 1 }),
+            })),
+            dropped_gaps: Type.Optional(Type.Array(Type.Object({ id: Str('gap id'), reason: Str('why it needs no finding of its own') }))),
+        }),
+        execute: async (_id: string, p: any, _s: any, _u: any, ctx: any) => {
+            const run = getRef();
+            stateOf(run, ctx);
+            const gaps = run.ref.reference?.gaps ?? [];
+            const errs = (p.findings ?? []).length ? validateFindings(p.findings, run.ref.notes!, gaps) : [];
+            for (const d of p.dropped_gaps ?? []) { if (!gaps.some((g: any) => g.id === d.id)) errs.push('dropped_gaps: unknown gap ' + d.id); if (String(d.reason ?? '').trim().length < 15) errs.push('dropped_gaps ' + d.id + ': give the reason'); }
+            if (!(p.findings ?? []).length && !(p.dropped_gaps ?? []).length) errs.push('nothing to record');
+            if (errs.length) return reject(run, errs.slice(0, 30), { findings: p.findings?.length, dropped_gaps: p.dropped_gaps?.length });
+            const cur = run.ref.refFindings ?? (run.ref.refFindings = []);
+            for (const f of p.findings ?? []) { const k = cur.findIndex((x) => x.title === f.title); if (k >= 0) cur[k] = f; else cur.push(f); }
+            const dr = run.ref.droppedGaps ?? (run.ref.droppedGaps = []);
+            for (const d of p.dropped_gaps ?? []) if (!dr.some((x) => x.id === d.id)) dr.push(d);
+            const covered = new Set([...cur.flatMap((f) => f.gap_ids ?? []), ...dr.map((d) => d.id)]);
+            const open = gaps.filter((g: any) => !covered.has(g.id)).map((g: any) => g.id);
+            return text('recorded; ' + cur.length + ' findings so far. ' + (open.length ? 'Gaps without a finding or a drop reason: ' + open.join(', ') + '.' : 'Every gap is covered.'));
+        },
+    } as any);
+
     // ---- comparer ------------------------------------------------------------------------------------
     pi.registerTool({
         name: 'record_ranking', label: 'Record the curated findings',
@@ -288,7 +323,7 @@ export default function arcRefExtension(pi: any) {
         parameters: Type.Object({
             items: Type.Array(Type.Object({
                 title: Str('one line'), kind: Str('forbidden_dependency, cycle, misplaced_responsibility, god_class, leaky_boundary, duplication, contract_mismatch, layering or other'),
-                arch_agent_ids: Strs('arch-agent finding ids this item stands for'), gap_ids: Strs('reference gap ids (G<n>) this item stands for'),
+                arch_agent_ids: Strs('arch-agent finding ids this item stands for'), gap_ids: Strs('reference-side ids this item stands for: gap ids (G<n>) in compare, reference finding ids (F-...) in synthesis'),
                 explanation: Str('what is wrong and what it costs, two or three sentences'),
                 fix: Str('the best fix: the concrete change, consistent with the reference architecture'),
                 impact: Lit(['high', 'medium', 'low']), effort: Lit(['small', 'medium', 'large']), confidence: Type.Number({ minimum: 0, maximum: 1 }),

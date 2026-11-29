@@ -6,7 +6,7 @@ import { getRun, type RunState } from '../../arch-agent/src/run-state.ts';
 import type { ModuleGraph } from './graph.ts';
 import type { NoteItem, Proposal } from './notes.ts';
 
-export type Role = 'orchestrator' | 'mapper' | 'reducer' | 'comparer' | 'assigner';
+export type Role = 'orchestrator' | 'mapper' | 'reducer' | 'comparer' | 'assigner' | 'finder' | 'synthesizer';
 
 /** The tools each role may call; the extension blocks every other call (the orchestrator has no reading tool at all). */
 export const ROLE_TOOLS: Record<Role, string[]> = {
@@ -15,6 +15,8 @@ export const ROLE_TOOLS: Record<Role, string[]> = {
     reducer: ['list_files', 'read_file', 'search_code', 'record_reference'],
     comparer: ['read_file', 'search_code', 'record_ranking'],
     assigner: ['record_assignment'],
+    finder: ['record_findings'],
+    synthesizer: ['read_file', 'search_code', 'record_ranking'],
 };
 
 export interface Group { id: string; modules: string[]; files: number; loc: number; brief: string; reads: number }
@@ -57,6 +59,9 @@ export interface RefRun extends RunState {
         assignOpen?: Map<string, import('./assign.ts').UnitFile>;
         assignTargets?: Map<string, string[]>;
         assigned?: Map<string, string>;
+        /** Findings: what the finder recorded so far, and the gaps it dropped with the reason. */
+        refFindings?: import('./findings.ts').RefFindingInput[];
+        droppedGaps?: { id: string; reason: string }[];
     };
 }
 

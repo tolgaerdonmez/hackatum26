@@ -473,7 +473,7 @@
         + '<dl class="rdl"><dt>Now</dt><dd>' + esc(g.current) + '</dd><dt>Target</dt><dd>' + esc(g.target) + '</dd><dt>Fix</dt><dd>' + esc(g.fix) + '</dd></dl>'
         + (evid ? '<h4>Evidence <span>' + g.locations.length + '</span></h4><div class="rlocs">' + evid + '</div>' : '')
         + '<h4>In the ranked list <span>' + (g.ranked.length || 'not ranked') + '</span></h4>'
-        + (g.ranked.length ? g.ranked.map(rankedHTML).join('') : '<p class="rmuted">The compare phase did not rank this gap' + (R.ranked ? '' : ' (no ranked.json beside the reference)') + '.</p>');
+        + (g.ranked.length ? g.ranked.map(rankedHTML).join('') : '<p class="rmuted">The ranked list has no finding for this gap' + (R.ranked ? '' : ' (no ranked.json beside the reference)') + '.</p>');
     }
     function depRows(list, out) {
       if (!list.length) return '<p class="rmuted">None.</p>';

@@ -26,6 +26,7 @@ export function evalRun(a: Analysis, outDir: string, archRun: string | undefined
         rankedArchOnly: fromFindings(ranked.filter((f) => f.source === 'arch-agent')),
         rankedTop15: fromFindings(ranked.filter((f) => f.rank <= 15)),
         referenceGaps: fromFindings(ref?.gaps ?? []),
+        referenceFindings: fromFindings(j('findings-reference.json') ?? []),
         notes: fromNotes(path.join(outDir, 'notes')),
         notesFiltered: fromNotes(path.join(outDir, 'filtered')),
     };
