@@ -1,6 +1,6 @@
 ---
 name: manage-docs
-description: Add, move, rename, split or delete a page or folder under docs/ in this repo while keeping the section indexes and all relative links valid. Use for any change to where a doc lives or which docs exist, including promoting a note from notes/ into docs/. For meeting notes use meeting-notes; for decisions use record-decision.
+description: Add, move, rename, split or delete a page or folder under docs/ in this repo while keeping the section indexes and all relative links valid. Use for any change to where a doc lives or which docs exist, including promoting a note from hackathon/notes/ into docs/. For meeting notes use meeting-notes; for decisions use record-decision.
 ---
 
 # Add or move a doc

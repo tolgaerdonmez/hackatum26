@@ -1,37 +1,141 @@
-# hackatum26
+# tnil
 
-Team repository for HackaTUM 2026, working on the CHECK24 challenge: judging the code quality of large repositories.
-We analyze three of them and deliver an interactive visualization and a quality report for each.
-The [challenge brief](docs/project/check24-challenge.md) is the source of truth for the task and the judging criteria.
-This repository holds everything for the project: documentation, team notes, and later the code.
+**tnil tells you what to fix first in a large codebase.**
+One command, `tnil check`, analyses a git checkout and prints a short ranked list of problems, each with the file and line, why it ranks and what to do.
+Every finding opens on its place in the dependency graph and on the lines of code behind it.
+The default run is deterministic: no LLM, no key, no network, and two runs on the same commit print identical bytes.
 
-## How we'll be judged
+![The tnil graph view: Fix first item 1 selected, its file highlighted in the module graph, the lines of code and what to do on the right](docs/images/fix-first-graph.jpg)
 
-From the [challenge brief](docs/project/check24-challenge.md):
+*Fix first in the graph view that tnil serves: the top finding, the file it sits in and the lines behind it (run on this repository).*
 
-- **Actionability:** Your report opens with the most important findings to fix first, not a list of 500 warnings.
-- **Traceability:** Click any finding and land on the part of the graph and the lines of code behind it.
-- **Understandability:** Someone new to the codebase sees its main modules and how they connect within minutes.
-- **Robustness:** Run it twice on the same repo, and the top findings stay (nearly) the same.
-- **Efficiency:** AI used wisely: only where a deterministic approach can't do the job.
+## What you get
 
-## Where things live
+- **Fix first:** one ranked list over every analysis (hotspots, rule violations, dependency cycles, change coupling, architecture drift and, when enabled, the AI reviewers' findings), each scored 0 to 1 within the repository, with the file, the line and one concrete action.
+- **The dependency graph:** the modules and how they connect, coloured by priority, churn, findings or blast radius, so someone new sees the main parts of a codebase within minutes.
+- **Architecture, current vs reference:** with `--llm --reference`, a swarm of agents designs the architecture the code should have; the Reference page draws today's and the target architecture as two layered diagrams in the same units, with the gaps between them.
+- **The animated replay:** every step of an analysis run, played back on the module graph: files lighting up as tools scan them, rule violations flashing, reviewers moving through the code, with the tokens, cost and time of each component.
+
+![The pipeline replay of a full Artemis run: the module graph with reviewers at work, the Fix first list, and per-component counters and timelines](docs/images/replay-artemis.jpg)
+
+*The replay of a full analysis of [Artemis](https://github.com/ls1intum/Artemis): 51,329 events, 24 minutes, $1.61 of LLM calls.*
+
+## Quickstart
+
+Needs Node.js with npm and Python 3.9 or newer.
+
+```sh
+git clone https://github.com/tolgaerdonmez/hackatum26.git && cd hackatum26
+(cd apps/depgraph && npm ci)              # the engine
+(cd apps/arch-agent && npm ci)            # optional: rule checks and --llm
+(cd apps/tnil && npm ci && npm link)      # puts tnil on PATH
+tnil check path/to/repo                   # the top finding, then the graph view until Ctrl-C
+```
+
+Output on this repository (`tnil check . --top 3 --no-preview`):
+
+```text
+hackatum26 @ 77e2adf4 · 253 files, 38,775 lines of code · 6 modules, no dependency cycle between them
+33 findings score 0.50 or more (100 ranked). Fix first:
+
+1. lenses.js                                                             hotspot · score 0.98
+   Why:    19 changes in 12 months, lines of code 1083; impact: 0 files depend on it
+   Do:     Split lenses.js: move one responsibility into its own class or module. It changed 19 times in 12 months.
+   Where:  apps/depgraph/src/viewer/assets/lenses.js:435
+...
+```
+
+More of `tnil`:
+
+```sh
+tnil check path/to/repo --top 5           # the top five
+tnil check --json --no-preview            # machine-readable, returns at once
+tnil check --lint                         # add the linters of the detected languages
+tnil check --llm --reference              # add the AI reviewers and the reference architecture (needs a model key)
+tnil agent-skill --install                # teach a coding agent to use tnil
+```
+
+To watch the replay of the recorded Artemis run, without running anything else:
+
+```sh
+(cd apps/pipeline-replay && npm ci && npm run replay) && open apps/pipeline-replay/traces/artemis-full/replay/index.html
+```
+
+Every option, exit code and configuration file is in the [tnil README](apps/tnil/README.md).
+
+## How it works
+
+Deterministic analysis produces the evidence; AI is used only where it cannot do the job, and only when asked for.
+
+```mermaid
+flowchart LR
+  R["git checkout"] --> P["profile<br/>languages, ignore file"]
+  P --> L["lint aggregator<br/>(--lint)"]
+  P --> D["depgraph<br/>graph, metrics, rules, history"]
+  L --> D
+  D --> A["arch-agent<br/>rule checks; reviewers (--llm)"]
+  A --> X["arch-reference-agent<br/>(--reference)"]
+  A --> F["depgraph Fix first<br/>one ranked list"]
+  X --> F
+  F --> T["tnil report<br/>and graph view"]
+  F -. trace .-> Y["pipeline replay"]
+```
+
+| Step | Component | What it does |
+| --- | --- | --- |
+| 1 | [pipeline](apps/pipeline/README.md) | Runs everything below with one command: detects the languages, picks the linters and the repository's configuration, and lists what it did not analyse |
+| 2 | [lint aggregator](apps/lint-aggregator/README.md) | Runs existing linters (ESLint, PMD, Checkstyle, ruff, lizard and more) and merges their findings into one file (`--lint`) |
+| 3 | [depgraph](apps/depgraph/README.md) | Builds the file-level dependency graph, feature groups, architecture metrics, git history (churn, hotspots, change coupling), declared rules and drift, ranks **Fix first** and writes the offline graph viewer |
+| 4 | [arch-agent](apps/arch-agent/README.md) | Checks the repository's architecture rules deterministically; with `--llm`, reviewers start from a dossier of depgraph's signals and confirm or reject each candidate with the lines that show it |
+| 5 | [arch-reference-agent](apps/arch-reference-agent/README.md) | With `--reference`: a swarm reads the code module by module, designs the reference architecture, and merges its gaps with arch-agent's findings into Fix first |
+| 6 | [tnil](apps/tnil/README.md) | The command: runs the pipeline, prints the head of Fix first and serves the graph view |
+| – | [pipeline replay](apps/pipeline-replay/README.md) | Traces every step of a run into one event log and replays it as an animation |
+
+## Results
+
+All numbers come from the component READMEs and research pages linked here; most are single runs.
+
+**Artemis golden set.** 19 architecture problems in three Artemis modules (quiz, lecture, plagiarism), written by one model and checked by a second ([golden sets](analysis/goldens/README.md)).
+arch-agent with the dossier found all 19 in each of three runs, its reviewers alone 79 to 84%, at $0.08 to $0.09 per run ([arch-agent](apps/arch-agent/README.md)).
+The signals were designed after reading this set, so the recall is optimistic.
+
+**Documented architectures.** The reference architecture swarm, scored against architectures their developers documented ([arch-reference-agent](apps/arch-reference-agent/README.md), one run each, 2026-11-29):
+
+| Repository | Component recall | Component F1 | Edge F1 | Layer direction | Cost |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| TEAMMATES (ArDoCo) | 1.00 | 0.95 | 0.75 | 1.00 | $0.26 |
+| Spring Framework (ArchEval) | 1.00 | 0.71 | – | 0.92 | $0.27 |
+| ZooKeeper (ArchEval) | 1.00 | 0.24 | – | – | $0.24 |
+
+**Cost per run.**
+
+| Run | LLM cost | Time |
+| --- | ---: | ---: |
+| `tnil check` (default, no LLM) | $0 | – |
+| arch-agent reviewers on three Artemis modules | $0.08 to $0.09 | about 2 min |
+| Reference swarm on the Artemis server | $0.37 | 10 min |
+| Full Artemis server run: linters, graph, 68 reviewer units and the reference swarm ([the replay above](apps/pipeline-replay/README.md)) | $1.61 | 24 min |
+
+**Robustness.** The default run is deterministic: `tnil check --json` prints identical bytes on two runs of the same commit, and the end-to-end test checks it ([tnil](apps/tnil/README.md)).
+
+## Repository layout
 
 | Path | What |
 | --- | --- |
-| [docs/](docs/README.md) | Documentation and wiki: challenge brief, architecture, decisions, research, meetings |
-| [presentations/](presentations/README.md) | Slide generators and design references |
-| [notes/](notes/README.md) | Free-form team notes |
-| [openspec/](openspec/config.yaml) | Specs and change proposals, used for code work only when a developer asks for it |
-| [AGENTS.md](AGENTS.md) | Instructions for AI coding agents and how we work |
+| [apps/](apps/tnil/README.md) | tnil and the components it runs, one folder each with its own README |
+| [analysis/](analysis/goldens/README.md) | Per-repository configuration: [ignore files](analysis/ignore/README.md), [rule registries](analysis/rules/README.md) and [golden sets](analysis/goldens/README.md) |
+| [docs/](docs/README.md) | Product documentation: architecture decisions, glossary |
+| [hackathon/](hackathon/README.md) | How tnil came to be: the challenge brief, research, meeting and working notes, presentations, OpenSpec changes |
+| [REFERENCE.md](REFERENCE.md) | The repositories we analysed (Artemis, webpack, Godot) and how to set up local clones |
+| [AGENTS.md](AGENTS.md) | Instructions for AI coding agents working in this repository; most tools read it on their own |
 
-## Getting started
+## Built at HackaTUM 2026
 
-1. Clone the repository, using the clone URL shown on its GitHub page.
-2. Read the [challenge brief](docs/project/check24-challenge.md), then [docs/README.md](docs/README.md).
-3. Code work starts directly while we prototype; OpenSpec is opt-in. If a developer asks for an OpenSpec change, run `npm install` to get the pinned OpenSpec CLI, then use it as `npx openspec ...`.
-4. Optional: open the repository folder as an Obsidian vault. In Obsidian's settings, turn off `Use [[Wikilinks]]` and set `New link format` to `Relative path to file` so links also work on GitHub.
+tnil was built at HackaTUM 2026 for the CHECK24 challenge: judge the code quality of three large repositories ([Artemis](https://github.com/ls1intum/Artemis) and two of our choice, [webpack](https://github.com/webpack/webpack) and [Godot](https://github.com/godotengine/godot)) and deliver an interactive visualization and a quality report for each.
+The judges asked for actionability, traceability, understandability, robustness and efficiency; the [challenge brief](hackathon/project/check24-challenge.md) has the details, and the [Devpost page](https://devpost.com/software/tnil) the submission.
 
-Using an AI agent? It should read [AGENTS.md](AGENTS.md) first; most tools do this on their own.
+Team:
 
-The repository is private. Do not share it outside the team without agreement.
+- Dylan Cetin ([dylancetin](https://github.com/dylancetin))
+- Tolga Erdönmez ([tolgaerdonmez](https://github.com/tolgaerdonmez))
+- Francisco Javier Hernández Fernández ([fhernandez04](https://github.com/fhernandez04))

@@ -6,12 +6,12 @@ Instructions for every AI agent working in this repository (Claude Code, Codex, 
 ## Project
 
 This is a HackaTUM 2026 team repository for the CHECK24 challenge: analyze and judge the code quality of three large repositories, and deliver an interactive visualization plus a quality report for each.
-Read [docs/project/check24-challenge.md](docs/project/check24-challenge.md) before doing project work; it is the source of truth for the task and the judging criteria.
+Read [hackathon/project/check24-challenge.md](hackathon/project/check24-challenge.md) before doing project work; it is the source of truth for the task and the judging criteria.
 The repositories we analyze are listed in [REFERENCE.md](REFERENCE.md). Their local paths are in the git-ignored `.references` file of the main checkout (one directory per line); the clones live outside this repository and every worktree shares them. Before working with a reference repository, follow REFERENCE.md to set up any that are missing; never clone one inside a worktree.
 
 ## How we'll be judged
 
-From [docs/project/check24-challenge.md](docs/project/check24-challenge.md):
+From [hackathon/project/check24-challenge.md](hackathon/project/check24-challenge.md):
 
 - **Actionability:** Your report opens with the most important findings to fix first, not a list of 500 warnings.
 - **Traceability:** Click any finding and land on the part of the graph and the lines of code behind it.
@@ -26,20 +26,20 @@ Check every design and PR against these five criteria.
 | Path | Holds | Put new things here when |
 | --- | --- | --- |
 | `docs/` | Documentation and wiki; index at [docs/README.md](docs/README.md) | The content is reviewed, shared team knowledge |
-| `docs/project/` | Challenge brief, plan, requirements | It describes what we build and by when |
+| `hackathon/project/` | Challenge brief, plan, requirements | It describes what we build and by when |
 | `docs/architecture/` | System design; ADRs in `decisions/` | It describes how the system works or records a decision |
-| `docs/research/` | Research findings and source notes | It summarizes sources, tools or experiments |
-| `docs/meetings/` | Meeting notes | It records a meeting |
+| `hackathon/research/` | Research findings and source notes | It summarizes sources, tools or experiments |
+| `hackathon/meetings/` | Meeting notes | It records a meeting |
 | `docs/glossary.md` | Shared terms | A term needs a shared definition |
-| `presentations/` | Slide generators and design references; generated output stays ignored | It supports a reusable team presentation |
-| `notes/` | Free-form working notes | It is a draft, scratch or personal note |
+| `hackathon/presentations/` | Slide generators and design references; generated output stays ignored | It supports a reusable team presentation |
+| `hackathon/notes/` | Free-form working notes | It is a draft, scratch or personal note |
 | `references/` | Git-ignored and unused: reference clones live outside the repository so worktrees share them; see [REFERENCE.md](REFERENCE.md) | Never: reference checkouts are not committed |
 | `apps/` | Runnable components, one folder each with its own README; currently [`apps/lint-aggregator`](apps/lint-aggregator/README.md), [`apps/depgraph`](apps/depgraph/README.md), [`apps/arch-agent`](apps/arch-agent/README.md), [`apps/arch-reference-agent`](apps/arch-reference-agent/README.md), [`apps/pipeline`](apps/pipeline/README.md), which runs the lint aggregator, depgraph and arch-agent with one command, [`apps/pipeline-replay`](apps/pipeline-replay/README.md), which traces and replays such a run, and [`apps/tnil`](apps/tnil/README.md), the `tnil` command that prints what to fix first | It is a runnable tool or service |
-| `openspec/` | OpenSpec specs (`specs/`), change proposals (`changes/`) and the project schema (`schemas/`) | A developer explicitly asked for OpenSpec for a code change (see "Spec-driven development with OpenSpec" below) |
+| `hackathon/openspec/` | OpenSpec specs (`specs/`), change proposals (`changes/`) and the project schema (`schemas/`) | A developer explicitly asked for OpenSpec for a code change (see "Spec-driven development with OpenSpec" below) |
 | `.agents/skills/` | Shared agent skills | It is a reusable agent workflow |
 | `.github/` | Issue and PR templates | It configures GitHub |
 
-`docs/` is the team's agreed source of truth and is kept tidy and indexed; `notes/` is a low-ceremony scratch space whose content may be incomplete or outdated.
+`docs/` is the team's agreed source of truth and is kept tidy and indexed; `hackathon/notes/` is a low-ceremony scratch space whose content may be incomplete or outdated.
 When a note becomes shared knowledge, move its substance into `docs/`.
 
 Reserved, not created yet:
@@ -58,10 +58,10 @@ Reserved, not created yet:
 
 ## Spec-driven development with OpenSpec
 
-OpenSpec is opt-in. The default during the hackathon is prototyping: code work starts directly, without an OpenSpec change, to keep prototyping fast. Use OpenSpec only when a developer explicitly asks for it, or when you can clearly infer from their request that they want spec-driven work. When OpenSpec is requested, code work is planned as an OpenSpec change before code is written; specs live in `openspec/specs/`, changes in `openspec/changes/`.
+OpenSpec is opt-in. The default during the hackathon is prototyping: code work starts directly, without an OpenSpec change, to keep prototyping fast. Use OpenSpec only when a developer explicitly asks for it, or when you can clearly infer from their request that they want spec-driven work. When OpenSpec is requested, code work is planned as an OpenSpec change before code is written; specs live in `hackathon/openspec/specs/`, changes in `hackathon/openspec/changes/`.
 
-- Run the CLI through the pinned dev dependency: `npm install`, then `npx openspec ...` (never a global install). Where the OpenSpec skills or CLI hints say `openspec ...`, run `npx openspec ...`.
-- The project schema is `openspec/schemas/spec-driven-impl-plan` (set in `openspec/config.yaml`): proposal → specs → design → implementation-plan → tasks. `design.md` and `implementation-plan.md` are required for every change.
+- Run the CLI through the pinned dev dependency: `npm install`, then `npx openspec ...` from `hackathon/` (never a global install). Where the OpenSpec skills or CLI hints say `openspec ...`, run `npx openspec ...`.
+- The project schema is `hackathon/openspec/schemas/spec-driven-impl-plan` (set in `hackathon/openspec/config.yaml`): proposal → specs → design → implementation-plan → tasks. `design.md` and `implementation-plan.md` are required for every change.
 - Technical decisions (language, libraries, storage, interfaces) are made by the team and recorded in the change's `implementation-plan.md`, each with the options considered, the choice and the rationale. Agents propose options; they do not settle a decision the team has not agreed. Decisions that outlive one change also become an ADR.
 - `tasks.md` is derived from the implementation plan, and apply stays blocked until every artifact exists.
 - Check a change with `npx openspec status --change <change>` and `npx openspec validate <change> --strict`.
@@ -73,7 +73,7 @@ OpenSpec is opt-in. The default during the hackathon is prototyping: code work s
 - Links are relative paths including the `.md` extension, for example `[ADR 0001](../architecture/decisions/0001-parser-choice.md)`, so they work on GitHub and in Obsidian. Link to files, not to headings.
 - One topic per file, starting with a single `# Title`.
 - File and folder names: lowercase kebab-case, no spaces, `.md` extension.
-- Dates are `YYYY-MM-DD`. Dated content starts its file name with the date: meeting notes `docs/meetings/YYYY-MM-DD-<slug>.md`, dated research `docs/research/YYYY-MM-DD-<slug>.md`.
+- Dates are `YYYY-MM-DD`. Dated content starts its file name with the date: meeting notes `hackathon/meetings/YYYY-MM-DD-<slug>.md`, dated research `hackathon/research/YYYY-MM-DD-<slug>.md`.
 - Decisions are ADRs in `docs/architecture/decisions/NNNN-<slug>.md`, numbered in sequence, never renumbered or deleted; a new ADR supersedes an old one.
 - Every `docs/` folder has a `README.md` index listing its pages; [docs/README.md](docs/README.md) lists the sections.
 - State sources for facts: link the source, or name the meeting or document and its date.

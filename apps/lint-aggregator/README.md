@@ -1,8 +1,8 @@
 # Lint aggregator (`lintagg`)
 
 Runs existing static-analysis tools on a repository checkout, merges everything they report into one `findings.json`, and shows the result together as a ranked Markdown summary and a self-contained HTML report.
-It is the deterministic evidence layer of the CHECK24 pipeline ([challenge brief](../../docs/project/check24-challenge.md)); it uses no LLM.
-Planned in the OpenSpec change [add-lint-aggregator](../../openspec/changes/add-lint-aggregator/proposal.md), issue #2.
+It is the deterministic evidence layer of the CHECK24 pipeline ([challenge brief](../../hackathon/project/check24-challenge.md)); it uses no LLM.
+Planned in the OpenSpec change [add-lint-aggregator](../../hackathon/openspec/changes/add-lint-aggregator/proposal.md), issue #2.
 
 ## Usage
 

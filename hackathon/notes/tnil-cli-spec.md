@@ -1,8 +1,8 @@
 # `tnil` CLI: discovery and build spec
 
-Working note, 2026-11-28. Discovery and product design for one command, `tnil`, over the three existing tools ([depgraph](../apps/depgraph/README.md), [lint aggregator](../apps/lint-aggregator/README.md), [arch-agent](../apps/arch-agent/README.md)).
+Working note, 2026-11-28. Discovery and product design for one command, `tnil`, over the three existing tools ([depgraph](../../apps/depgraph/README.md), [lint aggregator](../../apps/lint-aggregator/README.md), [arch-agent](../../apps/arch-agent/README.md)).
 Nothing is implemented yet; this note is the input for the builders.
-Judging criteria referred to below are those of the [challenge brief](../docs/project/check24-challenge.md).
+Judging criteria referred to below are those of the [challenge brief](../project/check24-challenge.md).
 
 Statements are marked **[run]** when I verified them by running the tool on this machine (Node 24.12.0, npm 11.6.2, Python 3.9.25, Java 21, Linux) and **[read]** when they come from reading code or docs only.
 Scratch output of the runs is in `/tmp/tnil-research/` (not part of the repository).
@@ -177,7 +177,7 @@ When the preview is off for one of the implicit reasons, `check` says so in one 
 | `-h, --help` | | Usage |
 
 This confirms the reading in the request, with three additions.
-The default target is `.agents/skills/`, the convention of this repository ([AGENTS.md](../AGENTS.md)): `.claude/skills` is a symlink to it here.
+The default target is `.agents/skills/`, the convention of this repository ([AGENTS.md](../../AGENTS.md)): `.claude/skills` is a symlink to it here.
 When both targets resolve to the same directory, the file is written once.
 An existing identical file counts as installed (exit 0); a differing one is an error (exit 1) unless `--force` is given.
 `--install` prints the written paths to stdout, one per line.
@@ -346,7 +346,7 @@ depgraph's Fix first already folds the other two in: lint findings and lizard co
 So `tnil` needs no new scoring formula.
 
 **Score.** The score of a recommendation is `FixItem.score` from `architecture.json`, unchanged.
-It is the product of two percentiles within the repository: activity (how much the code changes) and badness (how bad the structural problem is). The formulas per kind are in the [depgraph README](../apps/depgraph/README.md) and in `apps/depgraph/src/arch/fixfirst.ts`.
+It is the product of two percentiles within the repository: activity (how much the code changes) and badness (how bad the structural problem is). The formulas per kind are in the [depgraph README](../../apps/depgraph/README.md) and in `apps/depgraph/src/arch/fixfirst.ts`.
 
 **What "below 0.5" means.** A score of 0.5 needs both percentiles at about 0.71 or more (0.71 x 0.71 = 0.5), or one near 1 and the other at 0.5. The default therefore keeps problems that sit in roughly the top 30% of the repository on both axes.
 Measured: 22 of 94 ranked items reach 0.5 on this repository, 73 of 100 on Artemis (all 20 cycle, hotspot and boundary items, 12 of 20 drift, 1 of 20 coupling). **[run]**
@@ -386,7 +386,7 @@ Counts are not part of the key, so the id survives "35 imports" becoming "34 imp
 
 ### Location, language, installation
 
-- `apps/tnil`, as the layout table of [AGENTS.md](../AGENTS.md) asks for runnable components. A root-level `bin` would turn the root `package.json`, which today only pins the OpenSpec CLI, into an application package.
+- `apps/tnil`, as the layout table of [AGENTS.md](../../AGENTS.md) asks for runnable components. A root-level `bin` would turn the root `package.json`, which today only pins the OpenSpec CLI, into an application package.
 - TypeScript run by tsx, like depgraph and arch-agent. No build step, `noEmit` type check, tests with `node:test`.
 - One runtime dependency, `tsx` (already used by both TypeScript apps; here it must be a dependency, not a dev dependency, because the linked command needs it at run time). Dev dependencies `typescript` and `@types/node`. Versions as pinned in `apps/arch-agent/package.json`: tsx 4.23.15, typescript 7.0.2, @types/node 26.6.11. No argument-parsing, HTTP or colour library: `node:util`, `node:http` and ANSI codes are enough.
 - `package.json`: `"name": "tnil"`, `"private": true`, `"type": "module"`, `"bin": { "tnil": "bin/tnil.mjs" }`, scripts `tnil` (`tsx src/cli.ts`), `typecheck` (`tsc -p .`), `test` (`tsx --test tests/*.test.ts`). `tsconfig.json` as in arch-agent (`allowImportingTsExtensions`, imports written with `.ts`).
@@ -431,7 +431,7 @@ apps/tnil/
   tests/*.test.ts
 ```
 
-Changed files outside `apps/tnil`: `apps/depgraph/src/cli.ts` and `apps/depgraph/README.md` (the `--no-viewer` option), [AGENTS.md](../AGENTS.md) (add `apps/tnil` to the `apps/` row of the layout table).
+Changed files outside `apps/tnil`: `apps/depgraph/src/cli.ts` and `apps/depgraph/README.md` (the `--no-viewer` option), [AGENTS.md](../../AGENTS.md) (add `apps/tnil` to the `apps/` row of the layout table).
 
 ### How `check` calls the tools
 
